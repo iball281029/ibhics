@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
@@ -623,7 +623,7 @@ class LocalDiskOut(BaseModel):
     media: str = ""
 
 
-class PoolOut(BaseModel):
+class NodePoolOut(BaseModel):
     name: str
     display_name: str = ""
     type: PoolType
@@ -637,8 +637,37 @@ class PoolOut(BaseModel):
     node: str | None = None
 
     @classmethod
-    def from_info(cls, info: PoolInfo, node: str | None = None) -> PoolOut:
+    def from_info(cls, info: PoolInfo, node: str | None = None) -> Self:
         return cls(node=node, **info.__dict__)
+
+
+class PoolOut(NodePoolOut):
+    storage_id: str | None = None
+    scope: str | None = None
+
+
+class StorageAttachmentOut(BaseModel):
+    node: str
+    pool: str
+    active: bool
+    capacity_gb: float
+    allocation_gb: float
+    available_gb: float
+
+
+class ClusterStorageOut(BaseModel):
+    id: str
+    scope: str
+    name: str
+    type: PoolType
+    source: str
+    display_name: str
+    active: bool
+    capacity_gb: float
+    allocation_gb: float
+    available_gb: float
+    hybrid: bool
+    attachments: list[StorageAttachmentOut]
 
 
 NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$"

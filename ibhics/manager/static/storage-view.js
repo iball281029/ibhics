@@ -3,8 +3,8 @@
   function pools(rows) {
     const groups = new Map();
     for (const pool of rows) {
-      const shared = pool.type === "nfs" && !!pool.source;
-      const key = shared ? `nfs:${pool.source}` : JSON.stringify([pool.node, pool.name]);
+      const shared = pool.storage_id ? pool.scope === "shared" : pool.type === "nfs" && !!pool.source;
+      const key = pool.storage_id || (shared ? `nfs:${pool.source}` : JSON.stringify([pool.node, pool.name]));
       let group = groups.get(key);
       if (!group) {
         group = { ...pool, shared, members: [] };
