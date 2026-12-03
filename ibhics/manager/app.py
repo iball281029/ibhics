@@ -1166,6 +1166,15 @@ def create_app(
                     raise InvalidState(
                         f"VM {vm.spec.name!r} is on network {name!r}: move its VMs first"
                     )
+            try:
+                containers = member.driver.containers().list()
+            except NotImplementedError:
+                containers = []  # older drivers do not support containers
+            for ct in containers:
+                if any(card["network"] == name for card in ct.spec.interfaces()):
+                    raise InvalidState(
+                        f"Container {ct.spec.name!r} is on network {name!r}: move it first"
+                    )
         cfg = edge.config
         if any(r.network == name for r in cfg.routers) or any(
             name in (r.src, r.dst) for r in cfg.rules
@@ -1294,6 +1303,7 @@ def create_app(
     @api.delete("/networks/{name}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_network(name: str) -> None:
         cluster.require_quorum()
+        _network_in_use(name)
         _remember_deleted(name, True)
         for member in cluster.compute_members():
             if any(n.name == name for n in member.driver.list_networks()):
@@ -2209,7 +2219,10 @@ def create_app(
 
     @api.get("/backup/targets", response_model=list[BackupTargetOut])
     def list_targets() -> list[BackupTargetOut]:
-        return [BackupTargetOut.from_target(t) for t in backups.targets()]
+        return [
+            BackupTargetOut.from_target(t, shared=backups.effective_shared(t))
+            for t in backups.targets()
+        ]
 
     @api.post(
         "/backup/targets", response_model=BackupTargetOut, status_code=status.HTTP_201_CREATED
@@ -2219,7 +2232,8 @@ def create_app(
         target = body.to_target()
         if target.pool:
             repository_in_pool(target)
-        return BackupTargetOut.from_target(backups.add_target(target))
+        backups.add_target(target)
+        return BackupTargetOut.from_target(target, shared=backups.effective_shared(target))
 
     def repository_in_pool(target: BackupTarget) -> None:
         """A backup repository carved out of a storage pool: a folder in the pool, with
@@ -2249,7 +2263,8 @@ def create_app(
     def set_target_immutability(name: str, body: dict) -> BackupTargetOut:
         cluster.require_quorum()
         try:
-            return BackupTargetOut.from_target(backups.set_immutability(name, body.get("days")))
+            target = backups.set_immutability(name, body.get("days"))
+            return BackupTargetOut.from_target(target, shared=backups.effective_shared(target))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 

@@ -19,10 +19,11 @@ from pathlib import Path
 from ..backup import BackupCancelled, BackupInfo, BackupTarget, RepositoryBusy, TargetUnavailable
 from ..backup.repository import parse_id
 from ..backup.store import RepositoryLock
-from ..backup.targets import repository_identity
+from ..backup.targets import LOCAL_ROOT, TargetType, repository_identity
 from ..backup.upgrade_guard import GUARD_PATH, upgrade_guard
 from ..cluster import Cluster, Member, NodeUnavailable
 from ..hypervisor import VMExists
+from .cluster_storage import storage_identity
 from .events import publish
 
 AT_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -202,6 +203,57 @@ class BackupManager:
                 return self._targets[name]
             except KeyError:
                 raise TargetNotFound(name) from None
+
+    def repository_storage(self, target: BackupTarget) -> list[tuple[Member, str, str]]:
+        """Runtime attachments only; never change the persisted target or agent payload.
+
+        Paths use each node's mount, not the manager's filesystem. The deepest
+        containing pool wins, so a nested local mount cannot inherit a shared parent.
+        """
+        if target.type not in (TargetType.LOCAL, TargetType.USB):
+            return []
+        attachments = []
+        path = Path(os.path.normpath(target.path or f"{LOCAL_ROOT}/{target.name}"))
+        for member in self._cluster.compute_members():
+            try:
+                matches = []
+                for pool in member.driver.list_pools():
+                    if not pool.active:
+                        continue
+                    root = member.driver.pool_path(pool.name)
+                    under = root and path.is_relative_to(Path(os.path.normpath(root)))
+                    if under or target.pool == pool.name:
+                        matches.append((len(Path(root).parts) if under else 0, pool))
+                if matches:
+                    _, pool = max(matches, key=lambda row: row[0])
+                    identity, scope = storage_identity(member.name, pool)
+                    attachments.append((member, identity, scope))
+            except (NodeUnavailable, NotImplementedError, OSError):
+                continue
+        return attachments
+
+    def effective_shared(self, target: BackupTarget) -> bool:
+        return target.shared or any(
+            scope == "shared" for _, _, scope in self.repository_storage(target)
+        )
+
+    def _repository_members(self, target: BackupTarget) -> list[Member]:
+        attachments = self.repository_storage(target)
+        shared_id = next((sid for _, sid, scope in attachments if scope == "shared"), None)
+        if shared_id:
+            return [m for m, sid, _ in attachments if sid == shared_id]
+        return self._cluster.compute_members()
+
+    def _restore_member(self, target: BackupTarget, node: str | None) -> Member:
+        members = self._repository_members(target)
+        if node:
+            member = next((m for m in members if m.name == node), None)
+            if member is None:
+                raise ValueError(f"node {node!r} cannot access this shared repository")
+            return member
+        if not members:
+            raise NodeUnavailable("no compute node is available")
+        return members[0]
 
     def add_target(self, target: BackupTarget) -> BackupTarget:
         target.validate()
@@ -477,8 +529,8 @@ class BackupManager:
     ):
         self._cluster.require_quorum()
         target = self.target(target_name)
-        if target.shared:
-            member = self._cluster.member(node) if node else self._cluster.pick_node(0)
+        if self.effective_shared(target):
+            member = self._restore_member(target, node)
         else:
             if not source_node or (node and node != source_node):
                 raise ValueError("A local repository must be restored on its source node")
@@ -713,9 +765,9 @@ class BackupManager:
         dest = self.target(destination) if destination else None
         if dest and dest.name == target.name:
             raise ValueError("Choose a different destination repository")
-        if not target.shared and not node:
+        if not self.effective_shared(target) and not node:
             raise ValueError("Specify the node holding this local backup")
-        member = self._cluster.member(node) if node else self._cluster.pick_node(0)
+        member = self._restore_member(target, node)
         vm_name, _ = parse_id(backup_id)
         kind = "archive" if archive else "backup_copy" if dest else "synthetic_full"
         job = self._new_job(kind, destination or target_name, vm_name, member.name, None)
@@ -760,8 +812,8 @@ class BackupManager:
             raise VMExists(
                 f"VM named {new_name!r} already exists; restore under another name or delete it"
             )
-        if target.shared:
-            member = self._cluster.member(node) if node else self._cluster.pick_node(0)
+        if self.effective_shared(target):
+            member = self._restore_member(target, node)
         else:
             # A local target lives on one node's disk, so the VM comes back on that node.
             if not source_node:
@@ -1007,13 +1059,16 @@ class BackupManager:
 
     def list_backups(self, target_name: str) -> list[tuple[str | None, BackupInfo]]:
         target = self.target(target_name)
-        if target.shared:
+        if self.effective_shared(target):
             last_error = None
             with self._using(target, wait=False):
-                for member in self._cluster.compute_members():
+                for member in self._repository_members(target):
                     try:
-                        return [(None, b) for b in member.backups.list(target)]
-                    except NodeUnavailable as exc:
+                        return [
+                            (None, b)
+                            for b in {b.id: b for b in member.backups.list(target)}.values()
+                        ]
+                    except (NodeUnavailable, TargetUnavailable, OSError) as exc:
                         last_error = exc
             raise last_error or NodeUnavailable("no compute node is available")
         result, errors = [], []
@@ -1031,19 +1086,38 @@ class BackupManager:
 
     def usage(self, target_name):
         target = self.target(target_name)
-        members = self._cluster.compute_members()
+        shared = self.effective_shared(target)
+        identities = {
+            m.name: sid for m, sid, scope in self.repository_storage(target) if scope == "shared"
+        }
         results = []
-        for member in members[:1] if target.shared else members:
+        for member in self._repository_members(target):
             try:
-                results.append({"node": member.name, **member.backups.usage(target)})
+                row = {"node": member.name, **member.backups.usage(target)}
+                if member.name in identities:
+                    row["storage_id"] = identities[member.name]
+                    path = Path(os.path.normpath(target.path or f"{LOCAL_ROOT}/{target.name}"))
+                    roots = [
+                        Path(root)
+                        for p in member.driver.list_pools()
+                        if (root := member.driver.pool_path(p.name))
+                        and path.is_relative_to(Path(root))
+                    ]
+                    relative = (
+                        path.relative_to(max(roots, key=lambda r: len(r.parts))) if roots else path
+                    )
+                    row["repository_id"] = f"{row['storage_id']}:{relative}"
+                results.append(row)
+                if shared:
+                    return [row]
             except (NodeUnavailable, TargetUnavailable, OSError) as exc:
                 results.append({"node": member.name, "error": str(exc)})
-        return results
+        return results[:1] if shared else results
 
     def evidence(self, target_name, backup_id, node=None):
         target = self.target(target_name)
-        if target.shared:
-            members = self._cluster.compute_members()
+        if self.effective_shared(target):
+            members = self._repository_members(target)
             if not members:
                 raise NodeUnavailable("no compute node is available")
             member = members[0]
@@ -1055,8 +1129,8 @@ class BackupManager:
 
     def delete_backup(self, target_name: str, backup_id: str, node: str | None = None) -> None:
         target = self.target(target_name)
-        if target.shared:
-            members = self._cluster.compute_members()
+        if self.effective_shared(target):
+            members = self._repository_members(target)
             if not members:
                 raise NodeUnavailable("no compute node is available")
             member = members[0]

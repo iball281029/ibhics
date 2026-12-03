@@ -912,7 +912,7 @@ async function refresh(page, auto = false) {
   if (page === "compute") { await load("vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"); if (!auto || !document.querySelector("details.more[open]")) { renderVMs(); renderMoves(); } }
   if (page === "vm") { await load("vms", "groups", "pools", "targets", "jobs", "moves", "imports", "guests", "stats", "recycle"); await renderVMDetail(); }
   if (page === "storage") { await load("pools", "vms", "isos"); renderPools(); renderIsos(); await renderVirtualStorage(); }
-  if (page === "network") { await load("vms", "networks", "edge", "groups", "guests", "stats"); renderNetworks(); renderEdge(); await renderTopology(); window.Network3D?.update(); }
+  if (page === "network") { await load("vms", "containers", "networks", "edge", "groups", "guests", "stats"); renderNetworks(); renderEdge(); await renderTopology(); window.Network3D?.update(); }
   if (page === "cluster") { await load("vms", "summaries", "pools"); renderCluster(); }
   if (page === "node") { await load("vms", "pools"); await renderNodeDetail(auto); }
   if (page === "backup") { await load("vms", "targets", "policies", "jobs"); fillSelects(); renderPolicies(); renderJobs(); await protectionOverview(); await renderBackups(); await renderAllSnapshots(); }
@@ -2827,14 +2827,21 @@ async function topoMove(uuid, nics) {
   $("#topo-refresh").addEventListener("click", () => { if (ntopo.edit) return; ntopo.nics = {}; refresh("network").catch(fail); });
 }
 
+function networkContainerCount(name) {
+  return (state.containers || []).filter(c =>
+    c.network === name || (c.nics || []).some(n => n.network === name)
+  ).length;
+}
+
 function renderNetworks() {
   const admin = isAdmin();
   $("#networks").innerHTML = state.networks.map((n) => {
     const vms = state.vms.filter((v) => v.nics.some((x) => x.network === n.name)).length;
+    const containers = networkContainerCount(n.name);
     return `<tr><td><div class="name-cell">${avatar("i-nic")}<span class="vm-name">${esc(n.name)}</span></div></td>
       <td>VLAN ${vlanId(n)}${n.vlan ? "" : ` <span class="muted">(native)</span>`}</td><td class="mono">${esc(n.bridge)}</td>
       <td>${esc(n.nodes.join(", "))}</td><td>${vms}</td>
-      <td><div class="actions">${admin && n.name !== "default" ? `<button class="small danger" data-net-del="${esc(n.name)}">Remove</button>` : ""}</div></td></tr>`;
+      <td><div class="actions">${admin && n.name !== "default" ? `<button class="small danger" data-net-del="${esc(n.name)}" ${vms || containers ? "disabled" : ""}>Remove</button>` : ""}</div></td></tr>`;
   }).join("") || empty(6, "No networks");
 }
 $("#networks").addEventListener("click", async (e) => {
@@ -4506,9 +4513,11 @@ function protectionNext(p) {
   return next;
 }
 function protectionFreeSpace(usage) {
-  const scopes = new Map();
+  const scopes = new Map(), repositories = new Set();
   for (const u of usage) {
-    const key = `${u.node}/${u.capacity_scope}`;
+    if (u.repository_id && repositories.has(u.repository_id)) continue;
+    if (u.repository_id) repositories.add(u.repository_id);
+    const key = u.storage_id || `${u.node}/${u.capacity_scope}`;
     const group = scopes.get(key) || {physical:Infinity, quota:0, unbounded:false};
     group.physical = Math.min(group.physical, u.filesystem_free_bytes ?? u.free_bytes ?? 0);
     group.quota += u.free_bytes || 0;
@@ -4553,7 +4562,7 @@ async function protectionOverview() {
 function renderTargets() {
   $("#targets").innerHTML = state.targets.map(t => {
     const usage = protection.usage.get(t.name) || [], known = usage.length && usage.every(u => u.used_bytes != null && u.free_bytes != null && !u.error);
-    const used = usage.reduce((n,u)=>n+(u.used_bytes||0),0), free = usage.reduce((n,u)=>n+(u.free_bytes||0),0), pct = used+free ? Math.round(used/(used+free)*100) : 0;
+    const used = usage.reduce((n,u)=>n+(u.used_bytes||0),0), free = protectionFreeSpace(usage), pct = used+free ? Math.round(used/(used+free)*100) : 0;
     return `<article class="bp-card"><div class="bp-card-head"><h3>${esc(t.name)}</h3><span class="badge info">${esc(TARGET_TYPES[t.type] || t.type)}</span></div><p>${esc(t.source)}</p><div class="bp-meter"><span style="width:${known ? pct : 0}%"></span></div><p>${known ? `${size(used)} used · ${size(free)} free` : "Capacity unavailable"}</p><p>🔒 ${t.settings.immutability_days || 0} days immutability</p><small>Immutability locks each new restore point for this many days. A locked point cannot be deleted or changed by anyone, admins and ransomware included. ${t.settings.immutability_days ? "" : "0 = not locked."}</small><button class="small operator-only" data-immutability="${esc(t.name)}" data-days="${Number(t.settings.immutability_days || 0)}">Edit lock days</button><p class="${usage.some(u=>u.error) ? "bp-alert" : ""}">${esc(usage.find(u=>u.error)?.error || (t.on_demand ? "Attached during jobs" : "Always attached"))}</p><div class="actions">${isAdmin() ? `<button class="small danger" data-target="${esc(t.name)}">Remove</button>` : ""}</div></article>`;
   }).join("") || `<p class="hint">Add a repository to start protecting VMs.</p>`;
 }
@@ -5764,8 +5773,10 @@ function importCapacity() {
     const scratch = t.disks[0]?.pool || t.pool || importForm.elements.pool.value;
     const shrinking = t.disks.some((d, i) => d.size_gb && d.size_gb < vm.disks_gb[i]);
     const add = (pool, size, unknown) => {
-      const key = JSON.stringify([t.node, pool]);
-      const entry = demand.get(key) || { size: 0, unknown: false };
+      const attachment = state.pools.find(p => p.node === t.node && p.name === pool && p.active);
+      if (!attachment) invalid = true;
+      const key = attachment?.storage_id || JSON.stringify([t.node, pool]);
+      const entry = demand.get(key) || { size: 0, unknown: false, node: t.node, name: pool, pool: attachment };
       entry.size += size; entry.unknown ||= unknown;
       demand.set(key, entry);
     };
@@ -5777,8 +5788,8 @@ function importCapacity() {
     });
   }
   const bars = [];
-  for (const [key, entry] of demand) {
-    const [node, name] = JSON.parse(key), pool = state.pools.find((p) => p.node === node && p.name === name && p.active);
+  for (const entry of demand.values()) {
+    const {node, name, pool} = entry;
     if (!pool) invalid = true;
     const free = pool?.available_gb;
     const short = Number.isFinite(free) && free < entry.size;
@@ -6100,14 +6111,15 @@ function renderNetworkStudio() {
   const computeCount = computeMembers().length;
   $('#nw-switch-cards').innerHTML = state.networks.map(n => {
     const vms = state.vms.filter(v => v.nics.some(nic => nic.network === n.name)).length;
+    const containers = networkContainerCount(n.name), inUse = vms + containers;
     const nodes = n.nodes || [n.node || 'Local'];
     const missing = n.vlan && computeCount > nodes.length;
     const actions = isAdmin() && n.name !== 'default' ? `<div class="nw-switch-actions">
       ${missing ? `<button type="button" data-sw-sync="${esc(n.name)}" title="Create it on every compute node">Add to all nodes</button>` : ''}
-      <button type="button" data-sw-edit="${esc(n.name)}" ${vms ? `disabled title="Move its ${vms} VMs to another network first"` : ''}>Edit</button>
-      <button type="button" class="danger" data-sw-del="${esc(n.name)}" ${vms ? `disabled title="Move its ${vms} VMs to another network first"` : ''}>Delete</button></div>` : '';
+      <button type="button" data-sw-edit="${esc(n.name)}" ${inUse ? `disabled title="Move its ${vms} VMs and ${containers} containers to another network first"` : ''}>Edit</button>
+      <button type="button" class="danger" data-sw-del="${esc(n.name)}" ${inUse ? `disabled title="Move its ${vms} VMs and ${containers} containers to another network first"` : ''}>Delete</button></div>` : '';
     const form = nw.switchEdit === n.name ? `<form class="nw-switch-form" data-sw-form="${esc(n.name)}"><label>Name<input name="name" value="${esc(n.name)}" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}"></label><label>VLAN ID<input name="vlan" type="number" min="1" max="4094" value="${n.vlan || ''}" required></label><div class="nw-switch-actions"><button type="submit" class="primary">Save</button><button type="button" data-sw-cancel>Cancel</button></div></form>` : '';
-    return `<article class="nw-panel"><h3>${esc(n.name)}</h3><div class="nw-vlan">${vlanId(n)}<small>${n.vlan ? 'TAGGED VLAN' : 'NATIVE VLAN'}</small></div><p>${vms} virtual machines</p><small>${esc(nodes.join(' · '))} · ${esc(n.bridge || 'br0')}${missing ? ` <b class="nw-warn">· not on every node</b>` : ''}</small>${form || actions}</article>`;
+    return `<article class="nw-panel"><h3>${esc(n.name)}</h3><div class="nw-vlan">${vlanId(n)}<small>${n.vlan ? 'TAGGED VLAN' : 'NATIVE VLAN'}</small></div><p>${vms} virtual machines · ${containers} containers</p><small>${esc(nodes.join(' · '))} · ${esc(n.bridge || 'br0')}${missing ? ` <b class="nw-warn">· not on every node</b>` : ''}</small>${form || actions}</article>`;
   }).join('');
   requestAnimationFrame(nwDrawPolicy);
   nwSafeBanner();
