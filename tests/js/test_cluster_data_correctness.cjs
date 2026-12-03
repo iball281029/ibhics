@@ -5,7 +5,7 @@ const source = fs.readFileSync('ibhics/manager/static/app.js', 'utf8');
 const elements = new Map();
 const state = {pools: [], containers: [], vms: [], networks: [], targets: []};
 const context = vm.createContext({
-  state, TARGET_TYPES:{}, esc: s => String(s ?? ''),
+  state, TARGET_TYPES:{}, poolChoiceText:p=>p.name, nodeLabel:n=>n, esc: s => String(s ?? ''),
   $: key => { if (!elements.has(key)) elements.set(key, {}); return elements.get(key); },
   computeMembers: () => [{name:'one', healthy:true}, {name:'two', healthy:true}],
   isAdmin: () => true, canOperate: () => true,

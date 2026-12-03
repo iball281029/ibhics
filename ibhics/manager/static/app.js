@@ -86,7 +86,11 @@ const JOB_KINDS = { verify: "Boot verification", recovery: "Recovery", synthetic
 const computeMembers = () => (state.cluster?.members || []).filter((m) => m.role === "compute");
 const nodeLabel = (name) => state.cluster?.members.find((m) => m.name === name)?.display_name || name;
 const poolText = (p) => p.display_name ? `${p.display_name} (${p.name})` : p.name;
-const poolLabel = (name, node) => poolText(state.pools.find((p) => p.name === name && p.node === node) || { name });
+const poolChoiceText = (p) => {
+  const group = StorageView.groupFor(state.pools, p.node, p.name);
+  return `${poolText(p)}${group ? group.shared ? " · Shared" : ` · Local · ${nodeLabel(p.node)}` : ""}`;
+};
+const poolLabel = (name, node) => poolChoiceText(state.pools.find((p) => p.name === name && p.node === node) || { name });
 const nodeOptionText = (name) => nodeLabel(name) === name ? name : `${nodeLabel(name)} (${name})`;
 
 // ---------- theme and user menu ----------
@@ -377,6 +381,8 @@ $$("dialog").forEach((dlg) => {
     const button = e.submitter;
     button.disabled = true;
     try {
+      // An Automatic host plus a local datastore must stay on that datastore's owner.
+      resolvePoolOwner(form);
       await handlers[dlg.id](new FormData(form), dialogContext);
       dlg.close();
     } catch (err) {
@@ -418,23 +424,26 @@ function fillSelects() {
 
 // Pool pickers list the pools of the chosen node (or every node's, for Automatic) with
 // their free space, so nobody has to type a pool name.
+function resolvePoolOwner(form) {
+  const owner = $(".pool-list", form)?.selectedOptions?.[0]?.dataset.node;
+  if (owner && form.elements.node && !form.elements.node.value) form.elements.node.value = owner;
+}
 function fillPools(form) {
   const sel = $(".pool-list", form);
   if (!sel) return;
   const node = form.elements.node?.value || "";
-  const pools = state.pools.filter((p) => p.active && (!node || p.node === node));
-  const byName = new Map();
-  for (const p of pools) {
-    const seen = byName.get(p.name);
-    if (!seen || p.available_gb < seen.available_gb) byName.set(p.name, p); // the tightest node
-  }
+  const local = state.cluster?.members?.find(m => m.local)?.name;
+  const pools = StorageView.pools(state.pools.filter(p => p.active &&
+    (node ? p.node === node : form.elements.node ? true : !local || p.node === local)));
   const was = sel.value;
-  const opts = [...byName.values()].sort((a, b) => b.available_gb - a.available_gb).map((p) =>
-    `<option value="${esc(p.name)}">${esc(poolText(p))} (${Math.floor(p.available_gb).toLocaleString()} GB free, ${esc(p.type)})</option>`);
+  const owner = sel.selectedOptions?.[0]?.dataset.node;
+  const opts = pools.sort((a, b) => b.available_gb - a.available_gb).map(p =>
+    `<option value="${esc(p.name)}" data-node="${p.shared ? "" : esc(p.node)}">${esc(poolChoiceText(p))} (${Math.floor(p.available_gb).toLocaleString()} GB free, ${esc(p.type)})</option>`);
   if (sel.dataset.original) opts.unshift(`<option value="">${esc(sel.dataset.original)}</option>`);
   sel.innerHTML = opts.join("") || `<option value="">No storage pool on this node</option>`;
-  if ([...sel.options].some((o) => o.value === was)) sel.value = was;
-  else if (!sel.dataset.original && byName.has("default")) sel.value = "default";
+  const kept = [...sel.options].find(o => o.value === was && (!owner || o.dataset.node === owner));
+  if (kept) kept.selected = true;
+  else if (!sel.dataset.original && pools.some(p => p.name === "default")) sel.value = "default";
 }
 $$("form").forEach((form) => {
   if ($(".pool-list", form) && form.elements.node) form.elements.node.addEventListener("change", () => fillPools(form));
@@ -695,8 +704,8 @@ async function renderP2V() {
   const local = (state.cluster?.members || []).find((m) => m.local);
   const select = $("#p2v-pool");
   const keep = select.value;
-  select.innerHTML = state.pools.filter((p) => p.active && (!local || p.node === local.name) && !["lvm", "iscsi"].includes(p.type))
-    .map((p) => `<option value="${esc(p.name)}">${esc(poolText(p))}</option>`).join("");
+  select.innerHTML = StorageView.pools(state.pools.filter((p) => p.active && (!local || p.node === local.name) && !["lvm", "iscsi"].includes(p.type)))
+    .map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))}</option>`).join("");
   if ([...select.options].some((o) => o.value === keep)) select.value = keep;
   const sessions = await api("/p2v/sessions");
   p2vSessions = sessions;
@@ -1725,8 +1734,8 @@ function openTemplateStorage(id) {
   openDialog("template-storage-dialog", { id, name: vm.name });
   $("#template-storage-name").textContent = vm.name;
   $("#template-storage-form").elements.pool.innerHTML = `<option value="">Keep current storage</option>`
-    + state.pools.filter((p) => p.node === vm.node && p.active).map((p) =>
-      `<option value="${esc(p.name)}">${esc(poolText(p))} · ${num(p.available_gb)} GB free</option>`).join("");
+    + StorageView.forNode(state.pools, vm.node).map((p) =>
+      `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} · ${num(p.available_gb)} GB free</option>`).join("");
   $("#template-storage-windows").hidden = !/windows/i.test(vm.os_type || "");
 }
 handlers["template-storage-dialog"] = async (f, ctx) => {
@@ -1814,9 +1823,9 @@ function openDeploy(uuid) {
   form.querySelector('button[value="ok"]').textContent = isTpl ? "Deploy VM" : "Clone VM";
   $("#deploy-src").innerHTML = `<svg><use href="#i-${isTpl ? "template" : "compute"}"/></svg><div><b>${esc(src.name)}</b>
     <span class="vm-sub">${src.vcpus} vCPU · ${num(src.memory_mb / 1024)} GB · ${src.disks.length} disk${src.disks.length === 1 ? "" : "s"} · ${esc(src.node || "")}</span></div>`;
-  const pools = state.pools.filter((p) => p.node === src.node && p.active);
+  const pools = StorageView.forNode(state.pools, src.node);
   form.elements.pool.innerHTML = `<option value="">Same pool as the ${isTpl ? "template" : "VM"}</option>`
-    + pools.map((p) => `<option value="${esc(p.name)}">${esc(poolText(p))} · ${num(p.available_gb)} GB free</option>`).join("");
+    + pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} · ${num(p.available_gb)} GB free</option>`).join("");
   syncSwitch(form);
 }
 handlers["deploy-dialog"] = async (f, ctx) => {
@@ -1900,8 +1909,8 @@ function renderEdit() {
   const e = editing;
   $("#edit-items").innerHTML = editItems().map((it) => `<li><button type="button" data-item="${it.key}" class="${it.key === e.selected ? "active" : ""}">
     <svg><use href="#${it.icon}"/></svg><span>${it.label}</span><em>${it.value}</em></button></li>`).join("");
-  const pools = state.pools.filter((p) => p.node === e.vm.node || !p.node);
-  const poolOpts = (cur) => (pools.length ? pools : [{ name: cur }]).map((p) => `<option value="${esc(p.name)}" ${p.name === cur ? "selected" : ""}>${esc(poolText(p))}${p.available_gb != null ? ` (${Math.round(p.available_gb).toLocaleString()} GB free)` : ""}</option>`).join("");
+  const pools = StorageView.pools(state.pools.filter((p) => p.node === e.vm.node || !p.node));
+  const poolOpts = (cur) => (pools.length ? pools : [{ name: cur }]).map((p) => `<option value="${esc(p.name)}" ${p.name === cur ? "selected" : ""}>${esc(poolChoiceText(p))}${p.available_gb != null ? ` (${Math.round(p.available_gb).toLocaleString()} GB free)` : ""}</option>`).join("");
   const pane = $("#edit-pane");
   const s = e.selected;
   if (s === "video") {
@@ -2206,7 +2215,7 @@ const migState = { vm: null, node: "" };
 function migDisks() {
   const form = $("#migrate-form"), mode = form.elements.mode.value, vm = migState.vm || { disks: [] };
   const node = mode === "both" ? form.elements.node.value : migState.node;
-  const pools = [...new Set(state.pools.filter((p) => p.node === node && p.active).map((p) => p.name))];
+  const pools = [...new Set(StorageView.forNode(state.pools, node).map((p) => p.name))];
   $(".mig-disks", form).innerHTML = (vm.disks || []).map((d, i) => {
     const opts = [d.pool, ...pools.filter((p) => p !== d.pool)];
     return `<tr><td>Disk ${i + 1}</td><td>${num(d.size_gb)} GB</td><td>${esc(d.pool)}</td>
@@ -2877,10 +2886,19 @@ async function renamePoolDisplayName(node, name) {
   const label = prompt(`Storage display name (${name}). Leave empty to use the Pool ID.`, pool.display_name || "");
   if (label == null) return;
   const group = StorageView.pools(state.pools).find((p) => p.members.some((m) => m.node === node && m.name === name));
-  for (const member of group?.members || [pool]) {
-    await patch(`/nodes/${enc(member.node)}/pools/${enc(member.name)}`, { display_name: label.trim() });
+  if (group?.shared && group.storage_id) {
+    const result = await patch(`/storage/${enc(group.storage_id)}`, { display_name: label.trim() });
+    const failed = result.results.filter(r => !r.ok);
+    await refresh("storage");
+    if (failed.length) throw new Error(`Storage name partly updated: ${failed.map(r => `${nodeLabel(r.node)}: ${r.error}`).join("; ")}`);
+  } else {
+    // Managers predating storage_id only expose the per-node rename route.
+    for (const member of group?.shared ? group.members : [pool]) {
+      await patch(`/nodes/${enc(member.node)}/pools/${enc(member.name)}`, { display_name: label.trim() });
+    }
+    await refresh("storage");
   }
-  toast("Storage name updated"); await refresh("storage");
+  toast("Storage name updated");
 }
 
 $("#pools").addEventListener("click", async (e) => {
@@ -2911,22 +2929,22 @@ function openPoolView(node, pool) {
   pvDlg.showModal();
   pvFiles();
 }
-function pvInfo() { return state.pools.find((p) => p.node === pv.node && p.name === pv.pool); }
+function pvInfo() { return StorageView.groupFor(state.pools, pv.node, pv.pool); }
 function pvSummary() {
   const p = pvInfo();
   if (!p) return;
-  $(".pv-title", pvDlg).textContent = `${poolText(p)} on ${nodeLabel(p.node)}`;
+  $(".pv-title", pvDlg).textContent = `${poolText(p)} · ${p.shared ? "Shared · cluster" : `Local · ${nodeLabel(p.node)}`}`;
   const used = pct(p.allocation_gb, p.capacity_gb), free = p.available_gb ?? p.capacity_gb - p.allocation_gb;
   $(".pv-stats", pvDlg).innerHTML = `
     <div class="stat"><span>Capacity</span><b>${sizeText(p.capacity_gb)}</b><em>${esc(poolTypeText(p))}</em></div>
     <div class="stat"><span>Used</span><b>${sizeText(p.allocation_gb)} <small>${used}%</small></b>${bar(used)}</div>
     <div class="stat"><span>Free</span><b>${sizeText(free)}</b><em>${p.active ? "Online" : "Offline"}</em></div>`;
-  const disks = state.vms.filter((v) => v.node === p.node).flatMap((v) => v.disks.map((d, i) => ({ vm: v, d, i }))).filter((x) => x.d.pool === p.name);
-  const isos = state.isos.filter((i) => i.pool === p.name);
-  $(".pv-kv", pvDlg).innerHTML = [["Node", esc(nodeOptionText(p.node))], ["Type", esc(poolTypeText(p))], ["Source", `<span class="mono">${esc(p.source)}</span>`],
+  const disks = StorageView.disks(state.pools, state.vms, p);
+  const isos = state.isos.filter(i => StorageView.isoBelongs(i, p));
+  $(".pv-kv", pvDlg).innerHTML = [["Node", p.shared ? `All nodes (${p.members.length} attached)` : esc(nodeOptionText(p.node))], ["Type", esc(poolTypeText(p))], ["Source", `<span class="mono">${esc(p.source)}</span>`],
     ["VM disks", `${disks.length} (${sizeText(disks.reduce((s, x) => s + x.d.size_gb, 0))} provisioned)`], ["ISOs", String(isos.length)]]
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
-  $(".pv-disks", pvDlg).innerHTML = disks.length ? disks.map((x) => `<tr><td class="vm-name"><a class="vm-link" href="#vm/${esc(x.vm.uuid)}">${esc(x.vm.name)}</a></td>
+  $(".pv-disks", pvDlg).innerHTML = disks.length ? disks.map((x) => `<tr><td class="vm-name"><a class="vm-link" href="#vm/${esc(x.vm.uuid)}">${esc(x.vm.name)}</a><span class="vm-sub">${esc(nodeLabel(x.vm.node))}</span></td>
     <td>Disk ${x.i + 1}</td><td>${num(x.d.size_gb)} GB</td><td><span class="badge ${esc(x.vm.state)}">${esc(x.vm.state)}</span></td></tr>`).join("")
     : empty(4, "No VM disks here yet");
   const files = ["dir", "disk", "nfs"].includes(p.type);
@@ -3050,7 +3068,12 @@ const del_ = (path) => del(path);
 
 // Options for an ISO picker; an ISO set by hand that is not in the library stays listed.
 function isoOptions(selected = "", none = "None") {
-  const items = state.isos.map((i) => [i.path, `${i.name} (${gbText(Math.max(1, Math.round(i.size_bytes / 1048576)))}${i.pool ? `, ${i.pool}` : ""})`]);
+  const items = state.isos.map((i) => {
+    const group = StorageView.pools(state.pools).find(p => StorageView.isoBelongs(i, p));
+    const owner = i.node || state.cluster?.members?.find(m => m.local)?.name;
+    const where = i.pool ? `${i.pool} · ${group?.shared ? "Shared" : `Local · ${nodeLabel(owner || "")}`}` : i.name === "ibHiCS guest tools" ? "Built in" : `System disk${owner ? ` · ${nodeLabel(owner)}` : ""}`;
+    return [i.path, `${i.name} (${gbText(Math.max(1, Math.round(i.size_bytes / 1048576)))}, ${where})`];
+  });
   if (selected && !items.some(([p]) => p === selected)) items.push([selected, selected.split("/").pop()]);
   return [["", none], ...items].map(([p, label]) =>
     `<option value="${esc(p)}" ${p === selected ? "selected" : ""}>${esc(label)}</option>`).join("");
@@ -3060,12 +3083,14 @@ function renderIsos() {
   fillIsoDest();
   const dest = $("#iso-dest").value;
   const [node, pool] = dest.split("|");
-  const isos = state.isos.filter((i) => dest ? i.pool === pool && (!i.node || i.node === node) : !i.pool);
-  $("#iso-location").textContent = `Install media for new VMs and the CD/DVD drive, kept in ${dest ? `${pool} / iso on ${node}` : "/var/lib/ibhics/iso"}`;
+  const group = StorageView.groupFor(state.pools, node, pool);
+  const owner = state.cluster?.members?.find(m => m.local)?.name;
+  const isos = state.isos.filter(i => dest ? StorageView.isoBelongs(i, group) : !i.pool);
+  $("#iso-location").textContent = `Install media for new VMs and the CD/DVD drive, kept in ${dest ? `${pool} / iso${group?.shared ? " · Shared" : ` on ${nodeLabel(node)}`}` : `/var/lib/ibhics/iso${owner ? ` on ${nodeLabel(owner)}` : ""}`}`;
   const users = (path) => state.vms.filter((v) => v.iso === path).map((v) => v.name);
   $("#isos").innerHTML = isos.length ? isos.map((i) => {
     const own = !i.pool && i.name !== "ibHiCS guest tools";
-    const where = i.pool ? `${i.pool}${i.folder ? ` / ${i.folder}` : ""}` : own ? "System disk" : "Built in";
+    const where = i.pool ? `${i.pool}${i.folder ? ` / ${i.folder}` : ""} · ${group?.shared ? "Shared" : `Local · ${nodeLabel(i.node || node)}`}` : own ? `System disk${i.node || owner ? ` · ${nodeLabel(i.node || owner)}` : ""}` : "Built in";
     return `<tr>
       <td data-label="ISO"><div class="name-cell">${avatar("i-cd")}<span class="vm-name">${esc(i.name)}</span></div></td>
       <td data-label="Stored on">${esc(where)}</td>
@@ -3083,15 +3108,19 @@ function fillIsoDest() {
   if (!sel) return;
   const was = sel.value;
   const initialized = sel.options.length > 0;
-  const pools = state.pools.filter((p) => p.active && ["dir", "disk", "nfs"].includes(p.type));
+  const pools = StorageView.isoPools(state.pools);
   sel.innerHTML = `<option value="">System disk (ISO library)</option>` + pools.map((p) =>
-    `<option value="${esc(`${p.node}|${p.name}`)}">${esc(poolText(p))} / iso · ${esc(nodeOptionText(p.node))} (${Math.floor(p.available_gb).toLocaleString()} GB free)</option>`).join("");
+    `<option value="${esc(`${p.node}|${p.name}`)}">${esc(poolText(p))} / iso · ${p.shared ? "Shared" : `Local · ${esc(nodeOptionText(p.node))}`} (${Math.floor(p.available_gb).toLocaleString()} GB free)</option>`).join("");
   if (initialized && [...sel.options].some((o) => o.value === was)) sel.value = was;
-  else if (pools.length) sel.value = `${pools.sort((a, b) => b.available_gb - a.available_gb)[0].node}|${pools[0].name}`;
+  else {
+    const preferred = StorageView.defaultIsoPool(state.pools);
+    if (preferred) sel.value = `${preferred.node}|${preferred.name}`;
+  }
 }
 $("#iso-dest").addEventListener("change", () => renderIsos());
 async function isoUploadUrl(file, input) {
-  const dest = input.closest("#page-storage") ? $("#iso-dest").value : "";
+  fillIsoDest();
+  const dest = $("#iso-dest")?.value || "";
   if (!dest) return `/api/v1/isos/${enc(file.name)}`;
   const [node, pool] = dest.split("|");
   const base = `/nodes/${enc(node)}/pools/${enc(pool)}`;
@@ -3498,12 +3527,24 @@ function clusterFaultTolerance(c, pools, vms, hosts) {
   const quorum = Math.floor((voters - 1) / 2);
   limits.push({ key: "quorum", n: quorum, text: voters === 2 ? "2 votes: losing either one stops quorum. Add a witness." : `${voters} votes: a majority (${Math.floor(voters / 2) + 1}) must stay online` });
   limits.push({ key: "nodes", n: Math.max(0, compute.length - 1), text: `${compute.length} compute node${compute.length === 1 ? "" : "s"}: one must keep running the VMs` });
-  // /pools lists each node's pools; a pool is shared when every compute node has it.
-  const onAll = (p) => compute.every((m) => pools.some((q) => q.name === p.name && q.node === m.name));
-  const vstore = pools.some((p) => p.name === "virtualstorage" || /gateway-exports/.test(p.source || "") || /virtual storage/i.test(p.display_name || ""));
-  const shared = pools.some((p) => p.shared || (compute.length > 1 && ["nfs", "iscsi"].includes(p.type) && onAll(p)));
-  const copies = vstore ? 2 : shared ? Infinity : 1;
-  limits.push({ key: "data", n: copies === Infinity ? Infinity : copies - 1, text: vstore ? "Virtual Storage keeps 2 copies of every disk" : shared ? "Shared storage (outside the nodes) holds the disks" : "Local disks only: VMs on a failed node stop until it returns" });
+  // Inspect each workload disk on its owning node; a shared pool elsewhere
+  // says nothing about a VM using a local disk with the same pool name.
+  const groups = StorageView.pools(pools);
+  const disks = vms.flatMap(v => (v.disks || []).map(d => ({v, d})));
+  let dataLimit;
+  if (disks.length) {
+    dataLimit = Math.min(...disks.map(({v, d}) => {
+      const group = groups.find(p => p.members.some(m => m.node === v.node && m.name === d.pool));
+      if (!group?.shared) return 0;
+      const attached = compute.filter(m => m.healthy !== false && group.members.some(p => p.node === m.name && p.active)).length;
+      let tolerance = Math.max(0, attached - 1);
+      const replication = typeof window !== "undefined" ? window.VirtualStorageUI?.redundancy?.(group) : null;
+      if (replication != null) tolerance = Math.min(tolerance, replication);
+      else if (/gateway-exports/.test(group.source || "")) tolerance = Math.min(tolerance, 1);
+      return tolerance;
+    }));
+  } else dataLimit = vms.length ? 0 : Infinity;
+  limits.push({ key: "data", n: dataLimit, text: dataLimit === 0 ? "A workload has local, unavailable or unprotected storage" : dataLimit === Infinity ? "Shared storage holds the workload disks" : `Workload storage tolerates ${dataLimit} node failure${dataLimit === 1 ? "" : "s"}` });
   const sizes = compute.map((m) => Number(hosts[m.name]?.memory_mb) || 0);
   const known = sizes.filter(Boolean);
   if (known.length) {
@@ -3818,7 +3859,7 @@ async function renderNodeDetail(auto = false) {
     <td>${v.vcpus}</td><td>${gbText(v.memory_mb)}</td><td>${esc(v.os_type || "")}</td>
   </tr>`).join("") : empty(5, "No VMs on this node.");
   $("#node-pools").innerHTML = pools.length ? pools.map((p) => `<tr>
-    <td><span class="vm-name">${esc(p.name)}</span></td><td>${esc(p.type)}</td>
+    <td><span class="vm-name">${esc(poolText(p))}</span><span class="vm-sub">${StorageView.groupFor(state.pools, p.node, p.name)?.shared ? '<a href="#storage">Shared · cluster</a>' : `Local · ${esc(nodeLabel(p.node))}`}</span></td><td>${esc(p.type)}</td>
     <td>${num(p.allocation_gb)} GB / ${num(p.capacity_gb)} GB ${usageBar({ used: p.allocation_gb, total: p.capacity_gb || 1, from: "of the pool" })}</td>
     <td>${num(p.available_gb ?? p.capacity_gb - p.allocation_gb)} GB</td></tr>`).join("") : empty(4, "No storage pools");
 
@@ -5678,8 +5719,8 @@ function importDefaultNetwork(vm, source) {
   const nets = importAvailableNetworks(vm);
   return nets.find((n) => n.name === source)?.name || nets.find((n) => n.name === "default")?.name || nets[0]?.name || "";
 }
-function importOptions(items, selected) {
-  return `<option value="" ${!selected ? "selected" : ""}>Select…</option>${selected && !items.includes(selected) ? `<option value="${esc(selected)}" selected disabled>${esc(selected)} (unavailable)</option>` : ""}` + items.map((name) => `<option value="${esc(name)}" ${selected === name ? "selected" : ""}>${esc(name)}</option>`).join("");
+function importOptions(items, selected, label = name => name) {
+  return `<option value="" ${!selected ? "selected" : ""}>Select…</option>${selected && !items.includes(selected) ? `<option value="${esc(selected)}" selected disabled>${esc(selected)} (unavailable)</option>` : ""}` + items.map((name) => `<option value="${esc(name)}" ${selected === name ? "selected" : ""}>${esc(label(name))}</option>`).join("");
 }
 function renderImportTargets() {
   $("#import-bulk").hidden = importChosen().length < 2;
@@ -5690,7 +5731,7 @@ function renderImportTargets() {
     r.cpu_cores ??= r.vcpus / r.cpu_sockets;
     r.vcpus = r.cpu_sockets * r.cpu_cores;
     importBatch.resources.set(vm.ref, r);
-    const pools = state.pools.filter((p) => p.node === t.node && p.active);
+    const pools = StorageView.forNode(state.pools, t.node);
     const field = (label, key, value, original, control, disk = null) => {
       const changed = String(value ?? "") !== String(original ?? "");
       const attrs = `data-target-vm="${v}" data-target-field="${key}" ${disk == null ? "" : `data-target-disk="${disk}"`} ${locked}`;
@@ -5719,11 +5760,11 @@ function renderImportTargets() {
         <button type="button" data-random-mac-vm="${v}" data-random-mac-nic="${i}" ${locked} title="Generate and use a random MAC">🎲</button></div>`;
       }).join("")}
 
-      ${!t.disks.length ? field("Storage pool", "pool", t.pool, initialPool, (attrs) => `<select ${attrs}>${importOptions(pools.map((p) => p.name), t.pool)}</select>`) : ""}
+      ${!t.disks.length ? field("Storage pool", "pool", t.pool, initialPool, (attrs) => `<select ${attrs}>${importOptions(pools.map((p) => p.name), t.pool, name => poolLabel(name, t.node))}</select>`) : ""}
       ${t.disks.map((d, i) => {
         const source = vm.disks_gb[i];
         const badge = source && d.size_gb && d.size_gb !== source ? `<span class="mg-resize-badge">${d.size_gb < source ? "SHRINK" : "GROW"}</span>` : "";
-        return `<div class="mg-target-disk"><h5>Disk ${i + 1} ${badge}</h5><div class="mg-target-grid">${field("Storage pool", "pool", d.pool, initialPool, (attrs) => `<select ${attrs}>${importOptions(pools.map((p) => p.name), d.pool)}</select>`, i)}${field("Size (GiB)", "size_gb", d.size_gb, source || null, (attrs) => `<input type="number" min="1" step="1" value="${d.size_gb ?? ""}" placeholder="Keep original size" ${attrs}>`, i)}</div></div>`;
+        return `<div class="mg-target-disk"><h5>Disk ${i + 1} ${badge}</h5><div class="mg-target-grid">${field("Storage pool", "pool", d.pool, initialPool, (attrs) => `<select ${attrs}>${importOptions(pools.map((p) => p.name), d.pool, name => poolLabel(name, t.node))}</select>`, i)}${field("Size (GiB)", "size_gb", d.size_gb, source || null, (attrs) => `<input type="number" min="1" step="1" value="${d.size_gb ?? ""}" placeholder="Keep original size" ${attrs}>`, i)}</div></div>`;
       }).join("")}</div>${shrinking ? '<p class="hint mg-shrink-hint">Shrink needs used space +10% (minimum +1 GiB). Checked after conversion; filesystem support required.</p>' : ""}
       <div class="mg-target-grid">${field(importBatch.replication ? "Start after cutover" : "Start after import", "start", t.start, false, (attrs) => `<input type="checkbox" ${t.start ? "checked" : ""} ${attrs}>`)}${/windows/i.test(vm.guest_os) && !$("#import-hib").hidden ? field("Clear hibernation", "clear_hibernation", t.clear_hibernation, false, (attrs) => `<input type="checkbox" ${t.clear_hibernation ? "checked" : ""} ${attrs}>`) : ""}</div></section></article>`;
   }).join("");
@@ -5748,7 +5789,7 @@ function renderImportTargets() {
     else if (disk != null) t.disks[Number(disk)][key] = value;
     else t[key] = value;
     if (key === "node") {
-      const pools = state.pools.filter((p) => p.node === t.node && p.active);
+      const pools = StorageView.forNode(state.pools, t.node);
       t.disks.forEach((d) => { if (!pools.some((p) => p.name === d.pool)) d.pool = pools[0]?.name || ""; });
       if (!pools.some((p) => p.name === t.pool)) t.pool = pools[0]?.name || "";
     }
@@ -5794,16 +5835,17 @@ function importCapacity() {
     const free = pool?.available_gb;
     const short = Number.isFinite(free) && free < entry.size;
     insufficient ||= short;
+    const label = pool ? poolChoiceText(pool) : `${nodeLabel(node)} / ${name || "Select pool"}`;
     const required = entry.size ? `${entry.unknown ? "≥ " : ""}${entry.size} GiB` : "Pending detection";
-    bars.push(`<div class="mg-pool-capacity ${short || !pool ? "is-short" : ""}"><strong>${esc(node)} / ${esc(name || "Select pool")}</strong><span>${required} required · ${Number.isFinite(free) ? `${Math.floor(free)} GiB` : "Unknown"} free</span><meter min="0" max="${Math.max(free || 0, entry.size, 1)}" value="${entry.size}" aria-label="${esc(node)} / ${esc(name)} required space"></meter>${entry.unknown ? '<small>Size detected after conversion; required space may increase.</small>' : ""}</div>`);
+    bars.push(`<div class="mg-pool-capacity ${short || !pool ? "is-short" : ""}"><strong>${esc(label)}</strong><span>${required} required · ${Number.isFinite(free) ? `${Math.floor(free)} GiB` : "Unknown"} free</span><meter min="0" max="${Math.max(free || 0, entry.size, 1)}" value="${entry.size}" aria-label="${esc(label)} required space"></meter>${entry.unknown ? '<small>Size detected after conversion; required space may increase.</small>' : ""}</div>`);
   }
   $("#import-capacity").innerHTML = bars.join("");
   return { invalid, insufficient };
 }
 function importTargetPools() {
   const sel = importForm.elements.pool, was = sel.value;
-  const pools = state.pools.filter((p) => p.node === importForm.elements.node.value && p.active);
-  sel.innerHTML = pools.map((p) => `<option value="${esc(p.name)}">${esc(poolText(p))} (${Math.floor(p.available_gb)} GB free, ${esc(p.type)})</option>`).join("");
+  const pools = StorageView.forNode(state.pools, importForm.elements.node.value);
+  sel.innerHTML = pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} (${Math.floor(p.available_gb)} GB free, ${esc(p.type)})</option>`).join("");
   if (pools.some((p) => p.name === was)) sel.value = was;
   importCapacity();
 }
@@ -6567,9 +6609,9 @@ $("#ct-rows").addEventListener("click", async (e) => {
 });
 // Where a container's disk lives, and moving it to another pool (stopped only).
 function ctStorage(c) {
-  const pools = [...new Set(state.pools.filter((p) => p.active && p.node === c.node).map((p) => p.name))];
+  const pools = [...new Set(StorageView.forNode(state.pools, c.node).map((p) => p.name))];
   $("#ct-storage").innerHTML = `<p>Pool <b>${esc(c.pool)}</b> · <span class="mono">${esc(c.path || "")}/rootfs.img</span></p>
-    <label>Move to <select id="ct-move-pool">${pools.filter((p) => p !== c.pool).map((p) => `<option>${esc(p)}</option>`).join("")}</select></label>
+    <label>Move to <select id="ct-move-pool">${pools.filter((p) => p !== c.pool).map((p) => `<option value="${esc(p)}">${esc(poolLabel(p, c.node))}</option>`).join("")}</select></label>
     <button type="button" class="small" id="ct-move" ${c.state === "running" || pools.length < 2 ? "disabled" : ""}>Move</button>
     <span class="hint">${c.state === "running" ? "Stop the container to move it." : "Copies the disk, config and snapshots, then removes the old folder."}</span>`;
 }

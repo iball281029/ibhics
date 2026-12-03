@@ -336,6 +336,10 @@ const state = {pools:[{node:'node1',name:'default',active:true,type:'dir',availa
                vms:[],imports:[],networks:['vs-lan','vs-wan','vm1-lan','vm1-other-lan','vm2-lan'].map(name=>({name})),sources:[]};
 const esc = s => String(s);
 const computeMembers=()=>[{name:'node1',healthy:true},{name:'node2',healthy:true}];
+const StorageView=require('./ibhics/manager/static/storage-view.js');
+const nodeLabel=name=>name;
+const poolLabel=(name,node)=>name;
+const poolChoiceText=p=>p.name;
 const renderMigrateSummary=noop;
 let refreshes=0, tab=null;
 const refresh=async () => {refreshes++};

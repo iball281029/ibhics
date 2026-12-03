@@ -87,9 +87,8 @@ window.FabricMap = (() => {
       vms.push({ vm, node, running: vm.state === "running", cpu: st.cpu_pct, rx: st.net_rx_bps || 0, tx: st.net_tx_bps || 0 });
     }
     const pools = [];
-    for (const p of state.pools || []) {
-      if (pools.some((x) => x.key === p.name)) continue;
-      pools.push({ key: p.name, name: p.display_name || p.name, used: p.capacity_gb ? (p.allocation_gb / p.capacity_gb) * 100 : 0, cap: p.capacity_gb || 0, alloc: p.allocation_gb || 0 });
+    for (const p of StorageView.pools(state.pools || [])) {
+      pools.push({ key: p.storage_id || JSON.stringify(p.members.map(m => [m.node, m.name])), name: p.display_name || p.name, used: p.capacity_gb ? (p.allocation_gb / p.capacity_gb) * 100 : 0, cap: p.capacity_gb || 0, alloc: p.allocation_gb || 0 });
     }
     pools.sort((a, b) => b.cap - a.cap);
     const witness = (state.cluster?.members || []).find((m) => m.role === "witness") || null;
@@ -407,13 +406,13 @@ window.FabricMap = (() => {
   // ---------- inside the datacenter: the HCI system in zones ----------
 
   function storeDevices() {
-    const raw = state.pools || [], out = new Map();
+    const raw = StorageView.pools(state.pools || []), out = new Map();
     for (const p of raw) {
-      const src = String(p.source || ""), vstore = p.name === "virtualstorage" || /gateway-exports/.test(src) || /virtual storage/i.test(p.display_name || "");
-      const kind = vstore ? "vstore" : p.type === "iscsi" ? "iscsi" : p.type === "nfs" ? "nas" : p.type === "lvm" ? "san" : "local";
-      const key = vstore ? "vstore" : kind === "local" ? `local:${p.node}:${p.name}` : `${kind}:${src || p.name}`;
+      const src = String(p.source || ""), vstore = p.shared && (p.name === "virtualstorage" || /gateway-exports/.test(src) || /virtual storage/i.test(p.display_name || ""));
+      const kind = !p.shared ? "local" : vstore ? "vstore" : p.type === "iscsi" ? "iscsi" : p.type === "nfs" ? "nas" : p.type === "lvm" ? "san" : "local";
+      const key = p.storage_id || JSON.stringify(p.members.map(m => [m.node, m.name]));
       const d = out.get(key) || { key, kind, name: p.display_name || p.name, source: src, nodes: new Set(), cap: 0, alloc: 0 };
-      d.nodes.add(p.node); d.cap = Math.max(d.cap, p.capacity_gb || 0); d.alloc = Math.max(d.alloc, p.allocation_gb || 0);
+      p.members.forEach(m => d.nodes.add(m.node)); d.cap = Math.max(d.cap, p.capacity_gb || 0); d.alloc = Math.max(d.alloc, p.allocation_gb || 0);
       out.set(key, d);
     }
     const order = { vstore: 0, san: 1, iscsi: 2, nas: 3, local: 4 };

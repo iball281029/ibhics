@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from ibhics.backup import RepositoryBusy
 from ibhics.backup.upgrade_guard import upgrade_guard
+from ibhics.hypervisor import PoolInfo, PoolType
 from ibhics.hypervisor.fake import FakeDriver
 from ibhics.manager import create_app
 from ibhics.manager.auth import Auth
@@ -295,7 +296,7 @@ def test_monitor_node_quorum_capacity_subscription_and_summary(tmp_path, monkeyp
     node = SimpleNamespace(
         name="node1",
         driver=SimpleNamespace(
-            list_pools=lambda: [SimpleNamespace(name="data", capacity_gb=100, available_gb=9)]
+            list_pools=lambda: [PoolInfo("data", PoolType.DIR, True, 100, 91, 9, "/local")]
         ),
     )
     healthy = [False]
@@ -310,6 +311,7 @@ def test_monitor_node_quorum_capacity_subscription_and_summary(tmp_path, monkeyp
         check_rpo=lambda: rpo_checks.append(True),
         targets=lambda: [SimpleNamespace(name="local")],
         usage=lambda name: [{"free_bytes": 9, "used_bytes": 91, "quota_bytes": 100}],
+        effective_shared=lambda target: False,
         jobs=lambda: [],
     )
     replications = SimpleNamespace(jobs=lambda: [{"name": "db", "state": "failed"}])

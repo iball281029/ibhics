@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('ibhics/manager/static/app.js', 'utf8');
 const context = vm.createContext({
+  StorageView: require('../../ibhics/manager/static/storage-view.js'),
   NetworkCore: require('../../ibhics/manager/static/network-core.js'),
   state: {hosts: {n1: {cpus: 8, memory_mb: 8192}}, summaries: {n1: {cpu_percent: 35, threads: 8, memory_used_mb: 2048, memory_mb: 8192}}, vms: [{node: 'n1'}]},
   esc: s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]),
