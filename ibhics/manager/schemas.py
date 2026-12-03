@@ -738,14 +738,14 @@ class BackupTargetOut(BaseModel):
     settings: dict  # the target's fields, secrets masked
 
     @classmethod
-    def from_target(cls, target: BackupTarget) -> BackupTargetOut:
+    def from_target(cls, target: BackupTarget, *, shared: bool | None = None) -> BackupTargetOut:
         fields = (*TARGET_FIELDS[target.type], "compression", "immutability_days")
         settings = {k: v for k, v in target.public_dict().items() if k in fields and v}
         return cls(
             name=target.name,
             type=target.type,
             source=target.describe(),
-            shared=target.shared,
+            shared=target.shared if shared is None else shared,
             on_demand=target.on_demand,
             settings=settings,
         )

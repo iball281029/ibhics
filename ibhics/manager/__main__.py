@@ -262,6 +262,9 @@ def _state_files(args) -> list[Path]:
         state.with_name("ha.json"),
         state.with_name("p2v.json"),
         state.with_name("activity.sqlite3"),
+        Path("/var/lib/ibhics/edge.json"),
+        Path("/var/lib/ibhics/networks-deleted.json"),
+        Path(os.environ.get("IBHICS_USAGE_FILE", "/var/lib/ibhics/usage.sqlite3")),
     ]
 
 

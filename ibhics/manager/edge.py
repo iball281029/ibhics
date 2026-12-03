@@ -28,7 +28,7 @@ class EdgeManager:
         self._lock = threading.Lock()
         self.config = EdgeConfig()
         self.router_node = ""
-        self._pushed: dict | None = None  # the compiled config the nodes have
+        self._applied: dict[str, tuple[dict, bool]] = {}  # successful config + router role per node
         self._pending: tuple[EdgeConfig, float] | None = None  # (previous config, deadline)
         self._timers = clock is time.monotonic  # tests drive the clock and call _expire
         if state_path and state_path.is_file():
@@ -108,7 +108,13 @@ class EdgeManager:
         self._expire()
         with self._lock:
             compiled = self._compiled(self.config).to_dict()
-            if compiled == self._pushed:
+            router = self._router_node()
+            present = {m.name for m in self._cluster.compute_members()}
+            self._applied = {n: value for n, value in self._applied.items() if n in present}
+            if all(
+                self._applied.get(m.name) == (compiled, m.name == router)
+                for m in self._cluster.compute_members()
+            ):
                 return False
             self.push(strict=False)
             return True
@@ -171,12 +177,13 @@ class EdgeManager:
         return names[0] if names else ""
 
     def _networks(self) -> set[str]:
+        names = set()
         for member in self._cluster.compute_members():
             try:
-                return {n.name for n in member.driver.list_networks()}
+                names.update(n.name for n in member.driver.list_networks())
             except NodeUnavailable:
                 continue
-        return {"default"}
+        return names or {"default"}
 
     def _change(
         self, config: EdgeConfig, router_node: str | None = None, safe: bool = False
@@ -207,13 +214,18 @@ class EdgeManager:
         router = self._router_node()
         missed = []
         compiled = self._compiled(self.config).to_dict()
-        self._pushed = compiled
         for member in self._cluster.compute_members():
             try:
-                member.driver.apply_edge(compiled, member.name == router)
+                role = member.name == router
+                if self._applied.get(member.name) == (compiled, role):
+                    continue
+                member.driver.apply_edge(compiled, role)
+                self._applied[member.name] = (copy.deepcopy(compiled), role)
             except NodeUnavailable:
+                self._applied.pop(member.name, None)
                 missed.append(member.name)  # it gets the config back when it restarts
             except Exception:
+                self._applied.pop(member.name, None)
                 if strict:
                     raise
                 missed.append(member.name)

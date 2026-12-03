@@ -22,6 +22,7 @@ from ..importer.diagnostics import test_source
 from ..importer.logs import clean_v2v_log, parse_v2v_log
 from ..importer.nics import validate_nics
 from ..importer.sources import IMAGE_SUFFIXES
+from .cluster_storage import storage_identity
 from .events import publish
 
 
@@ -122,6 +123,7 @@ class ImportManager:
         self._ids = itertools.count(1)
         self._lock = threading.RLock()
         self._nic_macs: dict[str, list[str]] = {}
+        self._space_reservations: dict[str, tuple[ImportJob, dict[str, float]]] = {}
         self.p2v = None  # P2VSessions, set by the app
         self.migrations = None  # MigrationManager, set by the app: moves relayed imports
         self._sleep = time.sleep
@@ -322,8 +324,13 @@ class ImportManager:
                     via = self._relay(member, source, pools, why)
                     if not node:
                         member = via  # no node was asked for: put it where it converts
+            pool_infos = {p.name: p for p in via.driver.list_pools()}
             if disks is None:
                 check_space(via, pool, vm)
+                info = pool_infos.get(pool)
+                required = {
+                    pool: sum(vm.disks_gb) * (2 if info and info.type in BLOCK_POOL_TYPES else 1)
+                }
             else:
                 # Raw conversion and an optional shrink working copy coexist in scratch.
                 required = {
@@ -348,6 +355,31 @@ class ImportManager:
                         raise NotEnoughSpace(
                             f"Insufficient space in pool {info.name!r}, including conversion files"
                         )
+            # The lock covers checking and reserving, including queued conversions.
+            # Sizes are known from discovery even when disk overrides were omitted.
+            demands: dict[str, float] = {}
+            capacities = {}
+            shared_storage = set()
+            for selected, size in required.items():
+                info = pool_infos.get(selected)
+                if info is None or size <= 0:
+                    continue
+                sid, scope = storage_identity(via.name, info)
+                if scope == "shared":
+                    shared_storage.add(sid)
+                demands[sid] = demands.get(sid, 0) + size
+                capacities[sid] = min(capacities.get(sid, info.available_gb), info.available_gb)
+            self._space_reservations = {
+                key: value
+                for key, value in self._space_reservations.items()
+                if value[0].state in ("queued", "running")
+            }
+            for sid, size in demands.items():
+                reserved = sum(r.get(sid, 0) for _, r in self._space_reservations.values())
+                if size + reserved > capacities[sid]:
+                    raise NotEnoughSpace(
+                        f"Insufficient space in storage {sid!r}, including queued/running imports"
+                    )
             job = ImportJob(
                 id=str(next(self._ids)),
                 source=source_name,
@@ -366,6 +398,12 @@ class ImportManager:
                 if n["mac_mode"] == "keep" and i < len(vm.macs)
             ]
             self._jobs.append(job)
+            # Preserve existing local admission, including single-node hybrid pools.
+            # Cross-node reservations apply only to identities proven shared.
+            self._space_reservations[job.id] = (
+                job,
+                {sid: size for sid, size in demands.items() if sid in shared_storage},
+            )
 
         def run() -> None:
             if job.state == "cancelled":
