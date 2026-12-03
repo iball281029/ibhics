@@ -541,6 +541,7 @@ class RemoteImport:
         nics: list[dict] | None = None,
         cpu_sockets: int | None = None,
         cpu_cores: int | None = None,
+        optimize_drivers: bool = True,
     ) -> VMInfo:
         body = {
             "source": source.to_dict(),
@@ -553,6 +554,8 @@ class RemoteImport:
             "start": start,
             "clear_hibernation": clear_hibernation,
         }
+        if not optimize_drivers:
+            body["optimize_drivers"] = False
         body["vm"].pop("sockets", None)
         body["vm"].pop("cores_per_socket", None)
         if cpu_sockets is not None or cpu_cores is not None:
@@ -604,7 +607,9 @@ class RemoteImport:
         finally:
             done.set()
         if resp.status_code < 400:
-            return info_from_json(resp.json())
+            info = info_from_json(resp.json())
+            info.import_warnings = resp.json().get("import_warnings", [])
+            return info
         detail = str(resp.json().get("detail", "")) if resp.content else ""
         if resp.status_code == 404 and detail.startswith("storage pool not found: "):
             raise PoolNotFound(detail.removeprefix("storage pool not found: "))

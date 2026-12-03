@@ -1039,6 +1039,8 @@ class NicTarget(BaseModel):
 
 
 class ImportRequest(BaseModel):
+    optimize_drivers: bool = True
+
     cpu_sockets: int | None = Field(default=None, ge=1, le=256)
     cpu_cores: int | None = Field(default=None, ge=1, le=256)
 
@@ -1062,6 +1064,8 @@ class ImportRequest(BaseModel):
 
 
 class ImportJobOut(BaseModel):
+    warnings: list[str] = Field(default_factory=list)
+
     nics: list[NicTarget] | None = Field(default=None, max_length=16)
     disks: list[DiskTarget] | None = None
     pool: str = "default"
@@ -1080,7 +1084,13 @@ class ImportJobOut(BaseModel):
     via: str = ""  # the node that converted it for `node`
 
 
+class AgentImportResult(VMOut):
+    import_warnings: list[str] = Field(default_factory=list)
+
+
 class AgentImport(BaseModel):
+    optimize_drivers: bool = True
+
     cpu_sockets: int | None = Field(default=None, ge=1, le=256)
     cpu_cores: int | None = Field(default=None, ge=1, le=256)
 

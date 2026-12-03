@@ -5303,7 +5303,7 @@ function renderImports() {
   $("#imports").innerHTML = state.imports.length ? state.imports.map((j) => `<tr>
     <td class="vm-sub" style="display:table-cell" title="${esc(j.vm)}">${esc(j.vm.split("/").pop())}</td><td>${esc(j.source)}</td>
     <td class="vm-name">${esc(j.name)}</td><td>${esc(j.node)}${j.disks ? `<span class="vm-sub">${j.disks.map((d, i) => `Disk ${i + 1}: ${esc(d.pool || j.pool)} / ${d.size_gb || "Original"} GiB`).join("<br>")}</span>` : ""}${j.via ? `<span class="vm-sub">via ${esc(j.via)}</span>` : ""}</td><td>${esc(when(j.created))}<span class="vm-sub">Elapsed ${importElapsed(j)}</span></td>
-    <td><span class="badge ${esc(j.state)}">${JOB_STATE[j.state] || esc(j.state)}</span></td>
+    <td><span class="badge ${esc(j.state)}">${JOB_STATE[j.state] || esc(j.state)}</span>${j.warnings?.length ? `<span class="badge" title="${esc(j.warnings.join("\n"))}" aria-label="Import warnings">⚠</span>` : ""}</td>
     <td class="vm-sub" style="display:table-cell">${esc(j.error || j.step || "")}
       ${j.percent != null ? `<progress max="100" value="${Number(j.percent)}" aria-label="Migration progress"></progress> ${Number(j.percent)}%` : ""}
       <button class="small" data-task-log="${esc(j.id)}" data-task-title="${esc(j.name)}">Log</button>${canOperate() && ["queued", "running"].includes(j.state) ? `<button class="small danger" data-import-cancel="${esc(j.id)}">Cancel</button>` : ""}</td></tr>`).join("") : empty(7, "No imports yet");
@@ -5502,7 +5502,7 @@ function importNetworkKeys(vm) {
 function importTarget(vm) {
   if (!importBatch.targets.has(vm.ref)) importBatch.targets.set(vm.ref, {
     node: importForm.elements.node.value, originalNode: importForm.elements.node.value,
-    pool: importForm.elements.pool.value, originalPool: importForm.elements.pool.value, start: false, clear_hibernation: false,
+    pool: importForm.elements.pool.value, originalPool: importForm.elements.pool.value, start: false, clear_hibernation: false, optimize_drivers: true,
     disks: (vm.disks_gb || []).map((size) => ({ pool: importForm.elements.pool.value, size_gb: size || null })),
   });
   return importBatch.targets.get(vm.ref);
@@ -5631,7 +5631,7 @@ function renderImportTargets() {
         const badge = source && d.size_gb && d.size_gb !== source ? `<span class="mg-resize-badge">${d.size_gb < source ? "SHRINK" : "GROW"}</span>` : "";
         return `<div class="mg-target-disk"><h5>Disk ${i + 1} ${badge}</h5><div class="mg-target-grid">${field("Storage pool", "pool", d.pool, initialPool, (attrs) => `<select ${attrs}>${importOptions(pools.map((p) => p.name), d.pool)}</select>`, i)}${field("Size (GiB)", "size_gb", d.size_gb, source || null, (attrs) => `<input type="number" min="1" step="1" value="${d.size_gb ?? ""}" placeholder="Keep original size" ${attrs}>`, i)}</div></div>`;
       }).join("")}</div>${shrinking ? '<p class="hint mg-shrink-hint">Shrink needs used space +10% (minimum +1 GiB). Checked after conversion; filesystem support required.</p>' : ""}
-      <div class="mg-target-grid">${field(importBatch.replication ? "Start after cutover" : "Start after import", "start", t.start, false, (attrs) => `<input type="checkbox" ${t.start ? "checked" : ""} ${attrs}>`)}${/windows/i.test(vm.guest_os) && !$("#import-hib").hidden ? field("Clear hibernation", "clear_hibernation", t.clear_hibernation, false, (attrs) => `<input type="checkbox" ${t.clear_hibernation ? "checked" : ""} ${attrs}>`) : ""}</div></section></article>`;
+      <div class="mg-target-grid">${field(importBatch.replication ? "Start after cutover" : "Start after import", "start", t.start, false, (attrs) => `<input type="checkbox" ${t.start ? "checked" : ""} ${attrs}>`)}${!importBatch.replication ? field("Optimize drivers (virtio, best effort)", "optimize_drivers", t.optimize_drivers, true, (attrs) => `<input type="checkbox" ${t.optimize_drivers ? "checked" : ""} ${attrs}>`) : ""}${/windows/i.test(vm.guest_os) && !$("#import-hib").hidden ? field("Clear hibernation", "clear_hibernation", t.clear_hibernation, false, (attrs) => `<input type="checkbox" ${t.clear_hibernation ? "checked" : ""} ${attrs}>`) : ""}</div></section></article>`;
   }).join("");
   const save = (input, reset = false) => {
     const vm = importChosen()[Number(input.dataset[reset ? "resetVm" : "targetVm"])];
@@ -5641,6 +5641,7 @@ function renderImportTargets() {
     let value = input.type === "checkbox" ? input.checked : input.value;
     if (["vcpus", "cpu_sockets", "cpu_cores", "memory_mb", "size_gb"].includes(key)) value = value === "" && key === "size_gb" ? null : Number(value);
     if (reset) value = key === "name" ? vm.name : ["vcpus", "memory_mb"].includes(key) ? vm[key] : key === "node" ? t.originalNode : key === "pool" ? t.originalPool : key === "size_gb" ? vm.disks_gb[Number(disk)] || null : false;
+    if (reset && key === "optimize_drivers") value = true;
     if (reset && key === "cpu_sockets") value = vm.sockets || 1;
     if (reset && key === "cpu_cores") value = vm.cores_per_socket || vm.vcpus;
     if (["mac", "mac_mode", "vlan"].includes(key)) {
@@ -5770,7 +5771,7 @@ const importWiz = wizard("import-dialog", {
     if (step === 3) {
       $("#import-summary").innerHTML = importChosen().map((vm) => {
         const t = importTarget(vm), r = importBatch.resources.get(vm.ref) || vm;
-        return `<article class="mg-vm-target"><h4>${esc(vm.name)} → ${esc(importBatch.names.get(vm.ref) ?? vm.name)}</h4><p>${esc(t.node)} · vCPU ${vm.vcpus} → ${r.vcpus} (${r.cpu_sockets || 1} × ${r.cpu_cores || r.vcpus}) · Memory ${vm.memory_mb} → ${r.memory_mb} MB · Start: ${t.start ? "Yes" : "No"} · Clear hibernation: ${t.clear_hibernation ? "Yes" : "No"}</p><p>${t.disks.map((d, i) => `Disk ${i + 1}: ${vm.disks_gb[i] || "Size detected after conversion"} → ${d.size_gb || "Original"} GiB / ${esc(d.pool)} ${d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i] ? "SHRINK" : vm.disks_gb[i] && d.size_gb > vm.disks_gb[i] ? "GROW" : ""}`).join("<br>") || `Storage pool: ${esc(t.pool)} · size detected after conversion`}</p><p>${importNetworkKeys(vm).map((src, i) => `NIC ${i + 1}: ${esc(src)} → ${esc(importNicLabel(vm, i, src))} · MAC ${esc(importNicMac(vm, i))}`).join("<br>")}</p></article>`;
+        return `<article class="mg-vm-target"><h4>${esc(vm.name)} → ${esc(importBatch.names.get(vm.ref) ?? vm.name)}</h4><p>${esc(t.node)} · vCPU ${vm.vcpus} → ${r.vcpus} (${r.cpu_sockets || 1} × ${r.cpu_cores || r.vcpus}) · Memory ${vm.memory_mb} → ${r.memory_mb} MB · Start: ${t.start ? "Yes" : "No"} · Clear hibernation: ${t.clear_hibernation ? "Yes" : "No"}${importBatch.replication ? "" : ` · Optimize drivers: ${t.optimize_drivers ? "Best effort" : "Compatible devices"}`}</p><p>${t.disks.map((d, i) => `Disk ${i + 1}: ${vm.disks_gb[i] || "Size detected after conversion"} → ${d.size_gb || "Original"} GiB / ${esc(d.pool)} ${d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i] ? "SHRINK" : vm.disks_gb[i] && d.size_gb > vm.disks_gb[i] ? "GROW" : ""}`).join("<br>") || `Storage pool: ${esc(t.pool)} · size detected after conversion`}</p><p>${importNetworkKeys(vm).map((src, i) => `NIC ${i + 1}: ${esc(src)} → ${esc(importNicLabel(vm, i, src))} · MAC ${esc(importNicMac(vm, i))}`).join("<br>")}</p></article>`;
       }).join("") + `<p class="hint">${importBatch.replication ? "Sync starts immediately. Shut down the source only when ready for cutover." : "Keep source VMs powered off until migration completes."}</p>`;
     }
   },
@@ -5800,6 +5801,7 @@ handlers["import-dialog"] = async (f) => {
         cpu_cores: (importBatch.resources.get(vm.ref) || {}).cpu_cores || (importBatch.resources.get(vm.ref) || vm).vcpus,
         source: importBatch.source, vm: vm.ref, name: importBatch.names.get(vm.ref) ?? vm.name,
         node: t?.node || f.get("node"), pool: t?.disks[0]?.pool || t?.pool || f.get("pool"), disks: t?.disks.length ? t.disks.map((d) => ({pool: d.pool, size_gb: d.size_gb})) : undefined, vcpus: (importBatch.resources.get(vm.ref) || vm).vcpus, memory_mb: (importBatch.resources.get(vm.ref) || vm).memory_mb, network: importNetworkKeys(vm).map((k, i) => importNicNetwork(vm, i, k)), nics: importNetworkKeys(vm).length ? importNetworkKeys(vm).map((k, i) => ({network: importNicNetwork(vm, i, k), mac_mode: importNicSettings(vm, i).mac_mode, mac: importNicSettings(vm, i).mac_mode === "custom" ? importNicSettings(vm, i).mac.toLowerCase() : null})) : undefined, start: t ? t.start : f.get("start") === "on",
+        optimize_drivers: t?.optimize_drivers ?? true,
         clear_hibernation: (t ? t.clear_hibernation : f.get("clear_hibernation") === "on") && /windows/i.test(vm.guest_os) && !$("#import-hib").hidden,
       });
       importBatch.submitted.add(vm.ref);

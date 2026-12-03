@@ -44,6 +44,7 @@ class NodeImport:
         nics: list[dict] | None = None,
         cpu_sockets: int | None = None,
         cpu_cores: int | None = None,
+        optimize_drivers: bool = True,
     ) -> VMInfo:
         """Convert first, then create the VM, so nothing half-made exists during the copy.
         The converted images wait on the target pool, not on the system disk."""
@@ -94,12 +95,15 @@ class NodeImport:
                     nics,
                     cpu_sockets,
                     cpu_cores,
+                    optimize_drivers,
                 )
         finally:
             self.progress.pop(name, None)
         if start:
             self._driver.start_vm(created.uuid)
-        return self._driver.get_vm(created.uuid)
+        result = self._driver.get_vm(created.uuid)
+        result.import_warnings = getattr(created, "import_warnings", [])
+        return result
 
     def cancel(self, name: str) -> bool:
         """Stop a running conversion; the import then fails as cancelled."""
@@ -133,10 +137,13 @@ class NodeImport:
         nics: list[dict] | None = None,
         cpu_sockets: int | None = None,
         cpu_cores: int | None = None,
+        optimize_drivers: bool = True,
     ) -> VMInfo:
         work = Path(tempfile.mkdtemp(prefix=f"import-{name}-", dir=base))
         try:
             extra = {"clear_hibernation": True} if clear_hibernation else {}
+            if not optimize_drivers:
+                extra["optimize_drivers"] = False
             converted = self._converter.convert(source, vm, name, work, track, **extra)
             if disks is not None:
                 if len(disks) != len(converted.images):
@@ -170,7 +177,9 @@ class NodeImport:
                         if mac in seen:
                             raise ValueError("duplicate MAC address")
                         seen.add(mac)
-                    target_nics.append(NicSpec(network=target["network"], mac=mac))
+                    target_nics.append(
+                        NicSpec(network=target["network"], mac=mac, model=converted.nic_model)
+                    )
             track("Creating the VM", 96)
             spec = VMSpec(
                 name=name,
@@ -181,6 +190,7 @@ class NodeImport:
                 firmware=converted.firmware,
                 disks=[
                     DiskSpec(
+                        bus=converted.disk_bus,
                         size_gb=(disks[i].get("size_gb") if disks else None)
                         or max(1, -(-image.stat().st_size // GIB)),
                         pool=(disks[i].get("pool") or pool) if disks else pool,
@@ -190,7 +200,7 @@ class NodeImport:
                 nics=target_nics
                 if target_nics is not None
                 else [
-                    NicSpec(network=_network_for(network, i), mac=mac)
+                    NicSpec(network=_network_for(network, i), mac=mac, model=converted.nic_model)
                     for i, mac in enumerate(
                         _pad(
                             # Two live NICs with one MAC break the LAN, so a VM still running
@@ -206,9 +216,12 @@ class NodeImport:
             created = self._driver.create_vm(spec)
             try:
                 keep = getattr(self._converter, "keep_nic_names", None)
-                if keep and "windows" not in vm.guest_os.lower():
+                if keep and converted.disk_bus == "virtio" and "windows" not in vm.guest_os.lower():
                     track("Keeping the guest's network names", 97)
-                    note = keep(converted.images, [nic.mac for nic in created.spec.nics])
+                    try:
+                        note = keep(converted.images, [nic.mac for nic in created.spec.nics])
+                    except Exception as exc:
+                        note = f"Could not keep NIC names: {exc}"
                     log.info("import %s: %s", name, note)
                 for index, image in enumerate(converted.images):
                     self._driver.import_disk(created.uuid, index, image)
@@ -218,6 +231,7 @@ class NodeImport:
         finally:
             # The source VM is untouched, so a failed resize can simply be retried.
             shutil.rmtree(work, ignore_errors=True)
+        created.import_warnings = converted.warnings
         return created
 
 

@@ -2066,6 +2066,7 @@ def create_app(
             body.memory_mb,
             body.start,
             clear_hibernation=body.clear_hibernation,
+            optimize_drivers=body.optimize_drivers,
             disks=[d.model_dump() for d in body.disks] if body.disks is not None else None,
             nics=[n.model_dump() for n in body.nics] if body.nics is not None else None,
             cpu_sockets=body.cpu_sockets,
