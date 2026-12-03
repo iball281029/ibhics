@@ -242,7 +242,11 @@ def main() -> None:
 
 
 def _state_files(args) -> list[Path]:
-    """The manager's own state: what a standby needs to take over."""
+    """The manager's own state: what a standby needs to take over.
+
+    pool-labels.json is not here: it names this node's own pools (its agent reads
+    it too), so copying it to another node would give that node's local storage
+    this node's name."""
     state = args.state_file
     return [
         state,
@@ -255,7 +259,6 @@ def _state_files(args) -> list[Path]:
         args.groups_file,
         args.migrate_state_file,
         state.with_name("replications.json"),
-        state.with_name("pool-labels.json"),
         state.with_name("ha.json"),
         state.with_name("p2v.json"),
         state.with_name("activity.sqlite3"),
