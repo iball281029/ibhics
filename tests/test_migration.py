@@ -286,3 +286,19 @@ def test_target_refreshes_the_vm_pools_before_moving(env):
     env.node2.refresh_pools = lambda names: seen.append(list(names))
     assert env.migrate(uuid, node="node2").status_code == 202
     assert ["shared"] in seen and env.where(uuid) == "node2"
+
+
+@pytest.mark.parametrize("kind", ["disk", "lvm"])
+def test_same_local_device_on_two_nodes_requires_disk_copy(env, kind):
+    for node in ("node1", "node2"):
+        response = env.client.post(
+            f"/api/v1/nodes/{node}/pools",
+            json={"name": "local-device", "type": kind, "device": "/dev/sdb", "confirm_wipe": True},
+        )
+        assert response.status_code == 201, response.text
+    uuid = env.create_vm("local-device-vm", pool="local-device")
+    assert env.migrate(uuid, node="node2", copy_storage=False).status_code == 409
+    response = env.migrate(uuid, node="node2")
+    assert response.status_code == 202, response.text
+    assert response.json()["copy_storage"] is True
+    assert env.where(uuid) == "node2"

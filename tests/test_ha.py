@@ -98,3 +98,19 @@ def test_settings_survive_a_manager_restart(env, tmp_path):
     beat(env)
     again = HighAvailability(env.cluster, state_path=tmp_path / "ha.json")
     assert again.enabled == {uuid} and again.records[uuid]["definition"]
+
+
+@pytest.mark.parametrize("kind", ["disk", "lvm"])
+def test_matching_local_devices_cannot_be_ha_protected(env, kind):
+    for node in ("node1", "node2"):
+        response = env.client.post(
+            f"/api/v1/nodes/{node}/pools",
+            json={"name": "local-device", "type": kind, "device": "/dev/sdb", "confirm_wipe": True},
+        )
+        assert response.status_code == 201, response.text
+    uuid = env.create_vm("local-device-vm", pool="local-device", node="node2")
+    with pytest.raises(InvalidState, match="not on storage shared"):
+        env.ha.set_enabled(uuid, True)
+    beat(env)
+    fail_node2(env)
+    assert env.node1.list_vms() == []

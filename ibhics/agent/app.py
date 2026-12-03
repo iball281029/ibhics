@@ -43,9 +43,9 @@ from ..manager.schemas import (
     HostSettingsIn,
     NetworkIn,
     NodeDisplayNameIn,
+    NodePoolOut,
     PoolCacheIn,
     PoolCreate,
-    PoolOut,
     RenameIn,
     SnapshotIn,
     SnapshotOut,
@@ -57,6 +57,10 @@ from ..manager.schemas import (
 )
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
 from ..storage_node import NodeProvisionIn, provision
+
+
+class PoolOut(NodePoolOut):
+    """Keep the agent's pool wire schema independent of manager-only metadata."""
 
 
 def create_agent_app(

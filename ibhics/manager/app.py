@@ -11,7 +11,7 @@ import logging
 import re
 import socket
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import (
@@ -54,6 +54,7 @@ from ..storage_software import software_status
 from . import datastore
 from .auth import Auth, AuthError, Forbidden, Role, User
 from .backups import BackupManager, Policy
+from .cluster_storage import group_pools, storage_identity
 from .deploys import Deploy, DeployManager
 from .edge import EdgeManager
 from .errors import install_cluster_errors, install_driver_errors
@@ -73,6 +74,7 @@ from .schemas import (
     CloneIn,
     ClusterCreate,
     ClusterOut,
+    ClusterStorageOut,
     DeployOut,
     DiskMovesIn,
     EdgeOut,
@@ -1344,10 +1346,26 @@ def create_app(
                 continue
             for pool in pools:
                 out = PoolOut.from_info(pool, member.name)
+                out.storage_id, out.scope = storage_identity(member.name, pool)
                 if member.local:
                     out.display_name = pool_labels.get(pool.name)
                 result.append(out)
         return result
+
+    @api.get("/storage", response_model=list[ClusterStorageOut])
+    def list_storage() -> list[ClusterStorageOut]:
+        rows = []
+        for member in cluster.compute_members():
+            try:
+                pools = member.driver.list_pools()
+            except NodeUnavailable as exc:
+                member.last_error = str(exc)
+                continue
+            for pool in pools:
+                if member.local:
+                    pool = replace(pool, display_name=pool_labels.get(pool.name))
+                rows.append((member.name, pool))
+        return [ClusterStorageOut(**asdict(storage)) for storage in group_pools(rows)]
 
     @api.patch("/nodes/{name}/pools/{pool}", response_model=PoolOut)
     def rename_pool(name: str, pool: str, body: NodeDisplayNameIn) -> PoolOut:
