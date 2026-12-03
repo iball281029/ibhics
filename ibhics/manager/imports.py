@@ -10,7 +10,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -42,6 +42,7 @@ class ImportJob:
     pool: str = "default"
     nics: list[dict] | None = None
     disks: list[dict] | None = None
+    warnings: list[str] = field(default_factory=list)
     via: str = ""  # the node that converted it, when the target could not reach the source
 
 
@@ -85,7 +86,7 @@ def check_space(member, pool: str, vm: SourceVM) -> None:
 UPLOAD_DIR = Path("/var/lib/ibhics/uploads")
 UPLOADS = "uploads"
 PHYSICAL = "physical"  # P2V: machines the agent copied to the manager's node
-UPLOAD_SUFFIXES = (".ova", *IMAGE_SUFFIXES)
+UPLOAD_SUFFIXES = (".ova", ".ovf", ".tar", ".tar.gz", ".tgz", ".zip", *IMAGE_SUFFIXES)
 
 
 def upload_path(folder: Path, filename: str) -> Path:
@@ -93,7 +94,7 @@ def upload_path(folder: Path, filename: str) -> Path:
     name = Path(filename).name
     if name != filename or name.startswith(".") or not name:
         raise ValueError("file name must not contain a path")
-    if Path(name).suffix.lower() not in UPLOAD_SUFFIXES:
+    if not name.lower().endswith(UPLOAD_SUFFIXES):
         raise ValueError(f"upload an OVA or a disk image ({', '.join(UPLOAD_SUFFIXES)})")
     return folder / name
 
@@ -257,6 +258,7 @@ class ImportManager:
         nics: list[dict] | None = None,
         cpu_sockets: int | None = None,
         cpu_cores: int | None = None,
+        optimize_drivers: bool = True,
     ) -> ImportJob:
         if cpu_sockets is not None or cpu_cores is not None:
             from ..hypervisor import VMSpec
@@ -384,6 +386,8 @@ class ImportManager:
                     import_vm = self.p2v.claim_import(vm.ref)
                     p2v_claimed = True
                 extra = {"clear_hibernation": True} if clear_hibernation else {}
+                if not optimize_drivers:
+                    extra["optimize_drivers"] = False
                 if disks is not None:
                     extra["disks"] = disks
                 if nics is not None:
@@ -402,6 +406,7 @@ class ImportManager:
                     progress=progress,
                     **extra,
                 )
+                job.warnings = getattr(info, "import_warnings", [])
                 if via is not member:
                     job.step, job.percent = f"Moving {name} to {member.name}", 99
                     self._move(info.uuid, via, member)
