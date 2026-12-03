@@ -992,6 +992,8 @@ class IsoOut(BaseModel):
     size_bytes: int
     pool: str = ""  # empty: the ISO library folder on the system disk
     folder: str = ""
+    node: str = ""
+    storage_id: str | None = None
 
 
 class PoolFileOut(BaseModel):

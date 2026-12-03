@@ -418,6 +418,7 @@ def create_app(
     )
     app.state.notifications = notifications
     notifications.storage_status = storage_controller.status
+    notifications.pool_label = pool_labels.get
     backups.notify = notifications.emit
     backups.record_backup = notifications.record_backup
     replications.notify = notifications.emit
@@ -1351,6 +1352,49 @@ def create_app(
                 rows.append((member.name, pool))
         return [ClusterStorageOut(**asdict(storage)) for storage in group_pools(rows)]
 
+    @api.patch("/storage/{storage_id:path}")
+    def rename_storage(storage_id: str, body: NodeDisplayNameIn) -> dict:
+        cluster.require_quorum()
+        attachments = []
+        results = []
+        for member in cluster.compute_members(healthy_only=False):
+            if not cluster.is_healthy(member):
+                results.append(
+                    {
+                        "node": member.name,
+                        "ok": False,
+                        "error": "node is unavailable; attachments could not be inspected",
+                    }
+                )
+                continue
+            try:
+                for info in member.driver.list_pools():
+                    identity, scope = storage_identity(member.name, info)
+                    if identity == storage_id:
+                        if scope != "shared":
+                            raise HTTPException(400, "rename local pools through their node")
+                        attachments.append((member, info))
+            except NodeUnavailable as exc:
+                results.append({"node": member.name, "ok": False, "error": str(exc)})
+        if not attachments:
+            raise HTTPException(404, "storage does not exist or has no reachable attachments")
+        for member, info in attachments:
+            try:
+                renamed = rename_pool(member.name, info.name, body)
+                results.append(
+                    {
+                        "node": member.name,
+                        "pool": info.name,
+                        "ok": True,
+                        "display_name": renamed.display_name,
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {"node": member.name, "pool": info.name, "ok": False, "error": str(exc)}
+                )
+        return {"storage_id": storage_id, "results": results}
+
     @api.patch("/nodes/{name}/pools/{pool}", response_model=PoolOut)
     def rename_pool(name: str, pool: str, body: NodeDisplayNameIn) -> PoolOut:
         cluster.require_quorum()
@@ -1395,8 +1439,25 @@ def create_app(
     # (such as "iso") that uploads go into.
 
     def pool_root(name: str, pool: str) -> str:
-        driver = cluster.member(name).driver
+        member = cluster.member(name)
+        driver = member.driver
         root = driver.pool_path(pool)
+        if root is None and not member.local:
+            info = next((p for p in driver.list_pools() if p.name == pool), None)
+            if info is not None:
+                identity, scope = storage_identity(name, info)
+                if scope == "shared":
+                    for local in cluster.compute_members():
+                        if not local.local:
+                            continue
+                        for attachment in local.driver.list_pools():
+                            if attachment.active and storage_identity(local.name, attachment) == (
+                                identity,
+                                scope,
+                            ):
+                                root = local.driver.pool_path(attachment.name)
+                                if root is not None:
+                                    return root
         if root is None:
             kind = next((p.type for p in driver.list_pools() if p.name == pool), None)
             if kind is None:
@@ -1998,8 +2059,9 @@ def create_app(
     @api.get("/isos", response_model=list[IsoOut])
     def list_isos() -> list[IsoOut]:
         files = sorted(iso_dir.iterdir()) if iso_dir.is_dir() else []
+        local_node = next((m.name for m in cluster.compute_members() if m.local), "")
         isos = [
-            IsoOut(name=p.name, path=str(p), size_bytes=p.stat().st_size)
+            IsoOut(name=p.name, path=str(p), size_bytes=p.stat().st_size, node=local_node)
             for p in files
             if p.is_file() and not p.name.startswith(".") and p.suffix.lower() == ".iso"
         ]
@@ -2024,6 +2086,8 @@ def create_app(
                             path=str(p),
                             size_bytes=p.stat().st_size,
                             pool=pool.name,
+                            node=member.name,
+                            storage_id=storage_identity(member.name, pool)[0],
                             folder=str(rel.parent) if rel.parent.parts else "",
                         )
                     )
@@ -2034,7 +2098,10 @@ def create_app(
             )
         return isos
 
-    @api.put("/isos/{filename}", response_model=IsoOut)
+    # Keep the upload response compatible; GET /isos supplies owner/storage metadata.
+    @api.put(
+        "/isos/{filename}", response_model=IsoOut, response_model_exclude={"node", "storage_id"}
+    )
     async def upload_iso(filename: str, request: Request) -> IsoOut:
         target = iso_path(iso_dir, filename)
         size = await receive_file(request, target)

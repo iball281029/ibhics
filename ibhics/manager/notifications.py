@@ -10,9 +10,11 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 
+from .cluster_storage import group_pools
 from .events import CATALOG, LEVELS, defaults, legacy_id
 from .settings import private_json
 
@@ -324,11 +326,18 @@ class Notifications:
             except Exception:
                 continue
         capacity = []
+        seen_repositories = set()
         for target in backups.targets():
             for usage in backups.usage(target.name):
                 free, used = usage.get("free_bytes"), usage.get("used_bytes")
                 if free is None or used is None:
                     continue
+                shared = backups.effective_shared(target)
+                repository_id = usage.get("repository_id") or target.name
+                if shared:
+                    if repository_id in seen_repositories:
+                        continue
+                    seen_repositories.add(repository_id)
                 total = (
                     usage.get("quota_bytes") or usage.get("filesystem_total_bytes") or free + used
                 )
@@ -338,23 +347,39 @@ class Notifications:
                         "warning",
                         "capacity",
                         f"Repository space below 10%: {target.name}",
-                        f"capacity:repository:{target.name}:{usage.get('node')}",
+                        f"capacity:repository:{repository_id}"
+                        + ("" if shared else f":{usage.get('node')}"),
                     )
+        rows = []
         for member in cluster.compute_members():
             try:
                 for pool in member.driver.list_pools():
-                    capacity.append(
-                        f"Pool {member.name}/{pool.name}: {pool.available_gb:g} GiB free"
-                    )
-                    if pool.capacity_gb and pool.available_gb / pool.capacity_gb < 0.1:
-                        self.emit(
-                            "warning",
-                            "capacity",
-                            f"Pool space below 10%: {member.name}/{pool.name}",
-                            f"capacity:pool:{member.name}:{pool.name}",
-                        )
+                    if getattr(member, "local", False) and getattr(self, "pool_label", None):
+                        pool = replace(pool, display_name=self.pool_label(pool.name))
+                    rows.append((member.name, pool))
             except Exception:
                 continue
+        for storage in group_pools(rows):
+            shared = storage.scope == "shared"
+            owner = storage.attachments[0].node
+            label = storage.display_name or storage.name
+            title = f"Storage {label}" if shared else f"Pool {owner}/{storage.name}"
+            capacity.append(f"{title}: {storage.available_gb:g} GiB free")
+            if (
+                (storage.active or not shared)
+                and storage.capacity_gb
+                and storage.available_gb / storage.capacity_gb < 0.1
+            ):
+                self.emit(
+                    "warning",
+                    "capacity",
+                    f"{title}: space below 10%"
+                    if shared
+                    else f"Pool space below 10%: {owner}/{storage.name}",
+                    f"capacity:storage:{storage.id}"
+                    if shared
+                    else f"capacity:pool:{owner}:{storage.name}",
+                )
         for kind, sub in settings.subscription().items():
             if not isinstance(sub, dict) or sub.get("days") is None:
                 continue

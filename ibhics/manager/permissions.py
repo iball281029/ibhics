@@ -36,6 +36,7 @@ def category(route: str) -> str:
         return "network"
     if (
         path == "storage"
+        or path.startswith("storage/")
         or path.startswith(("pools", "virtual-storage", "isos"))
         or "/pools" in path
     ):

@@ -447,5 +447,9 @@ window.VirtualStorageUI = (() => {
     if (latest) window.StorageScene?.mount(document.getElementById("vs-topology"), latest,
       StorageView.pools(state.pools).find(ownsPool), replicationConnected(latest));
   }
-  return {render, ownsPool, selectTab, mountScene};
+  function redundancy(pool) {
+    if (!latest || !ownsPool(pool)) return null;
+    return replicationConnected(latest) ? 1 : 0;
+  }
+  return {render, ownsPool, selectTab, mountScene, redundancy};
 })();
