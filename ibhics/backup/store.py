@@ -46,8 +46,7 @@ class RepositoryLock:
                 self._waiting_writers += 1
             try:
                 while self._writer or (
-                    self._readers >= 2 or self._waiting_writers
-                    if shared else self._readers
+                    self._readers >= 2 or self._waiting_writers if shared else self._readers
                 ):
                     if not blocking:
                         return False
@@ -145,8 +144,12 @@ class Store(abc.ABC):
         token = uuid4().hex.encode()
         with self._gate():
             key = next(
-                (f".repository-backup-{slot}" for slot in range(2)
-                 if not self.exists(f".repository-backup-{slot}")), None
+                (
+                    f".repository-backup-{slot}"
+                    for slot in range(2)
+                    if not self.exists(f".repository-backup-{slot}")
+                ),
+                None,
             )
             if key is None:
                 raise RepositoryBusy("Both repository backup slots are occupied")

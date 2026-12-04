@@ -67,6 +67,7 @@ def test_remote_vm_state_remains_an_enum_for_os_context_and_migration_checks():
 
     from ibhics.hypervisor.base import VMInfo, VMSpec, VMState
     from ibhics.hypervisor.serialize import info_from_json
+
     vm = VMInfo(uuid="test", spec=VMSpec(name="test"), state=VMState.RUNNING)
     payload = {**asdict(vm.spec), "uuid": vm.uuid, "state": "running"}
     restored = info_from_json(payload)

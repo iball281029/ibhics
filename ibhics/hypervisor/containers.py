@@ -657,9 +657,12 @@ class LxcContainers:
     def _shared_home(self, home):
         code, output = self._run(["findmnt", "-T", str(home), "-n", "-o", "FSTYPE,OPTIONS"])
         parts = output.split()
-        return (code == 0 and len(parts) == 2 and parts[0] == "nfs4"
-                and not {"local_lock=all", "local_lock=posix", "ro"}.intersection(
-                    parts[1].split(",")))
+        return (
+            code == 0
+            and len(parts) == 2
+            and parts[0] == "nfs4"
+            and not {"local_lock=all", "local_lock=posix", "ro"}.intersection(parts[1].split(","))
+        )
 
     def ha_takeover(self, name: str, failed: str) -> ContainerInfo:
         from .container_migration import MARKER, atomic

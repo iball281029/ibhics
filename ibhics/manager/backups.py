@@ -631,8 +631,10 @@ class BackupManager:
                     if job.cancel_requested:
                         raise BackupCancelled("Cancelled by operator")
                     with self._backup_lock(
-                        job, self._target_locks[target.name] if target.exclusive
-                        else self._target_locks[target.name].backup
+                        job,
+                        self._target_locks[target.name]
+                        if target.exclusive
+                        else self._target_locks[target.name].backup,
                     ):
                         info = member.backups.backup(uuid, target, selected)
                 finally:

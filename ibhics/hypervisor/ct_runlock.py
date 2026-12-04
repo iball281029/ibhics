@@ -99,8 +99,13 @@ def acquire(home, run_dir=RUN_DIR, timeout=TIMEOUT):
         # --scope runs the command as our child, so the readiness pipe still works.
         scope = []
         if shutil.which("systemd-run") and Path("/run/systemd/system").is_dir():
-            scope = ["systemd-run", "--scope", "--quiet", "--collect",
-                     f"--unit=ibhics-ctlock-{home.name}-{token[:8]}"]
+            scope = [
+                "systemd-run",
+                "--scope",
+                "--quiet",
+                "--collect",
+                f"--unit=ibhics-ctlock-{home.name}-{token[:8]}",
+            ]
         child = subprocess.Popen(
             [
                 *scope,
@@ -161,8 +166,11 @@ def release(home, run_dir=RUN_DIR, timeout=TIMEOUT):
 def _fence(home):
     subprocess.run(
         ["lxc-stop", "-P", str(home.parent), "-n", home.name, "-k"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=60, check=False,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+        check=False,
     )
 
 

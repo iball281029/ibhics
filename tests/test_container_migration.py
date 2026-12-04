@@ -117,16 +117,20 @@ def test_manager_migration_route_and_recovery_keep_inventory_single(
         monkeypatch.setattr(driver, "containers", lambda backend=backend: backend)
         cluster.add_local(name, driver)
     client = TestClient(create_app(cluster))
-    assert client.post(
-        "/api/v1/containers/app/migrate", json={"node": "node2", "mode": "offline"}
-    ).status_code == 409
-    result = client.post(
-        "/api/v1/containers/app/migrate", json={"node": "node2"}
+    assert (
+        client.post(
+            "/api/v1/containers/app/migrate", json={"node": "node2", "mode": "offline"}
+        ).status_code
+        == 409
     )
+    result = client.post("/api/v1/containers/app/migrate", json={"node": "node2"})
     assert result.status_code == 200, result.text
     assert result.json()["node"] == "node2"
-    expected = ("Live (memory kept)" if live_available else
-                "Restarted on destination: criu is not installed on node1")
+    expected = (
+        "Live (memory kept)"
+        if live_available
+        else "Restarted on destination: criu is not installed on node1"
+    )
     assert result.json()["result"] == expected
     job = client.get("/api/v1/backup/jobs").json()[-1]
     assert job["kind"] == "ct-migrate" and job["state"] == "done"
@@ -142,8 +146,9 @@ def test_manager_migration_route_and_recovery_keep_inventory_single(
     )
 
 
-def checkpoint_lab(monkeypatch, states, dump_error=False, restore_error=False,
-                   partial_restore=False):
+def checkpoint_lab(
+    monkeypatch, states, dump_error=False, restore_error=False, partial_restore=False
+):
     """Exercise the subprocess wrapper without executing LXC or CRIU."""
     from types import SimpleNamespace
 

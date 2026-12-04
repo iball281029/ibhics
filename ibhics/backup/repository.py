@@ -122,7 +122,8 @@ class Repository:
     def reading(self, shared=False, check_cancel=None):
         """Keep GC away from source chunks while verifying, copying or restoring."""
         lease = (
-            self.store.waiting(shared, check_cancel) if check_cancel is not None
+            self.store.waiting(shared, check_cancel)
+            if check_cancel is not None
             else (self.store.shared if shared else self.store.exclusive)()
         )
         with lease:

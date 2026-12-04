@@ -31,10 +31,21 @@ def checkpoint(backend, base, name, restore=False):
     with tempfile.TemporaryFile() as stderr:
         try:
             result = subprocess.run(
-                ["lxc-checkpoint", "-P", str(base), "-n", name,
-                 "-D", str(directory), "-r" if restore else "-s"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=stderr, timeout=120, check=False,
+                [
+                    "lxc-checkpoint",
+                    "-P",
+                    str(base),
+                    "-n",
+                    name,
+                    "-D",
+                    str(directory),
+                    "-r" if restore else "-s",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                timeout=120,
+                check=False,
             )
             if result.returncode == 0:
                 return None
@@ -70,9 +81,11 @@ def resume(backend, base, spec, marker):
             if marker.get("checkpoint"):
                 # Restore must hold the lock even if LXC skips pre-start hooks.
                 backend._runlock_acquire(base / spec.name)
-                error = (checkpoint(backend, base, spec.name, restore=True)
-                         if shutil.which("criu") else
-                         f"criu is not installed on {backend.node_name}")
+                error = (
+                    checkpoint(backend, base, spec.name, restore=True)
+                    if shutil.which("criu")
+                    else f"criu is not installed on {backend.node_name}"
+                )
                 if not error and backend._info(base, spec).state == "running":
                     method = "live"
                 else:
@@ -157,8 +170,11 @@ def operate(backend, action, name, body):
                 marker["stop_started"] = time.time()
                 atomic(home / MARKER, marker)
                 if marker["live"]:
-                    error = (checkpoint(backend, base, name) if shutil.which("criu") else
-                             f"criu is not installed on {backend.node_name}")
+                    error = (
+                        checkpoint(backend, base, name)
+                        if shutil.which("criu")
+                        else f"criu is not installed on {backend.node_name}"
+                    )
                     marker["checkpoint"] = not error
                     if error:
                         marker["live_error"] = error

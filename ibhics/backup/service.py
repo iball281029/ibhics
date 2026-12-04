@@ -116,8 +116,10 @@ class NodeBackup:
         key = (uuid, target.name)
         now = time.time()
         with self._progress_lock:
-            if any(vm == uuid and status["state"] == "running"
-                   for (vm, _), status in self._progress.items()):
+            if any(
+                vm == uuid and status["state"] == "running"
+                for (vm, _), status in self._progress.items()
+            ):
                 raise RepositoryBusy("A backup is already running for this VM")
             cancel = self._cancel[key] = threading.Event()
             self._progress[key] = {
@@ -343,9 +345,12 @@ class NodeBackup:
                 compression=destination.compression,
                 immutability_days=destination.immutability_days,
             )
-            for repo in sorted((src, dst), key=lambda repo: (
-                repository_identity(source) if repo is src else repository_identity(destination)
-            )):
+            for repo in sorted(
+                (src, dst),
+                key=lambda repo: (
+                    repository_identity(source) if repo is src else repository_identity(destination)
+                ),
+            ):
                 stack.enter_context(repo.store.waiting())
             return src.transfer(
                 backup_id,
@@ -461,8 +466,11 @@ class NodeBackup:
                     result.update(verified="failed", reason="No guest heartbeat before timeout")
                     self._verify_capacity(target, backup_id, pool)
                     vm = self._restore(
-                        Repository(store), backup_id, f"ibhics-verify-{uuid4().hex[:16]}",
-                        pool, isolated=True,
+                        Repository(store),
+                        backup_id,
+                        f"ibhics-verify-{uuid4().hex[:16]}",
+                        pool,
+                        isolated=True,
                     )
                     self._driver.start_vm(vm.uuid)
                     deadline = time.monotonic() + timeout

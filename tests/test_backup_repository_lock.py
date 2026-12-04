@@ -165,12 +165,13 @@ def test_backup_concurrent_duplicate_chunk_counts_only_the_actual_writer(stores,
             return [0]
 
         def read(self, offset, count):
-            return data[offset:offset + count]
+            return data[offset : offset + count]
 
     def synchronized_publish(original):
         def publish(key, payload):
             barrier.wait(timeout=3)
             return original(key, payload)
+
         return publish
 
     for store in stores:

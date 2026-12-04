@@ -51,17 +51,21 @@ def test_backup_pipeline_reads_ahead_on_owner_and_preserves_manifest(tmp_path, i
             if offset == CHUNK:
                 assert processing.wait(3)
                 next_read.set()
-            return data[offset:offset + count]
+            return data[offset : offset + count]
 
     repo = Repository(Store(tmp_path / "repo"), CHUNK)
     parent = {"chunk_size": CHUNK, "disks": [{"size_bytes": len(data), "chunks": [None] * 5}]}
     point = repo.backup_readers(
-        make_vm(), [Reader()], {}, {"incremental": incremental},
+        make_vm(),
+        [Reader()],
+        {},
+        {"incremental": incremental},
         parent=parent if incremental else None,
     )
     expected = [
         hashlib.sha256(block).hexdigest() if block.strip(b"\0") else None
-        for offset in range(0, len(data), CHUNK) for block in [data[offset:offset + CHUNK]]
+        for offset in range(0, len(data), CHUNK)
+        for block in [data[offset : offset + CHUNK]]
     ]
     manifest = repo.manifest(point.id)
     assert manifest["disks"][0]["chunks"] == expected
@@ -115,8 +119,11 @@ with DirStore(Path(sys.argv[1])).shared():
     root = tmp_path / "repo"
     store = DirStore(root)
     child = subprocess.Popen(
-        [sys.executable, "-c", code, str(root)], stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        [sys.executable, "-c", code, str(root)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
         cwd=Path(__file__).resolve().parents[1],
     )
     try:
@@ -151,7 +158,7 @@ def test_backup_and_maintenance_wait_across_independent_stores(tmp_path, holder_
 
     with ThreadPoolExecutor(1) as pool:
         try:
-            with (first.shared() if holder_shared else first.exclusive()):
+            with first.shared() if holder_shared else first.exclusive():
                 future = pool.submit(waiter)
                 assert attempted.wait(3)
                 assert not acquired.wait(0.1)
@@ -159,7 +166,6 @@ def test_backup_and_maintenance_wait_across_independent_stores(tmp_path, holder_
         finally:
             release.set()
         future.result(timeout=3)
-
 
 
 def test_backup_prune_waits_for_both_node_jobs_and_backup_waits_for_prune(tmp_path):

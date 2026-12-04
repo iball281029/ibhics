@@ -149,8 +149,11 @@ def install(api, cluster, backups, ha=None) -> None:
         raise ContainerNotFound(name)
 
     def out(member, ct) -> dict:
-        return {**ct.to_dict(), "node": member.name,
-                "ha_enabled": bool(ha and ct.spec.name in ha.enabled)}
+        return {
+            **ct.to_dict(),
+            "node": member.name,
+            "ha_enabled": bool(ha and ct.spec.name in ha.enabled),
+        }
 
     def cts(member):
         return member.driver.containers()
@@ -215,7 +218,8 @@ def install(api, cluster, backups, ha=None) -> None:
             committing = False
             try:
                 receipt = cts(source).migration(
-                    "prepare", name,
+                    "prepare",
+                    name,
                     {"node": destination.name, "allow_stop": body.allow_stop, "mode": body.mode},
                 )
                 cts(destination).migration("probe", name, receipt)

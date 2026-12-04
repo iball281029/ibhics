@@ -316,8 +316,10 @@ def create_app(
     from .container_ha import ContainerHA
 
     container_ha = ContainerHA(
-        cluster, state_path=ha._path.with_name("container-ha.json")
-        if ha is not None and getattr(ha, "_path", None) else None,
+        cluster,
+        state_path=ha._path.with_name("container-ha.json")
+        if ha is not None and getattr(ha, "_path", None)
+        else None,
         tasks=backups,
     )
     migrations = migrations or MigrationManager(cluster, busy=backing_up)
@@ -490,12 +492,11 @@ def create_app(
             area = category(route)
             sensitive_read = (request.method, route) in ADMIN_ROUTES
             # Chat consumes a paid allowance but only reads infrastructure context.
-            changes = (
-                request.method not in ("GET", "HEAD", "OPTIONS")
-                and route not in {
-                    f"{API}/assistant/chat", f"{API}/assistant/plan", f"{API}/assistant/review"
-                }
-            )
+            changes = request.method not in ("GET", "HEAD", "OPTIONS") and route not in {
+                f"{API}/assistant/chat",
+                f"{API}/assistant/plan",
+                f"{API}/assistant/review",
+            }
             if (changes or sensitive_read) and area not in auth.permissions(user):
                 raise Forbidden(
                     f"this needs operator/admin permission for {area}; you are {user.role}"
