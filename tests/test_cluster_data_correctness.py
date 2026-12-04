@@ -231,7 +231,7 @@ def test_firewall_retries_failed_node_unchanged_policy_and_network_union():
 
 @pytest.mark.parametrize("node", ["node1", "node2"])
 @pytest.mark.parametrize("extra_nic", [False, True])
-def test_container_network_prevents_delete_and_vlan_change(tmp_path, node, extra_nic):
+def test_container_network_prevents_delete_but_allows_vlan_change(tmp_path, node, extra_nic):
     env = Env(tmp_path)
     assert (
         env.client.post("/api/v1/networks", json={"name": "ctnet", "vlan": 18}).status_code == 201
@@ -249,9 +249,9 @@ def test_container_network_prevents_delete_and_vlan_change(tmp_path, node, extra
     response = env.client.delete("/api/v1/networks/ctnet")
     assert response.status_code == 409 and "Container" in response.text
     response = env.client.put("/api/v1/networks/ctnet", json={"name": "ctnet", "vlan": 19})
-    assert response.status_code == 409 and "Container" in response.text
+    assert response.status_code == 200, response.text
     for d in [env.node1, env.node2]:
-        assert next(n for n in d.list_networks() if n.name == "ctnet").vlan == 18
+        assert next(n for n in d.list_networks() if n.name == "ctnet").vlan == 19
 
 
 def test_takeover_paths_and_optional_missing_files(tmp_path, monkeypatch):
@@ -271,6 +271,7 @@ def test_takeover_paths_and_optional_missing_files(tmp_path, monkeypatch):
     files = _state_files(args)
     assert Path("/var/lib/ibhics/edge.json") in files
     assert Path("/var/lib/ibhics/networks-deleted.json") in files
+    assert Path("/var/lib/ibhics/networks.json") in files
     assert tmp_path / "custom.sqlite3" in files
     assert "pool-labels.json" not in {p.name for p in files}
     shared = tmp_path / "shared"
@@ -369,7 +370,7 @@ def test_network_guard_single_node_container():
     client = TestClient(create_app(driver))
     assert client.delete("/api/v1/networks/ctnet").status_code == 409
     assert (
-        client.put("/api/v1/networks/ctnet", json={"name": "ctnet", "vlan": 19}).status_code == 409
+        client.put("/api/v1/networks/ctnet", json={"name": "ctnet", "vlan": 19}).status_code == 200
     )
 
 

@@ -264,6 +264,8 @@ class NetworkOut(BaseModel):
     vlan: int | None = None
     nodes: list[str] = Field(default_factory=list, description="compute nodes that have it")
     configurations: dict[str, dict] = Field(default_factory=dict)
+    revision: int = 1
+    drift: list[dict[str, str]] = Field(default_factory=list)
 
 
 class DiskEditIn(BaseModel):

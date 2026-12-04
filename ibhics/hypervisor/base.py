@@ -789,6 +789,13 @@ class HypervisorDriver(abc.ABC):
     def create_network(self, spec: NetworkSpec) -> NetworkInfo:
         raise NotImplementedError
 
+    def retag_network(self, name: str, vlan: int) -> NetworkInfo:
+        """Move consumers without stopping them; restore the old network on failure."""
+        raise NotImplementedError
+
+    def rename_network(self, name: str, new_name: str) -> NetworkInfo:
+        raise NotImplementedError
+
     def delete_network(self, name: str) -> None:
         raise NotImplementedError
 

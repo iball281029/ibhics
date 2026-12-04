@@ -123,7 +123,8 @@ def test_network_edit_and_sync(tmp_path):
         assert "lab" not in {n.name for n in node.list_networks()}
     vm(env.node2, "web", "52:54:00:cc:00:01", "lab2")
     busy = client.put("/api/v1/networks/lab2", json={"name": "lab3", "vlan": 32})
-    assert busy.status_code == 409 and "move its VMs" in busy.json()["detail"]
+    assert busy.status_code == 200, busy.text
+    assert env.node2.list_vms()[0].spec.nics[0].network == "lab3"
     assert client.put("/api/v1/networks/default", json={"name": "x", "vlan": 5}).status_code == 409
 
 
@@ -146,13 +147,14 @@ def test_vlans_reach_every_node_by_themselves(tmp_path):
     env.node1.create_network(NetworkSpec("lab", 30))  # made while node2 was away
     client = TestClient(create_app(env.cluster, edge_state=tmp_path / "edge.json"))
     sync = client.app.state.sync_networks
+    assert sync() == []  # First inventory bootstraps without changing a node.
     assert sync() == ["lab@node2"]
     assert "lab" in {n.name for n in env.node2.list_networks()}
     assert sync() == []
     # Deleted on purpose: a node that still has it does not bring it back.
     assert client.delete("/api/v1/networks/lab").status_code == 204
     env.node1.create_network(NetworkSpec("lab", 30))
-    assert sync() == []
+    assert sync() == ["lab@node1"]  # Remove the tombstoned network on return.
     assert "lab" not in {n.name for n in env.node2.list_networks()}
     # Made again through the API: it is wanted everywhere once more.
     client.delete("/api/v1/networks/lab")

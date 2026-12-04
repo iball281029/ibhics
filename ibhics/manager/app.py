@@ -36,8 +36,6 @@ from ..cluster import Cluster, NodeUnavailable, Topology
 from ..hypervisor import (
     HypervisorDriver,
     InvalidState,
-    NetworkInfo,
-    NetworkSpec,
     VMExists,
     VMInfo,
     VMNotFound,
@@ -98,8 +96,6 @@ from .schemas import (
     MigrateRequest,
     MigrationOut,
     NetTestIn,
-    NetworkIn,
-    NetworkOut,
     NodeDisplayNameIn,
     NodeJoin,
     PasswordChange,
@@ -1128,188 +1124,10 @@ def create_app(
             )
         member.driver.host_system().power(body.action)
 
-    # VM networks: the LAN (default) and VLANs on it, the same on every compute node so
-    # VMs can move between them.
+    from .networks import install_network_routes
 
-    @api.get("/networks", response_model=list[NetworkOut])
-    def list_networks() -> list[NetworkOut]:
-        found: dict[str, NetworkOut] = {}
-        for member in cluster.compute_members():
-            for net in member.driver.list_networks():
-                out = found.setdefault(net.name, NetworkOut(**asdict(net)))
-                out.nodes.append(member.name)
-                out.configurations[member.name] = {"bridge": net.bridge, "vlan": net.vlan}
-        return sorted(found.values(), key=lambda n: (n.vlan or 0, n.name))
-
-    @api.post("/networks", response_model=NetworkOut, status_code=status.HTTP_201_CREATED)
-    def create_network(body: NetworkIn) -> NetworkOut:
-        cluster.require_quorum()
-        _remember_deleted(body.name, False)
-        done = []
-        try:
-            for member in cluster.compute_members():
-                member.driver.create_network(body.to_spec())
-                done.append(member)
-        except Exception:
-            for member in done:  # all nodes or none, so VMs never land where it is missing
-                try:
-                    member.driver.delete_network(body.name)
-                except Exception:
-                    pass
-            raise
-        return NetworkOut(
-            name=body.name, bridge=f"ibr{body.vlan}", vlan=body.vlan, nodes=[m.name for m in done]
-        )
-
-    def _network_in_use(name: str) -> None:
-        for member in cluster.compute_members():
-            for vm in member.driver.list_vms():
-                if any(n.network == name for n in vm.spec.nics):
-                    raise InvalidState(
-                        f"VM {vm.spec.name!r} is on network {name!r}: move its VMs first"
-                    )
-            try:
-                containers = member.driver.containers().list()
-            except NotImplementedError:
-                containers = []  # older drivers do not support containers
-            for ct in containers:
-                if any(card["network"] == name for card in ct.spec.interfaces()):
-                    raise InvalidState(
-                        f"Container {ct.spec.name!r} is on network {name!r}: move it first"
-                    )
-        cfg = edge.config
-        if any(r.network == name for r in cfg.routers) or any(
-            name in (r.src, r.dst) for r in cfg.rules
-        ):
-            raise InvalidState(f"firewall rules or a router use {name!r}: change them first")
-
-    @api.put("/networks/{name}", response_model=NetworkOut)
-    def update_network(name: str, body: NetworkIn) -> NetworkOut:
-        """Rename a VLAN network or change its tag, on every node. Only while no VM, firewall
-        rule or router uses it, so nothing running loses its network."""
-        cluster.require_quorum()
-        if name == "default":
-            raise InvalidState("the default network is the LAN itself and stays")
-        _network_in_use(name)
-        members = cluster.compute_members()
-        old = {}
-        for member in members:
-            net = next((n for n in member.driver.list_networks() if n.name == name), None)
-            if net is not None:
-                old[member.name] = net
-        if not old:
-            raise InvalidState(f"no network named {name!r}")
-        previous = next(iter(old.values()))
-        removed, created = [], []
-        try:
-            for member in members:
-                if member.name in old:
-                    member.driver.delete_network(name)
-                    removed.append(member)
-            for member in members:
-                if member.name in old:
-                    member.driver.create_network(body.to_spec())
-                    created.append(member)
-        except Exception:
-            for member in created:  # put every node back as it was
-                try:
-                    member.driver.delete_network(body.name)
-                except Exception:
-                    pass
-            for member in removed:
-                try:
-                    member.driver.create_network(
-                        NetworkSpec(name=previous.name, vlan=previous.vlan)
-                    )
-                except Exception:
-                    pass
-            raise
-        return NetworkOut(
-            name=body.name,
-            bridge=f"ibr{body.vlan}",
-            vlan=body.vlan,
-            nodes=[m.name for m in created],
-        )
-
-    @api.post("/networks/{name}/sync", response_model=NetworkOut)
-    def sync_network(name: str) -> NetworkOut:
-        """Add a network to the compute nodes that miss it, so VMs can run anywhere."""
-        cluster.require_quorum()
-        have, missing, spec = [], [], None
-        for member in cluster.compute_members():
-            net = next((n for n in member.driver.list_networks() if n.name == name), None)
-            if net is None:
-                missing.append(member)
-            else:
-                have.append(member.name)
-                spec = net
-        if spec is None:
-            raise InvalidState(f"no network named {name!r}")
-        if spec.vlan is None:
-            raise InvalidState("the default network is on every node already")
-        for member in missing:
-            member.driver.create_network(NetworkSpec(name=spec.name, vlan=spec.vlan))
-            have.append(member.name)
-        return NetworkOut(name=spec.name, bridge=spec.bridge, vlan=spec.vlan, nodes=have)
-
-    deleted_path = edge_state.with_name("networks-deleted.json") if edge_state else None
-    deleted_networks: set[str] = set()
-    if deleted_path and deleted_path.is_file():
-        try:
-            deleted_networks.update(json.loads(deleted_path.read_text()))
-        except (ValueError, OSError):
-            pass
-
-    def _remember_deleted(name: str, deleted: bool) -> None:
-        (deleted_networks.add if deleted else deleted_networks.discard)(name)
-        if deleted_path:
-            deleted_path.parent.mkdir(parents=True, exist_ok=True)
-            deleted_path.write_text(json.dumps(sorted(deleted_networks)))
-
-    def sync_all_networks() -> list[str]:
-        """Give every compute node every VLAN network another node has (a node that was
-        away when a VLAN was made gets it when it is back). Returns 'name@node' added."""
-        if not cluster.has_quorum():
-            return []
-        seen: dict[str, NetworkInfo] = {}
-        have: dict[str, set[str]] = {}
-        members = []
-        for member in cluster.compute_members():
-            try:
-                nets = member.driver.list_networks()
-            except Exception:
-                continue  # unreachable now: next round
-            members.append((member, nets))
-            for n in nets:
-                if n.vlan is not None:
-                    seen.setdefault(n.name, n)
-                    have.setdefault(n.name, set()).add(member.name)
-        added = []
-        for member, nets in members:
-            names = {n.name for n in nets}
-            vlans = {n.vlan for n in nets}
-            for name, net in seen.items():
-                if name in names or name in deleted_networks or net.vlan in vlans:
-                    continue  # present, deleted on purpose, or its tag is taken here
-                try:
-                    member.driver.create_network(NetworkSpec(name=name, vlan=net.vlan))
-                    added.append(f"{name}@{member.name}")
-                except Exception:
-                    logging.getLogger(__name__).exception(
-                        "could not add network %s to %s", name, member.name
-                    )
-        return added
-
-    app.state.sync_networks = sync_all_networks
-
-    @api.delete("/networks/{name}", status_code=status.HTTP_204_NO_CONTENT)
-    def delete_network(name: str) -> None:
-        cluster.require_quorum()
-        _network_in_use(name)
-        _remember_deleted(name, True)
-        for member in cluster.compute_members():
-            if any(n.name == name for n in member.driver.list_networks()):
-                member.driver.delete_network(name)
+    install_network_routes(api, app, cluster, edge, edge_state)
+    sync_all_networks = app.state.sync_networks
 
     # Distributed firewall: one config for the cluster.
 

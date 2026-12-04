@@ -1412,6 +1412,16 @@ class LibvirtDriver(HypervisorDriver):
             raise
         return NetworkInfo(spec.name, bridge, vlan=spec.vlan)
 
+    def retag_network(self, name: str, vlan: int) -> NetworkInfo:
+        from .network_changes import change_network
+
+        return change_network(self, name, vlan=vlan)
+
+    def rename_network(self, name: str, new_name: str) -> NetworkInfo:
+        from .network_changes import change_network
+
+        return change_network(self, name, new_name=new_name)
+
     def delete_network(self, name: str) -> None:
         if name == "default":
             raise InvalidState("the default network is the LAN itself and stays")
@@ -1423,12 +1433,17 @@ class LibvirtDriver(HypervisorDriver):
             net = self._conn.networkLookupByName(name)
         except libvirt.libvirtError:
             raise InvalidState(f"no network named {name!r}") from None
-        vlan = vlan_of(ET.fromstring(net.XMLDesc(0)).find("bridge").get("name", ""))
+        bridge = ET.fromstring(net.XMLDesc(0)).find("bridge").get("name", "")
+        vlan = vlan_of(bridge)
         if net.isActive():
             net.destroy()
         net.undefine()
-        if vlan is not None:
-            self._drop_vlan(vlan)
+        # A rename can leave an old definition on the same bridge. Its tombstone
+        # removes the definition, never the bridge that the new name still uses.
+        if vlan is not None and not any(n.bridge == bridge for n in self.list_networks()):
+            ports = Path("/sys/class/net") / bridge / "brif"
+            if not ports.is_dir() or all(p.name == f"br0.{vlan}" for p in ports.iterdir()):
+                self._drop_vlan(vlan)
 
     def _bridges(self) -> dict[str, str]:
         return {n.name: n.bridge for n in self.list_networks()}
@@ -1441,6 +1456,24 @@ class LibvirtDriver(HypervisorDriver):
         state = Path(edge.EDGE_STATE)
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps({"config": cfg.to_dict(), "router": router}))
+
+    def refresh_network_firewall(self) -> None:
+        """Rebind rules after retag without flushing addresses on unrelated bridges."""
+        state = Path(edge.EDGE_STATE)
+        if not state.is_file():
+            return
+        data = json.loads(state.read_text())
+        cfg = edge.EdgeConfig.from_dict(data["config"])
+        if cfg.routers:
+            # Legacy routed networks also need their gateway/DHCP moved.
+            self.restore_edge()
+            return
+        bridges = self._bridges()
+        cfg.validate(set(bridges))
+        rules = Path("/etc/ibhics/edge.nft")
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(edge.render_nft(cfg, bridges, "br0", router=False))
+        self.run(["nft", "-f", str(rules)])
 
     def restore_edge(self) -> None:
         """Put the router and firewall back after a reboot, from the last config."""

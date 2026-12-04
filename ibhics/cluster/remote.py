@@ -315,6 +315,18 @@ class RemoteDriver(HypervisorDriver):
         resp = self._client.request("POST", "/networks", json=asdict(spec))
         return NetworkInfo(**self._ok(resp).json())
 
+    def retag_network(self, name: str, vlan: int) -> NetworkInfo:
+        resp = self._client.request(
+            "POST", f"/networks/{name}/retag", json={"vlan": vlan}, timeout=180
+        )
+        return NetworkInfo(**self._ok(resp).json())
+
+    def rename_network(self, name: str, new_name: str) -> NetworkInfo:
+        resp = self._client.request(
+            "POST", f"/networks/{name}/rename", json={"name": new_name}, timeout=180
+        )
+        return NetworkInfo(**self._ok(resp).json())
+
     def delete_network(self, name: str) -> None:
         self._ok(self._client.request("DELETE", f"/networks/{name}"))
 

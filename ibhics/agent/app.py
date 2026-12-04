@@ -381,6 +381,14 @@ def create_agent_app(
         def create_network(body: NetworkIn) -> dict:
             return asdict(driver.create_network(body.to_spec()))
 
+        @api.post("/networks/{name}/retag")
+        def retag_network(name: str, body: dict) -> dict:
+            return asdict(driver.retag_network(name, int(body["vlan"])))
+
+        @api.post("/networks/{name}/rename")
+        def rename_network(name: str, body: dict) -> dict:
+            return asdict(driver.rename_network(name, str(body["name"])))
+
         @api.delete("/networks/{name}", status_code=status.HTTP_204_NO_CONTENT)
         def delete_network(name: str) -> None:
             driver.delete_network(name)
