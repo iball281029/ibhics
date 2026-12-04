@@ -2836,6 +2836,14 @@ async function topoMove(uuid, nics) {
   $("#topo-refresh").addEventListener("click", () => { if (ntopo.edit) return; ntopo.nics = {}; refresh("network").catch(fail); });
 }
 
+function networkImpact(name) {
+  const affected = [
+    ...state.vms.filter(v => v.nics.some(n => n.network === name)).map(v => `VM: ${v.name} (${v.node || 'Local'})`),
+    ...(state.containers || []).filter(c => c.network === name || (c.nics || []).some(n => n.network === name)).map(c => `Container: ${c.name} (${c.node || 'Local'})`)
+  ];
+  return affected.length ? `<div class="nw-warn"><p>เครือข่ายของเครื่องเหล่านี้จะย้ายไป VLAN ใหม่ทันที</p><ul>${affected.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : '';
+}
+
 function networkContainerCount(name) {
   return (state.containers || []).filter(c =>
     c.network === name || (c.nics || []).some(n => n.network === name)
@@ -2847,10 +2855,10 @@ function renderNetworks() {
   $("#networks").innerHTML = state.networks.map((n) => {
     const vms = state.vms.filter((v) => v.nics.some((x) => x.network === n.name)).length;
     const containers = networkContainerCount(n.name);
-    return `<tr><td><div class="name-cell">${avatar("i-nic")}<span class="vm-name">${esc(n.name)}</span></div></td>
+    return `<tr><td><div class="name-cell">${avatar("i-nic")}<span class="vm-name">${esc(n.name)}</span>${n.drift?.length ? '<span class="nw-warn">drift</span>' : ''}</div></td>
       <td>VLAN ${vlanId(n)}${n.vlan ? "" : ` <span class="muted">(native)</span>`}</td><td class="mono">${esc(n.bridge)}</td>
       <td>${esc(n.nodes.join(", "))}</td><td>${vms}</td>
-      <td><div class="actions">${admin && n.name !== "default" ? `<button class="small danger" data-net-del="${esc(n.name)}" ${vms || containers ? "disabled" : ""}>Remove</button>` : ""}</div></td></tr>`;
+      <td><div class="actions">${admin && n.name !== "default" ? `<button class="small danger" data-net-del="${esc(n.name)}" ${vms || containers ? 'disabled title="Network is in use by VMs or containers"' : ""}>Remove</button>` : ""}</div></td></tr>`;
   }).join("") || empty(6, "No networks");
 }
 $("#networks").addEventListener("click", async (e) => {
@@ -6159,11 +6167,11 @@ function renderNetworkStudio() {
     const nodes = n.nodes || [n.node || 'Local'];
     const missing = n.vlan && computeCount > nodes.length;
     const actions = isAdmin() && n.name !== 'default' ? `<div class="nw-switch-actions">
-      ${missing ? `<button type="button" data-sw-sync="${esc(n.name)}" title="Create it on every compute node">Add to all nodes</button>` : ''}
-      <button type="button" data-sw-edit="${esc(n.name)}" ${inUse ? `disabled title="Move its ${vms} VMs and ${containers} containers to another network first"` : ''}>Edit</button>
+      ${missing || n.drift?.length ? `<button type="button" data-sw-sync="${esc(n.name)}" title="Reconcile desired network on every compute node">${missing ? 'Add to all nodes' : 'Reconcile'}</button>` : ''}
+      <button type="button" data-sw-edit="${esc(n.name)}">Edit</button>
       <button type="button" class="danger" data-sw-del="${esc(n.name)}" ${inUse ? `disabled title="Move its ${vms} VMs and ${containers} containers to another network first"` : ''}>Delete</button></div>` : '';
-    const form = nw.switchEdit === n.name ? `<form class="nw-switch-form" data-sw-form="${esc(n.name)}"><label>Name<input name="name" value="${esc(n.name)}" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}"></label><label>VLAN ID<input name="vlan" type="number" min="1" max="4094" value="${n.vlan || ''}" required></label><div class="nw-switch-actions"><button type="submit" class="primary">Save</button><button type="button" data-sw-cancel>Cancel</button></div></form>` : '';
-    return `<article class="nw-panel"><h3>${esc(n.name)}</h3><div class="nw-vlan">${vlanId(n)}<small>${n.vlan ? 'TAGGED VLAN' : 'NATIVE VLAN'}</small></div><p>${vms} virtual machines · ${containers} containers</p><small>${esc(nodes.join(' · '))} · ${esc(n.bridge || 'br0')}${missing ? ` <b class="nw-warn">· not on every node</b>` : ''}</small>${form || actions}</article>`;
+    const form = nw.switchEdit === n.name ? `<form class="nw-switch-form" data-sw-form="${esc(n.name)}">${networkImpact(n.name)}<label>Name<input name="name" value="${esc(n.name)}" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}"></label><label>VLAN ID<input name="vlan" type="number" min="1" max="4094" value="${n.vlan || ''}" required></label><div class="nw-switch-actions"><button type="submit" class="primary">Save</button><button type="button" data-sw-cancel>Cancel</button></div></form>` : '';
+    return `<article class="nw-panel"><h3>${esc(n.name)}${n.drift?.length ? ` <span class="nw-warn" title="${esc(n.drift.map(d => `${d.node}: ${d.problem}`).join('; '))}">drift</span>` : ''}</h3><div class="nw-vlan">${vlanId(n)}<small>${n.vlan ? 'TAGGED VLAN' : 'NATIVE VLAN'}</small></div><p>${vms} virtual machines · ${containers} containers</p><small>${esc(nodes.join(' · '))} · ${esc(n.bridge || 'br0')}${missing ? ` <b class="nw-warn">· not on every node</b>` : ''}</small>${form || actions}</article>`;
   }).join('');
   requestAnimationFrame(nwDrawPolicy);
   nwSafeBanner();
@@ -6227,7 +6235,7 @@ $('#nw-switch-cards').addEventListener('click', async (e) => {
       if (!confirm(`Delete virtual switch ${b.dataset.swDel} from every node? VMs must not use it.`)) return;
       await del(`/networks/${enc(b.dataset.swDel)}`); toast(`${b.dataset.swDel} deleted`); await refresh('network');
     } else if (b.dataset.swSync) {
-      await post(`/networks/${enc(b.dataset.swSync)}/sync`, {}); toast(`${b.dataset.swSync} is on every node now`); await refresh('network');
+      await post(`/networks/${enc(b.dataset.swSync)}/sync`, {}); toast(`${b.dataset.swSync} reconciled · review drift status`); await refresh('network');
     }
   } catch (err) { fail(err); }
 });

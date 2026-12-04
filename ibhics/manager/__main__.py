@@ -270,6 +270,7 @@ def _state_files(args) -> list[Path]:
         args.users_file.with_name("ai-codex") / "auth.json",
         Path("/var/lib/ibhics/edge.json"),
         Path("/var/lib/ibhics/networks-deleted.json"),
+        Path("/var/lib/ibhics/networks.json"),
         Path(os.environ.get("IBHICS_USAGE_FILE", "/var/lib/ibhics/usage.sqlite3")),
     ]
 

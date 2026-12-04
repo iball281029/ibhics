@@ -53,7 +53,7 @@ assert.equal(context.importCapacity().insufficient,false);
 chosen.push({name:'b',disks_gb:[30]});
 state.pools = [pool('one')];
 assert.equal(context.importCapacity().invalid,true);
-extract('function networkContainerCount(', '$("#networks").addEventListener(');
+extract('function networkImpact(', '$("#networks").addEventListener(');
 extract('function renderNetworkStudio(', 'function nwDrawPolicy(');
 context.isAdmin=()=>true;
 state.networks=[{name:'ctnet',vlan:18,nodes:['one','two']}];
@@ -67,7 +67,7 @@ for (const container of [
   assert.match(elements.get('#networks').innerHTML,/data-net-del="ctnet" disabled/);
   context.renderNetworkStudio();
   const html=elements.get('#nw-switch-cards').innerHTML;
-  assert.match(html,/data-sw-edit="ctnet" disabled/);
+  assert.doesNotMatch(html,/data-sw-edit="ctnet" disabled/);
   assert.match(html,/data-sw-del="ctnet" disabled/);
 }
 state.containers=[];

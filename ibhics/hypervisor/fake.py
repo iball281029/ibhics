@@ -75,7 +75,7 @@ class FakeDriver(HypervisorDriver):
         self.seeds: dict[str, dict[str, str]] = {}
         # Per VM: (info, spec, disk contents, state) for each snapshot, oldest first.
         self._snaps: dict[str, list[tuple[SnapshotInfo, VMSpec, list[bytearray], VMState]]] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def host_info(self) -> HostInfo:
         return HostInfo(
@@ -510,6 +510,38 @@ class FakeDriver(HypervisorDriver):
         with self._lock:
             info = NetworkInfo(spec.name, f"ibr{spec.vlan}", vlan=spec.vlan)
             self._networks[spec.name] = info
+            return copy.deepcopy(info)
+
+    def retag_network(self, name: str, vlan: int) -> NetworkInfo:
+        NetworkSpec(name, vlan).validate()
+        with self._lock:
+            nets = {n.name: n for n in self.list_networks()}
+            if name == "default" or name not in nets:
+                raise InvalidState("default or unknown network cannot be changed")
+            if any(n.vlan == vlan and n.name != name for n in nets.values()):
+                raise InvalidState(f"VLAN {vlan} is already in use")
+            self._networks[name] = NetworkInfo(name, f"ibr{vlan}", vlan)
+            return copy.deepcopy(self._networks[name])
+
+    def rename_network(self, name: str, new_name: str) -> NetworkInfo:
+        with self._lock:
+            nets = {n.name: n for n in self.list_networks()}
+            if name == "default" or name not in nets or new_name in nets:
+                raise InvalidState("default, unknown or duplicate network")
+            NetworkSpec(new_name, nets[name].vlan).validate()
+            for vm in self._vms.values():
+                for nic in vm.spec.nics:
+                    if nic.network == name:
+                        nic.network = new_name
+            for ct in self.containers().list():
+                cards = ct.spec.interfaces()
+                for card in cards:
+                    if card["network"] == name:
+                        card["network"] = new_name
+                ct.spec = ct.spec.with_interfaces(cards)
+            info = self._networks.pop(name)
+            info.name = new_name
+            self._networks[new_name] = info
             return copy.deepcopy(info)
 
     def apply_edge(self, config: dict, router: bool) -> None:
