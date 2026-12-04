@@ -1,24 +1,26 @@
 """Turn a source VM into raw disk images that boot on KVM.
 
-virt-v2v (from libguestfs) does the hard part: it copies the disks and, inside the
-guest, installs virtio drivers, removes VMware Tools or Hyper-V integration services
-and fixes the boot loader. Windows guests also need the virtio-win drivers installed
-on the node (/usr/share/virtio-win).
+virt-v2v optimizes supported guests for virtio. Local appliances and disk images
+can also be copied directly with qemu-img and attached to compatible SATA/e1000
+devices, so an unsupported guest does not prevent import.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -34,6 +36,9 @@ class Converted:
     # The source's MAC addresses, in NIC order. Keeping them keeps DHCP reservations and
     # guest network configs that match on MAC (netplan, NetworkManager) working.
     macs: list[str] = field(default_factory=list)
+    disk_bus: str = "virtio"
+    nic_model: str = "virtio"
+    warnings: list[str] = field(default_factory=list)
 
 
 class ConversionFailed(RuntimeError):
@@ -445,6 +450,7 @@ class V2VConverter:
         out_dir: Path,
         progress: Progress | None = None,
         clear_hibernation: bool = False,
+        optimize_drivers: bool = True,
     ) -> Converted:
         progress = progress or (lambda step, pct: None)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -505,11 +511,34 @@ class V2VConverter:
                 cmd = ["virt-v2v", "-i", "ova", vm.ref]
             else:
                 cmd = ["virt-v2v", "-i", "disk", vm.ref]
+            local = "-i" in cmd and cmd[cmd.index("-i") + 1] in ("ova", "disk", "libvirtxml")
+            if "-i" in cmd and cmd[cmd.index("-i") + 2].lower().endswith(
+                (".ovf", ".tar", ".tar.gz", ".tgz", ".zip")
+            ):
+                if optimize_drivers:
+                    from .kvm import libvirt_xml
+
+                    disks, firmware, macs = self._local_disks(cmd, vm, name, out_dir, progress)
+                    vm = replace(vm, firmware=firmware, macs=macs)
+                    xml = out_dir / "source.xml"
+                    xml.write_text(
+                        libvirt_xml(vm, [(str(p), self._disk_format(p, name)) for p in disks])
+                    )
+                    cmd = ["virt-v2v", "-i", "libvirtxml", str(xml)]
+            self._check_cancelled(name)
+            if local and not optimize_drivers:
+                return self._direct(cmd, vm, name, out_dir, progress)
             env = self._guestfs_env(out_dir)
-            if self.run is subprocess.run:
-                result, log = self._run_streaming(cmd + output, env, name, progress)
-            else:
-                result = self.run(cmd + output, capture_output=True, text=True, env=env)
+            try:
+                if self.run is subprocess.run:
+                    result, log = self._run_streaming(cmd + output, env, name, progress)
+                else:
+                    result = self.run(cmd + output, capture_output=True, text=True, env=env)
+                    log = self._keep_log(name, result)
+            except FileNotFoundError as exc:
+                if not local:
+                    raise ConversionFailed(f"Driver optimization is unavailable: {exc}") from exc
+                result = subprocess.CompletedProcess(cmd, 127, "", str(exc))
                 log = self._keep_log(name, result)
         finally:
             if password_file:
@@ -523,8 +552,141 @@ class V2VConverter:
                 message = NO_SRVANY
             elif re.search(r"[Hh]ibernat|Fast Restart|Fast Startup", output_text):
                 message = WINDOWS_HIBERNATED
+            self._check_cancelled(name)
+            if local and not (clear_hibernation and message == WINDOWS_HIBERNATED):
+                warning = (
+                    f"Drivers were not optimized (virt-v2v: {message[:300]}). "
+                    "The VM uses compatible devices (SATA disk, e1000 NIC)."
+                )
+                return self._direct(cmd, vm, name, out_dir, progress, warning)
             raise ConversionFailed(message + (f" (full log: {log})" if log else ""))
+        self._check_cancelled(name)
         return read_output(out_dir, name)
+
+    def _check_cancelled(self, name):
+        if name in self.cancelled:
+            self.cancelled.discard(name)
+            raise ConversionFailed("cancelled by the operator")
+
+    def _append_log(self, name, text):
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            with (self.log_dir / f"{name}.log").open("a") as sink:
+                sink.write(text + "\n")
+        except OSError:
+            pass
+
+    def _local_disks(self, cmd, vm, name, out_dir, progress):
+        from .local import ARCHIVE_SUFFIXES, extract_archive, ovf_disks, safe_path
+        from .sources import parse_ovf
+
+        try:
+            kind, path = cmd[cmd.index("-i") + 1 : cmd.index("-i") + 3]
+            path = Path(path)
+            firmware, macs = vm.firmware, vm.macs
+            if kind == "libvirtxml":
+                root = ET.parse(path).getroot()
+                disks = [
+                    Path(d.get("file", ""))
+                    for d in root.findall("devices/disk[@device='disk']/source")
+                ]
+                if any(not p.is_absolute() or not p.is_file() for p in disks):
+                    raise ValueError("Source disks must be local files")
+            else:
+                if str(path).lower().endswith(ARCHIVE_SUFFIXES):
+                    progress("Extracting local appliance", 5)
+                    path = extract_archive(
+                        path, out_dir / "appliance", lambda: self._check_cancelled(name)
+                    )
+                if path.suffix.lower() == ".ovf":
+                    text = path.read_text()
+                    appliance = parse_ovf(text)
+                    firmware, macs = appliance.firmware, appliance.macs
+                    disks = [safe_path(path.parent, disk) for disk in ovf_disks(text)]
+                else:
+                    disks = [path]
+            if not disks:
+                raise ValueError("Source contains no disks")
+            return disks, firmware, macs
+        except (OSError, ValueError, ET.ParseError, tarfile.TarError, zipfile.BadZipFile) as exc:
+            raise ConversionFailed(f"Cannot read local appliance: {exc}") from exc
+
+    def _disk_format(self, disk, name):
+        info = self.run(
+            ["qemu-img", "info", "--output=json", str(disk)], capture_output=True, text=True
+        )
+        self._append_log(name, (info.stderr or "") + (info.stdout or ""))
+        if info.returncode:
+            raise ConversionFailed(f"Cannot read {disk.name}: {(info.stderr or '').strip()}")
+        try:
+            metadata = json.loads(info.stdout)
+            fmt = metadata["format"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ConversionFailed(f"Cannot identify disk format for {disk.name}") from exc
+        if metadata.get("backing-filename"):
+            raise ConversionFailed("Disk has a backing file; flatten it before importing")
+        return fmt
+
+    def _direct(self, cmd, vm, name, out_dir, progress, warning=None):
+        self._append_log(name, warning or "Compatible import: SATA disks, e1000 NICs.")
+        try:
+            self._check_cancelled(name)
+            disks, firmware, macs = self._local_disks(cmd, vm, name, out_dir, progress)
+            images = []
+            for index, disk in enumerate(disks):
+                self._check_cancelled(name)
+                progress(
+                    f"Copying compatible disk {index + 1}/{len(disks)}",
+                    10 + int(80 * index / len(disks)),
+                )
+                fmt = self._disk_format(disk, name)
+                number, suffix = index, ""
+                while True:
+                    suffix = chr(97 + number % 26) + suffix
+                    number = number // 26 - 1
+                    if number < 0:
+                        break
+                target = out_dir / f"{name}-sd{suffix}"
+                convert = [
+                    "qemu-img",
+                    "convert",
+                    "-p",
+                    "-f",
+                    fmt,
+                    "-O",
+                    "raw",
+                    str(disk),
+                    str(target),
+                ]
+                if self.run is subprocess.run:
+
+                    def disk_progress(step, pct, disk_index=index):
+                        progress(
+                            f"Copying compatible disk {disk_index + 1}/{len(disks)}",
+                            10 + int(80 * (disk_index + (pct or 0) / 100) / len(disks)),
+                        )
+
+                    result, _ = self._run_streaming(
+                        convert, os.environ.copy(), name, disk_progress, append=True
+                    )
+                else:
+                    result = self.run(convert, capture_output=True, text=True)
+                    self._append_log(name, (result.stdout or "") + (result.stderr or ""))
+                self._check_cancelled(name)
+                if result.returncode:
+                    raise ValueError(
+                        f"Cannot convert {disk.name}: "
+                        f"{(result.stderr or result.stdout or '').strip()[-500:]}"
+                    )
+                images.append(target)
+            progress("Compatible disks ready", 95)
+            self._check_cancelled(name)
+            return Converted(images, firmware, macs, "sata", "e1000", [warning] if warning else [])
+        except ConversionFailed:
+            raise
+        except (OSError, ValueError, KeyError, ET.ParseError) as exc:
+            self._append_log(name, f"Compatible import failed: {exc}")
+            raise ConversionFailed(f"Compatible import failed: {exc}") from exc
 
     def _pull_kvm_disks(
         self, source: Source, vm: SourceVM, out_dir: Path, progress
@@ -621,22 +783,28 @@ class V2VConverter:
                 self.run(["losetup", "-d", loop], capture_output=True, text=True)
         return done
 
-    def _run_streaming(self, cmd, env, name: str, progress: Progress):
+    def _run_streaming(self, cmd, env, name: str, progress: Progress, append=False):
         """Run virt-v2v writing its output to the log as it comes, so the web console can
         show the current stage and the log while the copy runs."""
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             log = self.log_dir / f"{name}.log"
-            sink = open(log, "w")  # noqa: SIM115 - closed below
+            sink = open(log, "a" if append else "w")  # noqa: SIM115 - closed below
         except OSError:
             log, sink = None, None
         lines = []
         if name in self.cancelled:
-            self.cancelled.discard(name)
-            raise ConversionFailed("cancelled by the operator")
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
-        )
+            if sink:
+                sink.close()
+            self._check_cancelled(name)
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
+            )
+        except OSError:
+            if sink:
+                sink.close()
+            raise
         self.running[name] = proc
         sampler = ProgressSampler()
         for line in proc.stdout:
@@ -649,6 +817,10 @@ class V2VConverter:
             found = stage_progress(line)
             if found:
                 progress(*found)
+            elif append:
+                copy = re.search(r"\(([\d.]+)/100%\)", line)
+                if copy:
+                    progress("Copying compatible disk", min(100, int(float(copy[1]))))
         proc.wait()
         self.running.pop(name, None)
         if sink:
@@ -711,6 +883,7 @@ class FakeConverter:
         out_dir: Path,
         progress=None,
         clear_hibernation: bool = False,
+        optimize_drivers: bool = True,
     ) -> Converted:
         if progress:
             progress("Copying disk 1/1", 30)
@@ -720,4 +893,9 @@ class FakeConverter:
             path = out_dir / f"{name}-sd{chr(ord('a') + index)}"
             path.write_bytes(f"{source.type}:{vm.ref}:{index}".encode().ljust(512, b"\0"))
             images.append(path)
-        return Converted(images=images, firmware=vm.firmware)
+        return Converted(
+            images=images,
+            firmware=vm.firmware,
+            disk_bus="virtio" if optimize_drivers else "sata",
+            nic_model="virtio" if optimize_drivers else "e1000",
+        )

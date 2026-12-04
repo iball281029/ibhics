@@ -20,6 +20,7 @@ import tarfile
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -239,8 +240,16 @@ def list_vms(
         for p in sorted(folder.iterdir()):
             if not p.is_file() or p.name.startswith("."):
                 continue  # .partial: an upload still on its way
+            from .local import ARCHIVE_SUFFIXES, describe_appliance
+
             if p.suffix.lower() == ".ova":
                 found.append(parse_ova(p))
+            elif p.name.lower().endswith((*ARCHIVE_SUFFIXES, ".ovf")):
+                # Newer upload kinds: an unreadable one must not hide the other uploads.
+                try:
+                    found.append(describe_appliance(p))
+                except (OSError, ValueError, ET.ParseError, tarfile.TarError, zipfile.BadZipFile):
+                    continue
             elif p.suffix.lower() in IMAGE_SUFFIXES:
                 found.append(describe_image(p, run))
         return found
@@ -408,6 +417,8 @@ def parse_ovf(text: str) -> SourceVM:
     root = ET.fromstring(text)
     ovf = f"{{{OVF_NS['ovf']}}}"
     system = root.find(".//ovf:VirtualSystem", OVF_NS)
+    if system is None:
+        raise ValueError("OVF has no VirtualSystem")
     name = system.findtext("ovf:Name", None, OVF_NS) or system.get(f"{ovf}id")
     vcpus, memory_mb, nics, networks = 1, 1024, 0, []
     for item in system.findall(".//ovf:VirtualHardwareSection/ovf:Item", OVF_NS):
@@ -426,10 +437,35 @@ def parse_ovf(text: str) -> SourceVM:
         unit = disk.get(f"{ovf}capacityAllocationUnits", "byte")
         size = int(disk.get(f"{ovf}capacity", "0")) * UNITS.get(unit.strip(), 1)
         disks.append(-(-size // GIB))
-    firmware = Firmware.BIOS
-    for config in system.findall(".//vmw:Config", OVF_NS):
-        if config.get(f"{{{OVF_NS['vmw']}}}key") == "firmware":
-            if config.get(f"{{{OVF_NS['vmw']}}}value") == "efi":
+    # Keep discovered capacities aligned with the hardware's disk order as well.
+    references = root.findall(".//ovf:References/ovf:File", OVF_NS)
+    if references:
+        from .local import ovf_disks
+
+        try:
+            ordered = ovf_disks(text)
+        except ValueError:
+            ordered = []
+        hrefs = {f.get(f"{ovf}id"): f.get(f"{ovf}href") for f in references}
+        sizes = {
+            hrefs.get(d.get(f"{ovf}fileRef")): size
+            for d, size in zip(
+                root.findall(".//ovf:DiskSection/ovf:Disk", OVF_NS), disks, strict=True
+            )
+        }
+        if ordered and all(href in sizes for href in ordered):
+            disks = [sizes[href] for href in ordered]
+    firmware = (
+        Firmware.UEFI
+        if system.findtext(".//vmw:firmware", "", OVF_NS).lower() == "efi"
+        else Firmware.BIOS
+    )
+    for config in [
+        *system.findall(".//vmw:Config", OVF_NS),
+        *system.findall(".//ovf:Config", OVF_NS),
+    ]:
+        if (config.get(f"{{{OVF_NS['vmw']}}}key") or config.get(f"{ovf}key")) == "firmware":
+            if (config.get(f"{{{OVF_NS['vmw']}}}value") or config.get(f"{ovf}value")) == "efi":
                 firmware = Firmware.UEFI
     guest = system.findtext(".//ovf:OperatingSystemSection/ovf:Description", "", OVF_NS)
     return SourceVM(
@@ -442,6 +478,14 @@ def parse_ovf(text: str) -> SourceVM:
         nics=max(nics, 1),
         networks=networks,
         guest_os=guest,
+        macs=[
+            item.findtext("rasd:Address", "", OVF_NS).lower()
+            for item in system.findall(".//ovf:VirtualHardwareSection/ovf:Item", OVF_NS)
+            if item.findtext("rasd:ResourceType", "", OVF_NS) == "10"
+            and re.fullmatch(
+                r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", item.findtext("rasd:Address", "", OVF_NS).lower()
+            )
+        ],
     )
 
 

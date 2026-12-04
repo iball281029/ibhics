@@ -852,3 +852,418 @@ def test_proxmox_disk_capacity_rounds_up(size, expected):
 
     vm, _ = parse_qm_config("101", f"scsi0: local:disk,size={size}")
     assert vm.disks_gb == [expected]
+
+
+class LocalImportCommands:
+    """Run no external commands: copy payloads as raw and record detected formats."""
+
+    def __init__(self, error="unable to convert this guest type (linux/gentoo)", fmt="vmdk"):
+        self.error, self.fmt, self.cmds = error, fmt, []
+        self.cancel_name = None
+
+    def __call__(self, cmd, **kwargs):
+        self.cmds.append(cmd)
+        if cmd[0] == "virt-v2v":
+            if self.cancel_name:
+                V2VConverter.cancel(self.cancel_name)
+            return subprocess.CompletedProcess(cmd, 1, "", f"virt-v2v: error: {self.error}")
+        assert cmd[0] == "qemu-img"
+        if cmd[1] == "info":
+            return subprocess.CompletedProcess(cmd, 0, f'{{"format":"{self.fmt}"}}', "")
+        Path(cmd[-1]).write_bytes(Path(cmd[-2]).read_bytes())
+        return subprocess.CompletedProcess(cmd, 0, "100%", "")
+
+
+def local_appliance(tmp_path, suffix=".ova"):
+    # File order and DiskSection order deliberately differ from device order.
+    text = OVF.replace(
+        "  <DiskSection>",
+        """  <References>
+      <File ovf:id="f1" ovf:href="data.vmdk"/>
+      <File ovf:id="f2" ovf:href="boot.vmdk"/>
+    </References><DiskSection>""",
+    )
+    text = text.replace('ovf:diskId="vmdisk1"', 'ovf:diskId="vmdisk1" ovf:fileRef="f1"')
+    text = text.replace('ovf:diskId="vmdisk2"', 'ovf:diskId="vmdisk2" ovf:fileRef="f2"')
+    text = text.replace(
+        "    <VirtualHardwareSection>",
+        """    <VirtualHardwareSection>
+      <Item><rasd:ResourceType>17</rasd:ResourceType><rasd:HostResource>ovf:/disk/vmdisk1</rasd:HostResource><rasd:AddressOnParent>1</rasd:AddressOnParent></Item>
+      <Item><rasd:ResourceType>17</rasd:ResourceType><rasd:HostResource>ovf:/disk/vmdisk2</rasd:HostResource><rasd:AddressOnParent>0</rasd:AddressOnParent></Item>""",
+    )
+    text = text.replace(
+        "<rasd:ResourceType>10</rasd:ResourceType>",
+        "<rasd:ResourceType>10</rasd:ResourceType><rasd:Address>00:50:56:ab:cd:ef</rasd:Address>",
+        1,
+    )
+    path = tmp_path / ("gentoo" + suffix)
+    entries = {"vm.ovf": text.encode(), "data.vmdk": b"data", "boot.vmdk": b"boot"}
+    if suffix == ".ovf":
+        path.write_text(text)
+        for key, value in entries.items():
+            if key != "vm.ovf":
+                (tmp_path / key).write_bytes(value)
+    elif suffix == ".zip":
+        import zipfile
+
+        with zipfile.ZipFile(path, "w") as archive:
+            for key, value in entries.items():
+                archive.writestr(key, value)
+    else:
+        with tarfile.open(path, "w:gz" if suffix in (".tar.gz", ".tgz") else "w") as archive:
+            for key, value in entries.items():
+                member = tarfile.TarInfo(key)
+                member.size = len(value)
+                archive.addfile(member, io.BytesIO(value))
+    return path
+
+
+def test_gentoo_fallback_creates_compatible_vm_and_keeps_disk_order(tmp_path):
+    path = local_appliance(tmp_path)
+    run = LocalImportCommands()
+    converter = V2VConverter(run, log_dir=tmp_path / "logs")
+    driver = FakeDriver()
+    importer = NodeImport(driver, converter, scratch_dir=str(tmp_path / "scratch"))
+    vm = SourceVM(ref=str(path), name="gentoo", disks_gb=[1, 1], nics=1)
+    info = importer.run(
+        Source("uploads", SourceType.UPLOAD, path=str(tmp_path)),
+        vm,
+        "gentoo",
+        nics=[{"network": "default", "mac_mode": "keep"}],
+    )
+    assert [disk.bus for disk in info.spec.disks] == ["sata", "sata"]
+    assert info.spec.nics[0].model == "e1000"
+    assert info.spec.nics[0].mac == "00:50:56:ab:cd:ef"
+    assert info.spec.firmware == Firmware.UEFI
+    assert driver.read_disk(info.uuid, 0).startswith(b"boot")
+    assert driver.read_disk(info.uuid, 1).startswith(b"data")
+    assert "linux/gentoo" in info.import_warnings[0]
+    log = (tmp_path / "logs/gentoo.log").read_text()
+    assert "virt-v2v: error:" in log and "compatible devices" in log
+
+
+@pytest.mark.parametrize("suffix", [".ova", ".ovf", ".tar", ".tar.gz", ".tgz", ".zip"])
+def test_compatible_appliance_skips_v2v(tmp_path, suffix):
+    path = local_appliance(tmp_path, suffix)
+    run = LocalImportCommands()
+    result = V2VConverter(run, log_dir=tmp_path).convert(
+        Source("uploads", SourceType.UPLOAD, path=str(tmp_path)),
+        SourceVM(ref=str(path), name="gentoo"),
+        "test",
+        tmp_path / "out",
+        optimize_drivers=False,
+    )
+    assert all(cmd[0] == "qemu-img" for cmd in run.cmds)
+    assert [p.read_bytes() for p in result.images] == [b"boot", b"data"]
+    assert result.disk_bus == "sata" and result.nic_model == "e1000"
+    assert result.warnings == []
+
+
+@pytest.mark.parametrize("fmt,suffix", [("qcow2", ".vmdk"), ("vmdk", ".qcow2"), ("vhdx", ".raw")])
+def test_direct_disk_uses_content_format(tmp_path, fmt, suffix):
+    path = tmp_path / ("disk" + suffix)
+    path.write_bytes(b"payload")
+    run = LocalImportCommands(fmt=fmt)
+    result = V2VConverter(run, log_dir=tmp_path).convert(
+        Source("d", SourceType.DISK, path=str(tmp_path)),
+        SourceVM(ref=str(path), name="disk"),
+        "disk",
+        tmp_path / "out",
+        optimize_drivers=False,
+    )
+    assert run.cmds[0] == ["qemu-img", "info", "--output=json", str(path)]
+    assert run.cmds[1][3:7] == ["-f", fmt, "-O", "raw"]
+    assert result.images[0].read_bytes() == b"payload"
+
+
+def test_cancel_does_not_fallback(tmp_path):
+    run = LocalImportCommands()
+    run.cancel_name = "cancel-test"
+    with pytest.raises(ConversionFailed, match="cancelled by the operator"):
+        V2VConverter(run, log_dir=tmp_path).convert(
+            Source("o", SourceType.OVA, path=str(tmp_path)),
+            SourceVM(ref=str(local_appliance(tmp_path)), name="test"),
+            "cancel-test",
+            tmp_path / "out",
+        )
+    assert len(run.cmds) == 1
+
+
+def test_vpx_error_does_not_fallback(tmp_path):
+    run = LocalImportCommands()
+    source = Source(
+        "vcenter",
+        SourceType.VMWARE,
+        host="vcenter",
+        username="root",
+        password="pw",
+        path="DC/host/esx",
+        transport="https",
+    )
+    with pytest.raises(ConversionFailed, match="linux/gentoo"):
+        V2VConverter(run, log_dir=tmp_path).convert(
+            source, SourceVM(ref="vm", name="vm"), "vm", tmp_path
+        )
+    assert len(run.cmds) == 1
+
+
+@pytest.mark.parametrize("suffix", [".ova", ".tar", ".zip"])
+@pytest.mark.parametrize("bad", ["../escape.vmdk", "/escape.vmdk", "%2e%2e/escape.vmdk"])
+def test_archive_path_traversal_rejected(tmp_path, suffix, bad):
+    from ibhics.importer.local import extract_archive
+
+    path = tmp_path / ("unsafe" + suffix)
+    if suffix == ".zip":
+        import zipfile
+
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(bad, b"escape")
+    else:
+        with tarfile.open(path, "w") as archive:
+            member = tarfile.TarInfo(bad)
+            member.size = 6
+            archive.addfile(member, io.BytesIO(b"escape"))
+    with pytest.raises(ValueError, match="Unsafe"):
+        extract_archive(path, tmp_path / "extract")
+    assert not (tmp_path / "escape.vmdk").exists()
+
+
+def test_old_job_json_defaults_warnings():
+    import json
+    from dataclasses import asdict
+
+    from ibhics.manager.imports import ImportJob
+    from ibhics.manager.schemas import ImportJobOut, ImportRequest
+
+    old = dict(id="1", source="uploads", vm="vm", name="vm", node="node1", created="today")
+    job = ImportJob(**json.loads(json.dumps(old)))
+    assert job.warnings == []
+    assert ImportJobOut(**asdict(job)).warnings == []
+    assert ImportRequest(source="uploads", vm="vm").optimize_drivers is True
+
+
+def test_compatible_fallback_job_is_completed_with_warning(tmp_path):
+    from ibhics.manager.imports import UPLOADS
+
+    path = local_appliance(tmp_path)
+    cluster = Cluster(token=TOKEN)
+    member = cluster.add_local("node1", FakeDriver())
+    member.imports = NodeImport(
+        member.driver,
+        V2VConverter(LocalImportCommands(), log_dir=tmp_path / "logs"),
+        scratch_dir=str(tmp_path / "scratch"),
+    )
+    imports = ImportManager(cluster, executor=Inline(), upload_dir=tmp_path)
+    job = imports.start(UPLOADS, str(path))
+    assert job.state == "done" and job.error is None
+    assert job.result and "linux/gentoo" in job.warnings[0]
+    client = TestClient(create_app(cluster, imports=imports))
+    result = client.get("/api/v1/migrate/jobs").json()[0]
+    assert result["state"] == "done" and result["warnings"] == job.warnings
+
+
+def test_keep_nic_names_failure_is_best_effort(tmp_path):
+    class BrokenNames(FakeConverter):
+        def keep_nic_names(self, *args):
+            raise OSError("virt-customize not installed")
+
+    driver = FakeDriver()
+    info = NodeImport(driver, BrokenNames(), scratch_dir=str(tmp_path)).run(
+        Source("d", SourceType.DISK, path=str(tmp_path)),
+        SourceVM(ref="disk", name="vm", disks_gb=[1]),
+        "vm",
+    )
+    assert driver.read_disk(info.uuid, 0).startswith(b"disk:")
+
+
+def test_direct_conversion_failure_is_readable(tmp_path):
+    def run(cmd, **kwargs):
+        if cmd[1] == "info":
+            return subprocess.CompletedProcess(cmd, 0, '{"format":"raw"}', "")
+        return subprocess.CompletedProcess(cmd, 1, "", "No space left on device")
+
+    with pytest.raises(ConversionFailed, match="Cannot convert.*No space left"):
+        V2VConverter(run, log_dir=tmp_path).convert(
+            Source("d", SourceType.DISK, path=str(tmp_path)),
+            SourceVM(ref=str(tmp_path / "disk.raw"), name="vm"),
+            "vm",
+            tmp_path / "out",
+            optimize_drivers=False,
+        )
+
+
+def test_local_libvirtxml_can_fallback(tmp_path):
+    disk = tmp_path / "physical.raw"
+    disk.write_bytes(b"physical")
+    result = V2VConverter(LocalImportCommands(fmt="raw"), log_dir=tmp_path).convert(
+        Source("physical", SourceType.P2V),
+        SourceVM(ref="physical", name="vm", disk_paths=[str(disk)], firmware=Firmware.UEFI),
+        "vm",
+        tmp_path / "out",
+    )
+    assert result.images[0].read_bytes() == b"physical"
+    assert result.firmware == Firmware.UEFI and result.warnings
+
+
+@pytest.mark.parametrize("suffix", [".ovf", ".tar", ".tar.gz", ".tgz", ".zip"])
+def test_new_upload_formats_discover_and_attempt_optimization(tmp_path, suffix):
+    path = local_appliance(tmp_path, suffix)
+    source = Source("uploads", SourceType.UPLOAD, path=str(tmp_path))
+    vm = next(vm for vm in list_vms(source) if vm.ref == str(path))
+    assert vm.firmware == Firmware.UEFI and len(vm.disks_gb) == 2
+    run = LocalImportCommands()
+    result = V2VConverter(run, log_dir=tmp_path / "logs").convert(
+        source,
+        vm,
+        "vm",
+        tmp_path / "out",
+    )
+    assert any(cmd[:3] == ["virt-v2v", "-i", "libvirtxml"] for cmd in run.cmds)
+    assert result.warnings and result.disk_bus == "sata"
+
+
+def test_remote_import_optional_fields_and_warnings(tmp_path):
+    from ibhics.agent import create_agent_app
+    from ibhics.cluster.remote import RemoteImport
+
+    driver = FakeDriver()
+    importer = NodeImport(driver, V2VConverter(LocalImportCommands(), log_dir=tmp_path / "logs"))
+    app = create_agent_app("node2", NodeRole.COMPUTE, TOKEN, driver, imports=importer)
+    client = TestClient(app)
+
+    class Client:
+        address = "node2"
+
+        def request(self, method, path, **kwargs):
+            kwargs.pop("timeout", None)
+            return client.request(
+                method, "/agent/v1" + path, headers={"X-ibhics-Token": TOKEN}, **kwargs
+            )
+
+    path = local_appliance(tmp_path)
+    source = Source("uploads", SourceType.UPLOAD, path=str(tmp_path))
+    vm = SourceVM(ref=str(path), name="remote", disks_gb=[1, 1])
+    info = RemoteImport(Client()).run(source, vm, "remote")
+    assert info.import_warnings and info.spec.disks[0].bus == "sata"
+    info = RemoteImport(Client()).run(source, vm, "direct", optimize_drivers=False)
+    assert info.import_warnings == [] and info.spec.nics[0].model == "e1000"
+
+
+def test_cancelled_job_stays_cancelled(tmp_path):
+    from ibhics.manager.imports import UPLOADS
+
+    path = local_appliance(tmp_path)
+    cluster = Cluster(token=TOKEN)
+    member = cluster.add_local("node1", FakeDriver())
+    run = LocalImportCommands()
+    run.cancel_name = "web-01"
+    member.imports = NodeImport(member.driver, V2VConverter(run, log_dir=tmp_path / "logs"))
+    job = ImportManager(cluster, executor=Inline(), upload_dir=tmp_path).start(UPLOADS, str(path))
+    assert job.state == "cancelled" and job.result is None
+    assert not member.driver.list_vms()
+
+
+def test_explicit_hibernation_repair_failure_does_not_fallback(tmp_path):
+    disk = tmp_path / "windows.raw"
+    disk.write_bytes(b"windows")
+    run = LocalImportCommands(error="Windows is hibernated")
+
+    class RepairConverter(V2VConverter):
+        def _pull_kvm_disks(self, *args):
+            return [(str(disk), "raw")]
+
+        def clear_hibernation(self, images):
+            return []
+
+    with pytest.raises(ConversionFailed, match="Windows on this VM was hibernated"):
+        RepairConverter(run, log_dir=tmp_path / "logs").convert(
+            Source("kvm", SourceType.KVM, host="host"),
+            SourceVM(ref="vm", name="vm"),
+            "vm",
+            tmp_path / "out",
+            clear_hibernation=True,
+        )
+    assert len(run.cmds) == 1
+
+
+def test_network_optimization_cannot_be_disabled(tmp_path):
+    run = FakeV2V()
+    V2VConverter(run, log_dir=tmp_path).convert(
+        VMWARE,
+        SourceVM(ref="vm", name="vm"),
+        "vm",
+        tmp_path / "out",
+        optimize_drivers=False,
+    )
+    assert run.cmds[0][0] == "virt-v2v"
+
+
+def test_missing_v2v_uses_local_fallback(tmp_path):
+    path = tmp_path / "disk.raw"
+    path.write_bytes(b"disk")
+    commands = LocalImportCommands(fmt="raw")
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "virt-v2v":
+            raise FileNotFoundError("virt-v2v is not installed")
+        return commands(cmd, **kwargs)
+
+    result = V2VConverter(run, log_dir=tmp_path).convert(
+        Source("d", SourceType.DISK, path=str(tmp_path)),
+        SourceVM(ref=str(path), name="vm"),
+        "vm",
+        tmp_path / "out",
+    )
+    assert result.images[0].read_bytes() == b"disk" and result.warnings
+
+
+def test_archive_single_disk_upload_and_conversion(tmp_path):
+    import zipfile
+
+    path = tmp_path / "disk.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("nested/disk.qcow2", b"payload")
+    source = Source("uploads", SourceType.UPLOAD, path=str(tmp_path))
+    vm = list_vms(source)[0]
+    result = V2VConverter(LocalImportCommands(fmt="qcow2"), log_dir=tmp_path).convert(
+        source,
+        vm,
+        "vm",
+        tmp_path / "out",
+        optimize_drivers=False,
+    )
+    assert result.images[0].read_bytes() == b"payload"
+
+
+def test_ovf_sizes_follow_hardware_order_and_config_firmware(tmp_path):
+    path = local_appliance(tmp_path, ".ovf")
+    text = path.read_text().replace(
+        'vmw:Config vmw:key="firmware" vmw:value="efi"',
+        'ovf:Config ovf:key="firmware" ovf:value="efi"',
+    )
+    vm = parse_ovf(text)
+    assert vm.disks_gb == [10, 40]
+    assert vm.firmware == Firmware.UEFI
+
+
+@pytest.mark.parametrize("suffix", [".tar", ".zip"])
+def test_archive_links_rejected(tmp_path, suffix):
+    import stat
+    import zipfile
+
+    from ibhics.importer.local import extract_archive
+
+    path = tmp_path / ("link" + suffix)
+    if suffix == ".zip":
+        with zipfile.ZipFile(path, "w") as archive:
+            member = zipfile.ZipInfo("disk.vmdk")
+            member.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(member, "../outside")
+    else:
+        with tarfile.open(path, "w") as archive:
+            member = tarfile.TarInfo("disk.vmdk")
+            member.type = tarfile.SYMTYPE
+            member.linkname = "../outside"
+            archive.addfile(member)
+    with pytest.raises(ValueError, match="links"):
+        extract_archive(path, tmp_path / "extract")

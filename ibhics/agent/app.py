@@ -30,6 +30,7 @@ from ..manager.schemas import (
     AgentBackupOperation,
     AgentBackupRun,
     AgentImport,
+    AgentImportResult,
     AgentMigrate,
     AgentPrune,
     AgentRestore,
@@ -705,8 +706,8 @@ def create_agent_app(
         def import_log(name: str) -> dict:
             return {"log": imports.log(name)}
 
-        @api.post("/imports/run", response_model=VMOut)
-        def run_import(body: AgentImport) -> VMOut:
+        @api.post("/imports/run", response_model=AgentImportResult)
+        def run_import(body: AgentImport) -> AgentImportResult:
             try:
                 source, vm = Source.from_dict(body.source), SourceVM.from_dict(body.vm)
                 source.validate()
@@ -722,12 +723,16 @@ def create_agent_app(
                 body.memory_mb,
                 body.start,
                 clear_hibernation=body.clear_hibernation,
+                optimize_drivers=body.optimize_drivers,
                 disks=[d.model_dump() for d in body.disks] if body.disks is not None else None,
                 nics=[n.model_dump() for n in body.nics] if body.nics is not None else None,
                 cpu_sockets=body.cpu_sockets,
                 cpu_cores=body.cpu_cores,
             )
-            return VMOut.from_info(info)
+            return AgentImportResult(
+                **VMOut.from_info(info).model_dump(),
+                import_warnings=getattr(info, "import_warnings", []),
+            )
 
         @app.websocket("/agent/v1/vms/{uuid}/console")
         async def vm_console(ws: WebSocket, uuid: str) -> None:

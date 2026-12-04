@@ -638,7 +638,7 @@
               <button type="button" data-migrate-view="cards" aria-label="Card view" aria-pressed="true" title="Cards"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
               <button type="button" data-migrate-view="list" aria-label="List view" aria-pressed="false" title="List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h3M10 5h11M3 12h3M10 12h11M3 19h3M10 19h11"/></svg></button>
             </div>
-            <label class="btn operator-only" title="OVA, VMDK, VHD/VHDX (Hyper-V), QCOW2 or raw: exports from any platform">Upload files<input type="file" id="upload-files" multiple accept=".ova,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" hidden></label>
+            <label class="btn operator-only" title="OVA, VMDK, VHD/VHDX (Hyper-V), QCOW2 or raw: exports from any platform">Upload files<input type="file" id="upload-files" multiple accept=".ova,.ovf,.tar,.tar.gz,.tgz,.zip,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" hidden></label>
             <button id="refresh-source">Refresh</button>
           </div>
           <div id="uploads-progress"></div>
@@ -1575,7 +1575,7 @@
   <form method="dialog" id="vmimport-form">
     <header><h3>Import VM</h3><button value="cancel" formnovalidate>×</button></header>
     <div class="body">
-      <label class="drop-zone"><input type="file" id="vmimport-files" multiple accept=".ova,.ovf,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" hidden>
+      <label class="drop-zone"><input type="file" id="vmimport-files" multiple accept=".ova,.ovf,.tar,.tar.gz,.tgz,.zip,.vmdk,.vhdx,.vhd,.qcow2,.img,.raw" hidden>
         <svg><use href="#i-migrate"/></svg><b>Choose the VM's files</b>
         <span class="vm-sub">An OVA, or an OVF with its VMDKs; VHD/VHDX from Hyper-V; QCOW2 or raw images. Large files upload straight to the node.</span></label>
       <div id="vmimport-progress"></div>
@@ -1927,6 +1927,7 @@
       </div>
       <div id="import-capacity" class="mg-capacity" role="status"></div>
       <div id="import-disk-targets"></div>
+      <p class="hint">For local files, if driver optimization is unavailable, the VM uses compatible SATA disks and e1000 network adapters.</p>
       <div class="edit-note win-note" id="import-win" hidden>
         <p>Windows: run <code>powercfg /h off</code> at the source, then shut down fully. Fast Startup can lock the disk and prevent driver installation.</p>
         <p id="import-hib">Clear hibernation is available per VM for SSH VMware / KVM only; unsaved sessions on the copy are discarded.</p>
