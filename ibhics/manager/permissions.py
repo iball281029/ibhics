@@ -34,7 +34,12 @@ def category(route: str) -> str:
         return "cluster"
     if path.startswith(("edge", "networks")):
         return "network"
-    if path.startswith(("pools", "virtual-storage", "isos")) or "/pools" in path:
+    if (
+        path == "storage"
+        or path.startswith("storage/")
+        or path.startswith(("pools", "virtual-storage", "isos"))
+        or "/pools" in path
+    ):
         return "storage"
     if path.startswith(("vms", "containers", "vm-groups", "recycle-bin", "snapshots")):
         return "vms"

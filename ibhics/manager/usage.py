@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
+from .cluster_storage import storage_identity
+
 RANGES = {"now": 600, "5m": 300, "30m": 1800, "1d": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 RETENTION = 30 * 86400
 SAMPLE_SECONDS = 10
@@ -27,12 +29,10 @@ def percent(used, total):
 
 
 def unique_storage_pools(pools):
-    """Count each NFS export once; local pools remain distinct across nodes."""
+    """Count each shared origin once; local pools remain distinct across nodes."""
     result = {}
     for index, pool in enumerate(pools):
-        source = getattr(pool, "source", "")
-        shared = getattr(pool, "type", None) == "nfs" and source
-        key = ("nfs", source) if shared else ("local", index)
+        key, _ = storage_identity(str(index), pool)
         if key not in result or (not result[key].active and pool.active):
             result[key] = pool
     return list(result.values())

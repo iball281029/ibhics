@@ -7,10 +7,12 @@ devices, so an unsupported guest does not prevent import.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -357,13 +359,72 @@ class V2VConverter:
         self.ssh = ssh or EsxiSSH(run)
         self.host_ssh = host_ssh or HostSSH(run)
 
+    @staticmethod
+    def _guestfs_tmp_root(workspace: Path) -> Path | None:
+        workspace = workspace.resolve()
+        device = workspace.stat().st_dev
+        if device == Path("/").stat().st_dev:
+            return None  # Standalone/fake-driver workspaces retain their existing layout.
+        for parent in workspace.parents:
+            if parent.name in (".ibhics-scratch", ".ibhics-replicas", ".ibhics-p2v"):
+                return parent.parent
+        root = workspace
+        while root.parent != root and root.parent.stat().st_dev == device:
+            root = root.parent
+        return root
+
+    @staticmethod
+    def _guestfs_tmp_path(workspace: Path) -> Path:
+        cache = (workspace / ".libguestfs-cache").resolve()
+        if len(os.fsencode(str(cache))) <= 55:
+            return cache
+        root = V2VConverter._guestfs_tmp_root(workspace)
+        if root is None:
+            return cache
+        tag = hashlib.sha256(os.fsencode(str(cache))).hexdigest()[:12]
+        temp = root / f".gt-{tag}"
+        if len(os.fsencode(str(temp))) > 65:
+            raise ConversionFailed("Storage mount path is too long for guestfs UNIX sockets")
+        return temp
+
+    @staticmethod
+    def cleanup_workspace(workspace: Path) -> None:
+        """Remove only this workspace's short storage temp directory."""
+        try:
+            if not workspace.exists():
+                return
+            temp = V2VConverter._guestfs_tmp_path(workspace)
+        except (OSError, ConversionFailed):
+            return
+        if temp != (workspace / ".libguestfs-cache").resolve() and not temp.is_symlink():
+            shutil.rmtree(temp, ignore_errors=True)
+
+    @staticmethod
+    def _guestfs_env(workspace: Path) -> dict[str, str]:
+        cache = workspace / ".libguestfs-cache"
+        if cache.is_symlink():
+            raise ConversionFailed("Migration guestfs cache must not be a symlink")
+        cache.mkdir(mode=0o700, exist_ok=True)
+        temp = V2VConverter._guestfs_tmp_path(workspace)
+        if temp.is_symlink():
+            raise ConversionFailed("Migration guestfs temp directory must not be a symlink")
+        temp.mkdir(mode=0o700, exist_ok=True)
+        return {
+            **os.environ,
+            "LIBGUESTFS_BACKEND": "direct",
+            "LIBGUESTFS_CACHEDIR": str(cache.resolve()),
+            "LIBGUESTFS_TMPDIR": str(temp),
+            "TMPDIR": str(temp),
+        }
+
     def keep_nic_names(self, images: list[Path], macs: list[str]) -> str:
         """Pin the guest's old NIC names to macs. Best effort: returns a note for the log
         (Windows guests and guests without such configs are left as they are)."""
         macs = [m for m in macs if m and MAC_RE.match(m)]
         if not macs:
             return "no MAC addresses to pin NIC names to"
-        with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as script:
+        workspace = images[0].parent
+        with tempfile.NamedTemporaryFile("w", suffix=".sh", dir=workspace, delete=False) as script:
             script.write(PIN_NIC_NAMES % {"macs": " ".join(macs)})
         try:
             cmd = ["virt-customize", "--no-network"]
@@ -373,7 +434,7 @@ class V2VConverter:
                 [*cmd, "--run", script.name],
                 capture_output=True,
                 text=True,
-                env={**os.environ, "LIBGUESTFS_BACKEND": "direct"},
+                env=self._guestfs_env(workspace),
             )
         finally:
             os.unlink(script.name)
@@ -467,7 +528,7 @@ class V2VConverter:
             self._check_cancelled(name)
             if local and not optimize_drivers:
                 return self._direct(cmd, vm, name, out_dir, progress)
-            env = {**os.environ, "LIBGUESTFS_BACKEND": "direct"}
+            env = self._guestfs_env(out_dir)
             try:
                 if self.run is subprocess.run:
                     result, log = self._run_streaming(cmd + output, env, name, progress)
@@ -706,7 +767,7 @@ class V2VConverter:
                     if (kind.stdout or "").strip() != "ntfs":
                         continue
                     self.run(["ntfsfix", "-d", part], capture_output=True, text=True)
-                    mount = tempfile.mkdtemp(prefix="ibhics-ntfs-")
+                    mount = tempfile.mkdtemp(prefix="ibhics-ntfs-", dir=image.parent)
                     try:
                         mounted = self.run(
                             ["mount", "-t", "ntfs-3g", "-o", "remove_hiberfile", part, mount],

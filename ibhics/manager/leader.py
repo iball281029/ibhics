@@ -20,6 +20,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
 LOCK = "leader.lock"
@@ -91,6 +92,11 @@ class Leadership:
         return {**os.environ, FD_ENV: str(self.fd)}
 
 
+def _sqlite_copy(source: Path, target: Path) -> None:
+    with closing(sqlite3.connect(str(source))) as src, closing(sqlite3.connect(str(target))) as dst:
+        src.backup(dst)
+
+
 def replicate(files: list[Path], shared: Path, seen: dict[str, tuple]) -> int:
     """Copy changed state files into the shared folder. SQLite through its backup API,
     so the copy is consistent while the manager writes."""
@@ -101,19 +107,20 @@ def replicate(files: list[Path], shared: Path, seen: dict[str, tuple]) -> int:
         except FileNotFoundError:
             continue
         key = (st.st_mtime_ns, st.st_size)
+        if path.suffix == ".sqlite3":
+            # WAL commits may leave the main database's mtime and size unchanged.
+            try:
+                wal = path.with_name(path.name + "-wal").stat()
+                key += (wal.st_mtime_ns, wal.st_size)
+            except FileNotFoundError:
+                pass
         if seen.get(path.name) == key:
             continue
         target = shared / "state" / path.name
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = target.with_name(target.name + ".tmp")
         if path.suffix == ".sqlite3":
-            src = sqlite3.connect(str(path))
-            dst = sqlite3.connect(str(tmp))
-            try:
-                src.backup(dst)
-            finally:
-                dst.close()
-                src.close()
+            _sqlite_copy(path, tmp)
         else:
             shutil.copyfile(path, tmp)
         os.chmod(tmp, 0o600)
@@ -137,12 +144,21 @@ def restore(files: list[Path], shared: Path, backup_root: Path) -> list[str]:
             continue
         if path.exists():
             backup.mkdir(parents=True, exist_ok=True, mode=0o700)
-            shutil.copy2(path, backup / path.name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".takeover")
-        shutil.copyfile(copy, tmp)
-        os.chmod(tmp, 0o600)
-        tmp.replace(path)
+            if path.suffix == ".sqlite3":
+                _sqlite_copy(path, backup / path.name)
+            else:
+                shutil.copy2(path, backup / path.name)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if path.suffix == ".sqlite3":
+            # Respect any existing WAL on this node instead of replacing its main
+            # file underneath it. SQLite's backup transaction replaces all pages.
+            _sqlite_copy(copy, path)
+            os.chmod(path, 0o600)
+        else:
+            tmp = path.with_name(path.name + ".takeover")
+            shutil.copyfile(copy, tmp)
+            os.chmod(tmp, 0o600)
+            tmp.replace(path)
         restored.append(path.name)
     return restored
 

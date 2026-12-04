@@ -49,3 +49,23 @@ def test_manager_and_agent_updates_preserve_other_labels(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as executor:
         list(executor.map(lambda i: stores[i % 2].set(f"pool{i}", f"Label {i}"), range(30)))
     assert all(stores[0].get(f"pool{i}") == f"Label {i}" for i in range(30))
+
+
+def test_node_local_pool_labels_are_not_copied_to_the_next_manager(tmp_path):
+    """Each node names its own local pools; a manager takeover must not overwrite
+    them with the previous manager's names (node2's local disk showed node1's name)."""
+    from argparse import Namespace
+
+    from ibhics.manager.__main__ import _state_files
+
+    state = tmp_path / "state.json"
+    args = Namespace(
+        state_file=state,
+        backup_state_file=tmp_path / "backup.json",
+        users_file=tmp_path / "users.json",
+        groups_file=tmp_path / "groups.json",
+        migrate_state_file=tmp_path / "migrate.json",
+    )
+    names = [p.name for p in _state_files(args)]
+    assert "pool-labels.json" not in names
+    assert {"state.json", "users.json", "ha.json", "activity.sqlite3"} <= set(names)

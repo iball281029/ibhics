@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
@@ -133,6 +133,8 @@ class VMOut(VMHardware):
     boot: list[str] | None = None
     autostart: bool = False
     restart_needed: bool = False
+    pause_reason: str = ""
+    storage_error_protection: str = "unknown"
     template: bool = False
     linked_to: str = ""  # uuid of the template a linked clone's disks are based on
     recycled: str = ""  # when it went into the recycle bin; empty: in use
@@ -165,6 +167,8 @@ class VMOut(VMHardware):
             boot=spec.boot,
             autostart=spec.autostart,
             restart_needed=info.restart_needed,
+            pause_reason=info.pause_reason,
+            storage_error_protection=info.storage_error_protection,
             template=spec.template,
             linked_to=spec.linked_to,
             recycled=spec.recycled,
@@ -178,15 +182,6 @@ class NetworkIn(BaseModel):
 
     def to_spec(self) -> NetworkSpec:
         return NetworkSpec(name=self.name, vlan=self.vlan)
-
-
-class RouterIn(BaseModel):
-    gateway: str = Field(description="router address with prefix, e.g. 192.168.50.1/24")
-    nat: bool = True
-    dhcp: bool = True
-    dhcp_start: str = ""
-    dhcp_end: str = ""
-    dns: str = ""
 
 
 class FirewallRuleIn(BaseModel):
@@ -210,9 +205,7 @@ class FirewallSimulateIn(BaseModel):
 
 class EdgeOut(BaseModel):
     pending_confirm_seconds: int | None = None
-    routers: list[dict]
     rules: list[dict]
-    router_node: str
 
 
 class TerminalIn(BaseModel):
@@ -557,6 +550,7 @@ class ClusterCreate(BaseModel):
 
 
 class ClusterOut(BaseModel):
+    active_manager: str | None = None
     cluster_id: str = ""
     name: str = ""
     topology: Topology
@@ -623,7 +617,7 @@ class LocalDiskOut(BaseModel):
     media: str = ""
 
 
-class PoolOut(BaseModel):
+class NodePoolOut(BaseModel):
     name: str
     display_name: str = ""
     type: PoolType
@@ -637,8 +631,37 @@ class PoolOut(BaseModel):
     node: str | None = None
 
     @classmethod
-    def from_info(cls, info: PoolInfo, node: str | None = None) -> PoolOut:
+    def from_info(cls, info: PoolInfo, node: str | None = None) -> Self:
         return cls(node=node, **info.__dict__)
+
+
+class PoolOut(NodePoolOut):
+    storage_id: str | None = None
+    scope: str | None = None
+
+
+class StorageAttachmentOut(BaseModel):
+    node: str
+    pool: str
+    active: bool
+    capacity_gb: float
+    allocation_gb: float
+    available_gb: float
+
+
+class ClusterStorageOut(BaseModel):
+    id: str
+    scope: str
+    name: str
+    type: PoolType
+    source: str
+    display_name: str
+    active: bool
+    capacity_gb: float
+    allocation_gb: float
+    available_gb: float
+    hybrid: bool
+    attachments: list[StorageAttachmentOut]
 
 
 NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$"
@@ -709,20 +732,21 @@ class BackupTargetOut(BaseModel):
     settings: dict  # the target's fields, secrets masked
 
     @classmethod
-    def from_target(cls, target: BackupTarget) -> BackupTargetOut:
+    def from_target(cls, target: BackupTarget, *, shared: bool | None = None) -> BackupTargetOut:
         fields = (*TARGET_FIELDS[target.type], "compression", "immutability_days")
         settings = {k: v for k, v in target.public_dict().items() if k in fields and v}
         return cls(
             name=target.name,
             type=target.type,
             source=target.describe(),
-            shared=target.shared,
+            shared=target.shared if shared is None else shared,
             on_demand=target.on_demand,
             settings=settings,
         )
 
 
 class BackupOut(BaseModel):
+    entity_type: Literal["vm", "container"] = "vm"
     id: str
     vm_name: str
     vm_uuid: str
@@ -770,6 +794,8 @@ class RestoreRequest(BaseModel):
 
 
 class PolicyIn(BaseModel):
+    entity_type: Literal["vm", "container"] = "vm"
+    allow_stop: bool = False
     name: str = Field(pattern=NAME_PATTERN)
     target: str
     vms: list[str] = Field(default_factory=list, description="VM names; empty means every VM")
@@ -804,6 +830,7 @@ class PolicyOut(PolicyIn):
 
 
 class JobOut(BaseModel):
+    entity_type: Literal["vm", "container"] = "vm"
     id: str
     kind: str
     state: str
@@ -818,6 +845,8 @@ class JobOut(BaseModel):
     step: str = ""
     percent: float | None = None
     report: dict = Field(default_factory=dict)
+    progress: dict = Field(default_factory=dict)
+    cancel_requested: bool = False
 
 
 # Agent-only request bodies: the manager sends the whole target, credentials included.
@@ -826,7 +855,7 @@ class JobOut(BaseModel):
 class AgentBackupRun(BaseModel):
     uuid: str
     target: dict
-    mode: Literal["incremental", "active_full"] = "incremental"
+    mode: Literal["incremental", "active_full", "container_stop"] = "incremental"
 
 
 class AgentBackupOperation(BaseModel):
@@ -963,6 +992,8 @@ class IsoOut(BaseModel):
     size_bytes: int
     pool: str = ""  # empty: the ISO library folder on the system disk
     folder: str = ""
+    node: str = ""
+    storage_id: str | None = None
 
 
 class PoolFileOut(BaseModel):

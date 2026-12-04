@@ -11,7 +11,7 @@ import logging
 import re
 import socket
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import (
@@ -43,7 +43,7 @@ from ..hypervisor import (
     VMNotFound,
     VMState,
 )
-from ..hypervisor.edge import FirewallRule, RouterSpec
+from ..hypervisor.edge import FirewallRule
 from ..hypervisor.serialize import guest_to_json
 from ..importer import SourceNotFound
 from ..storage import VirtualStoragePlan, save_plan
@@ -54,6 +54,7 @@ from ..storage_software import software_status
 from . import datastore
 from .auth import Auth, AuthError, Forbidden, Role, User
 from .backups import BackupManager, Policy
+from .cluster_storage import group_pools, storage_identity
 from .deploys import Deploy, DeployManager
 from .edge import EdgeManager
 from .errors import install_cluster_errors, install_driver_errors
@@ -73,6 +74,7 @@ from .schemas import (
     CloneIn,
     ClusterCreate,
     ClusterOut,
+    ClusterStorageOut,
     DeployOut,
     DiskMovesIn,
     EdgeOut,
@@ -112,7 +114,6 @@ from .schemas import (
     RecycledOut,
     RenameIn,
     RestoreRequest,
-    RouterIn,
     SnapshotIn,
     SnapshotOut,
     SourceIn,
@@ -159,13 +160,17 @@ def iso_path(folder: Path, filename: str) -> Path:
     return folder / name
 
 
-async def receive_file(request: Request, target: Path) -> int:
+async def receive_file(request: Request, target: Path, *, storage_guard=None) -> int:
     """Stream a request body to `target` through a hidden partial file; returns its size."""
+    if storage_guard:
+        storage_guard(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.partial")
     size = 0
     try:
         with open(partial, "wb") as f:
+            if storage_guard:
+                storage_guard(target.parent, file_fd=f.fileno())
             async for chunk in request.stream():
                 await asyncio.to_thread(f.write, chunk)
                 size += len(chunk)
@@ -283,6 +288,8 @@ def create_app(
     p2v_pin: str = "",
     replications=None,
     settings: Settings | None = None,
+    active_manager: str | None = None,
+    assistant=None,
 ) -> FastAPI:
     """Without `auth` every request is allowed: for tests and embedding only. The
     ibhics-manager command always passes one."""
@@ -306,6 +313,15 @@ def create_app(
             for j in backups.jobs()
         )
 
+    from .container_ha import ContainerHA
+
+    container_ha = ContainerHA(
+        cluster,
+        state_path=ha._path.with_name("container-ha.json")
+        if ha is not None and getattr(ha, "_path", None)
+        else None,
+        tasks=backups,
+    )
     migrations = migrations or MigrationManager(cluster, busy=backing_up)
 
     def deployed(job: Deploy, vm: VMInfo) -> None:
@@ -343,6 +359,10 @@ def create_app(
                             await asyncio.to_thread(ha.tick)
                         except Exception:
                             logging.getLogger(__name__).exception("HA check failed")
+                    try:
+                        await asyncio.to_thread(container_ha.tick)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Container HA check failed")
                     await asyncio.sleep(heartbeat_interval)
 
             task = asyncio.create_task(beat())
@@ -402,6 +422,7 @@ def create_app(
     from .p2v import P2VError, P2VSessions
 
     p2v = p2v or P2VSessions()
+    p2v.storage_guard = imports.require_data_storage
     imports.p2v = p2v
     imports.migrations = migrations
     app.state.imports = imports
@@ -414,8 +435,11 @@ def create_app(
     notifications = Notifications(
         settings.path.with_name("notifications.json") if settings.path else None
     )
+    app.state.container_ha = container_ha
+    container_ha.event = notifications.event
     app.state.notifications = notifications
     notifications.storage_status = storage_controller.status
+    notifications.pool_label = pool_labels.get
     backups.notify = notifications.emit
     backups.record_backup = notifications.record_backup
     replications.notify = notifications.emit
@@ -467,7 +491,12 @@ def create_app(
         if route not in SELF_ROUTES:
             area = category(route)
             sensitive_read = (request.method, route) in ADMIN_ROUTES
-            changes = request.method not in ("GET", "HEAD", "OPTIONS")
+            # Chat consumes a paid allowance but only reads infrastructure context.
+            changes = request.method not in ("GET", "HEAD", "OPTIONS") and route not in {
+                f"{API}/assistant/chat",
+                f"{API}/assistant/plan",
+                f"{API}/assistant/review",
+            }
             if (changes or sensitive_read) and area not in auth.permissions(user):
                 raise Forbidden(
                     f"this needs operator/admin permission for {area}; you are {user.role}"
@@ -489,6 +518,18 @@ def create_app(
             }
             if changes and admin_only and user.role != Role.ADMIN:
                 raise Forbidden("this needs the admin role")
+        assistant_plan = request.headers.get("X-IBHICS-Assistant-Plan")
+        if assistant_plan:
+            operations = app.state.assistant_operations
+            planned = await asyncio.to_thread(operations.review, assistant_plan, user)
+            if (
+                request.method != "POST"
+                or request.url.path != f"{API}{planned['path']}"
+                or await request.json() != planned["body"]
+            ):
+                raise HTTPException(409, "The request differs from the confirmed assistant plan")
+            operations.submitted(assistant_plan)
+            request.state.audit_note = "Nong ib: user-confirmed action"
         approval_context = None
         if route in (f"{API}/settings/updates/install", f"{API}/settings/updates/rollback"):
             approval_context = settings.approval_context(rollback=route.endswith("/rollback"))
@@ -886,6 +927,7 @@ def create_app(
             cluster_id=cluster.cluster_id,
             name=cluster.cluster_name,
             topology=topology,
+            active_manager=active_manager,
             quorum=cluster.has_quorum(),
             ha_capable=topology in (Topology.TWO_NODE_WITNESS, Topology.CLUSTER),
             members=[
@@ -1126,6 +1168,15 @@ def create_app(
                     raise InvalidState(
                         f"VM {vm.spec.name!r} is on network {name!r}: move its VMs first"
                     )
+            try:
+                containers = member.driver.containers().list()
+            except NotImplementedError:
+                containers = []  # older drivers do not support containers
+            for ct in containers:
+                if any(card["network"] == name for card in ct.spec.interfaces()):
+                    raise InvalidState(
+                        f"Container {ct.spec.name!r} is on network {name!r}: move it first"
+                    )
         cfg = edge.config
         if any(r.network == name for r in cfg.routers) or any(
             name in (r.src, r.dst) for r in cfg.rules
@@ -1254,24 +1305,17 @@ def create_app(
     @api.delete("/networks/{name}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_network(name: str) -> None:
         cluster.require_quorum()
+        _network_in_use(name)
         _remember_deleted(name, True)
         for member in cluster.compute_members():
             if any(n.name == name for n in member.driver.list_networks()):
                 member.driver.delete_network(name)
 
-    # Virtual router and distributed firewall (v0.7): one config for the cluster.
+    # Distributed firewall: one config for the cluster.
 
     @api.get("/edge", response_model=EdgeOut)
     def get_edge() -> EdgeOut:
         return EdgeOut(**edge.view())
-
-    @api.put("/edge/routers/{network}", response_model=EdgeOut)
-    def set_router(network: str, body: RouterIn) -> EdgeOut:
-        return EdgeOut(**edge.set_router(RouterSpec(network=network, **body.model_dump())))
-
-    @api.delete("/edge/routers/{network}", response_model=EdgeOut)
-    def remove_router(network: str) -> EdgeOut:
-        return EdgeOut(**edge.remove_router(network))
 
     @api.put("/edge/rules", response_model=EdgeOut)
     def set_rules(body: list[FirewallRuleIn], safe: bool = False) -> EdgeOut:
@@ -1286,10 +1330,6 @@ def create_app(
     @api.post("/edge/simulate")
     def simulate_flow(body: FirewallSimulateIn) -> dict:
         return edge.simulate(body.src, body.dst, body.proto, body.port)
-
-    @api.put("/edge/router-node", response_model=EdgeOut)
-    def set_router_node(body: dict) -> EdgeOut:
-        return EdgeOut(**edge.set_router_node(str(body.get("node", ""))))
 
     # Terminal (v0.8): diagnostic commands on a node, from an allowlist; admins only,
     # and each command is written to the audit log.
@@ -1318,10 +1358,69 @@ def create_app(
                 continue
             for pool in pools:
                 out = PoolOut.from_info(pool, member.name)
+                out.storage_id, out.scope = storage_identity(member.name, pool)
                 if member.local:
                     out.display_name = pool_labels.get(pool.name)
                 result.append(out)
         return result
+
+    @api.get("/storage", response_model=list[ClusterStorageOut])
+    def list_storage() -> list[ClusterStorageOut]:
+        rows = []
+        for member in cluster.compute_members():
+            try:
+                pools = member.driver.list_pools()
+            except NodeUnavailable as exc:
+                member.last_error = str(exc)
+                continue
+            for pool in pools:
+                if member.local:
+                    pool = replace(pool, display_name=pool_labels.get(pool.name))
+                rows.append((member.name, pool))
+        return [ClusterStorageOut(**asdict(storage)) for storage in group_pools(rows)]
+
+    @api.patch("/storage/{storage_id:path}")
+    def rename_storage(storage_id: str, body: NodeDisplayNameIn) -> dict:
+        cluster.require_quorum()
+        attachments = []
+        results = []
+        for member in cluster.compute_members(healthy_only=False):
+            if not cluster.is_healthy(member):
+                results.append(
+                    {
+                        "node": member.name,
+                        "ok": False,
+                        "error": "node is unavailable; attachments could not be inspected",
+                    }
+                )
+                continue
+            try:
+                for info in member.driver.list_pools():
+                    identity, scope = storage_identity(member.name, info)
+                    if identity == storage_id:
+                        if scope != "shared":
+                            raise HTTPException(400, "rename local pools through their node")
+                        attachments.append((member, info))
+            except NodeUnavailable as exc:
+                results.append({"node": member.name, "ok": False, "error": str(exc)})
+        if not attachments:
+            raise HTTPException(404, "storage does not exist or has no reachable attachments")
+        for member, info in attachments:
+            try:
+                renamed = rename_pool(member.name, info.name, body)
+                results.append(
+                    {
+                        "node": member.name,
+                        "pool": info.name,
+                        "ok": True,
+                        "display_name": renamed.display_name,
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {"node": member.name, "pool": info.name, "ok": False, "error": str(exc)}
+                )
+        return {"storage_id": storage_id, "results": results}
 
     @api.patch("/nodes/{name}/pools/{pool}", response_model=PoolOut)
     def rename_pool(name: str, pool: str, body: NodeDisplayNameIn) -> PoolOut:
@@ -1367,8 +1466,25 @@ def create_app(
     # (such as "iso") that uploads go into.
 
     def pool_root(name: str, pool: str) -> str:
-        driver = cluster.member(name).driver
+        member = cluster.member(name)
+        driver = member.driver
         root = driver.pool_path(pool)
+        if root is None and not member.local:
+            info = next((p for p in driver.list_pools() if p.name == pool), None)
+            if info is not None:
+                identity, scope = storage_identity(name, info)
+                if scope == "shared":
+                    for local in cluster.compute_members():
+                        if not local.local:
+                            continue
+                        for attachment in local.driver.list_pools():
+                            if attachment.active and storage_identity(local.name, attachment) == (
+                                identity,
+                                scope,
+                            ):
+                                root = local.driver.pool_path(attachment.name)
+                                if root is not None:
+                                    return root
         if root is None:
             kind = next((p.type for p in driver.list_pools() if p.name == pool), None)
             if kind is None:
@@ -1970,8 +2086,9 @@ def create_app(
     @api.get("/isos", response_model=list[IsoOut])
     def list_isos() -> list[IsoOut]:
         files = sorted(iso_dir.iterdir()) if iso_dir.is_dir() else []
+        local_node = next((m.name for m in cluster.compute_members() if m.local), "")
         isos = [
-            IsoOut(name=p.name, path=str(p), size_bytes=p.stat().st_size)
+            IsoOut(name=p.name, path=str(p), size_bytes=p.stat().st_size, node=local_node)
             for p in files
             if p.is_file() and not p.name.startswith(".") and p.suffix.lower() == ".iso"
         ]
@@ -1996,6 +2113,8 @@ def create_app(
                             path=str(p),
                             size_bytes=p.stat().st_size,
                             pool=pool.name,
+                            node=member.name,
+                            storage_id=storage_identity(member.name, pool)[0],
                             folder=str(rel.parent) if rel.parent.parts else "",
                         )
                     )
@@ -2006,7 +2125,10 @@ def create_app(
             )
         return isos
 
-    @api.put("/isos/{filename}", response_model=IsoOut)
+    # Keep the upload response compatible; GET /isos supplies owner/storage metadata.
+    @api.put(
+        "/isos/{filename}", response_model=IsoOut, response_model_exclude={"node", "storage_id"}
+    )
     async def upload_iso(filename: str, request: Request) -> IsoOut:
         target = iso_path(iso_dir, filename)
         size = await receive_file(request, target)
@@ -2039,7 +2161,11 @@ def create_app(
     @api.put("/migrate/uploads/{filename}", response_model=UploadOut)
     async def upload(filename: str, request: Request) -> UploadOut:
         target = upload_path(imports.upload_dir, filename)
-        size = await receive_file(request, target)
+        length = request.headers.get("content-length", "")
+        imports.require_data_storage(
+            target.parent, required_bytes=int(length) if length.isdecimal() else 0
+        )
+        size = await receive_file(request, target, storage_guard=imports.require_data_storage)
         return UploadOut(name=target.name, size_bytes=size)
 
     @api.delete("/migrate/uploads/{filename}", status_code=status.HTTP_204_NO_CONTENT)
@@ -2162,7 +2288,10 @@ def create_app(
 
     @api.get("/backup/targets", response_model=list[BackupTargetOut])
     def list_targets() -> list[BackupTargetOut]:
-        return [BackupTargetOut.from_target(t) for t in backups.targets()]
+        return [
+            BackupTargetOut.from_target(t, shared=backups.effective_shared(t))
+            for t in backups.targets()
+        ]
 
     @api.post(
         "/backup/targets", response_model=BackupTargetOut, status_code=status.HTTP_201_CREATED
@@ -2172,7 +2301,8 @@ def create_app(
         target = body.to_target()
         if target.pool:
             repository_in_pool(target)
-        return BackupTargetOut.from_target(backups.add_target(target))
+        backups.add_target(target)
+        return BackupTargetOut.from_target(target, shared=backups.effective_shared(target))
 
     def repository_in_pool(target: BackupTarget) -> None:
         """A backup repository carved out of a storage pool: a folder in the pool, with
@@ -2202,7 +2332,8 @@ def create_app(
     def set_target_immutability(name: str, body: dict) -> BackupTargetOut:
         cluster.require_quorum()
         try:
-            return BackupTargetOut.from_target(backups.set_immutability(name, body.get("days")))
+            target = backups.set_immutability(name, body.get("days"))
+            return BackupTargetOut.from_target(target, shared=backups.effective_shared(target))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -2308,6 +2439,12 @@ def create_app(
     def list_jobs() -> list[JobOut]:
         return [JobOut(**job.__dict__) for job in backups.jobs()]
 
+    @api.post(
+        "/backup/jobs/{job_id}/cancel", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED
+    )
+    def cancel_backup_job(job_id: str) -> JobOut:
+        return JobOut(**backups.cancel(job_id).__dict__)
+
     @api.get("/backup/jobs/{job_id}/report")
     def export_backup_report(job_id: str, format: str = "json"):
         from ..backup.report import backup_report
@@ -2366,11 +2503,14 @@ def create_app(
 
     from . import containers_api
 
-    containers_api.install(api, cluster, backups)
+    containers_api.install(api, cluster, backups, container_ha)
 
     from . import settings_api
 
     settings_api.install(api, settings, auth)
+    from .assistant import install as install_assistant
+
+    install_assistant(api, app, settings, auth, cluster, backups, assistant, migrations=migrations)
     app.include_router(public)
     app.include_router(api)
     app.mount("/", ConsoleFiles(directory=STATIC_DIR, html=True), name="console")

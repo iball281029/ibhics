@@ -14,7 +14,8 @@ from datetime import datetime
 from urllib.parse import urlparse
 
 from ..cluster import Cluster, Member, NodeUnavailable
-from ..hypervisor import InvalidState, PoolInfo, PoolType, VMInfo, VMState
+from ..hypervisor import InvalidState, PoolInfo, VMInfo, VMState
+from .cluster_storage import same_storage
 from .events import publish
 
 # How the source node's libvirtd reaches the destination's. TLS needs the cluster's
@@ -312,10 +313,5 @@ def _quietly(remove: Callable[[list[str]], list[str]], paths: list[str]) -> None
 
 
 def _shared(src: PoolInfo | None, dst: PoolInfo) -> bool:
-    """Both nodes see the same storage: a network or SAN pool with the same source."""
-    return (
-        src is not None
-        and src.type != PoolType.DIR
-        and src.type == dst.type
-        and src.source == dst.source
-    )
+    """Shared identities do not depend on the node name."""
+    return same_storage("", src, "", dst)
