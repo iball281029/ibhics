@@ -446,6 +446,7 @@ class CustomizationIn(BaseModel):
 
 
 class CloneIn(BaseModel):
+    node: str | None = None
     name: str = Field(pattern=VM_NAME_PATTERN)
     linked: bool = False
     pool: str | None = None
@@ -466,6 +467,7 @@ class CloneIn(BaseModel):
 
 
 class DeployOut(BaseModel):
+    source_node: str
     id: str
     vm: str  # the new VM's name
     source: str  # the template's (or VM's) name
@@ -1034,6 +1036,7 @@ class SourceOut(BaseModel):
 
 
 class SourceVMOut(BaseModel):
+    staged_nodes: list[str] | None = None  # manager-only placement choices for local files
     sockets: int | None = None
     cores_per_socket: int | None = None
     ref: str

@@ -5,14 +5,21 @@ from __future__ import annotations
 
 import itertools
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 
-from ..cluster import Cluster
+from ..cluster import Cluster, NodeUnavailable
 from ..hypervisor import CloneSpec, InvalidState, VMExists, VMInfo, VMState
+from .cluster_storage import same_storage
+from .migrations import MigrationManager
+
+
+class DeployPlacementError(ValueError):
+    """An explicit destination cannot see the clone's disks or backing files."""
 
 
 @dataclass
@@ -21,6 +28,7 @@ class Deploy:
     vm: str  # the new VM's name
     source: str
     source_uuid: str
+    source_node: str
     node: str
     linked: bool
     customized: bool
@@ -41,6 +49,8 @@ class DeployManager:
         executor: Executor | None = None,
     ) -> None:
         self._cluster = cluster
+        self.migrations = MigrationManager(cluster)
+        self._sleep = time.sleep
         self.on_done = on_done
         self._clock = clock
         self._executor = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="deploy")
@@ -59,7 +69,9 @@ class DeployManager:
                 j.source_uuid == uuid and j.state in ("queued", "running") for j in self._jobs
             )
 
-    def start(self, uuid: str, clone: CloneSpec, power_on: bool = False) -> Deploy:
+    def start(
+        self, uuid: str, clone: CloneSpec, power_on: bool = False, node: str | None = None
+    ) -> Deploy:
         self._cluster.require_quorum()
         clone.validate()
         member, source = self._cluster.find_vm(uuid)
@@ -69,6 +81,44 @@ class DeployManager:
             raise InvalidState(f"shut {source.spec.name!r} down before cloning it")
         if clone.linked and not source.spec.template:
             raise InvalidState("linked clones are made from templates: convert the VM first")
+        pools = {p.name: p for p in member.driver.list_pools()}
+        disk_pools = {clone.pool or d.pool for d in source.spec.disks}
+        # A linked clone also needs every backing image on the destination.
+        required = disk_pools | ({d.pool for d in source.spec.disks} if clone.linked else set())
+
+        def sees_storage(target):
+            if target.name == member.name:
+                return True
+            mounts = {p.name: p for p in target.driver.list_pools() if p.active}
+            return all(
+                p in mounts and same_storage(member.name, pools.get(p), target.name, mounts[p])
+                for p in required
+            )
+
+        target = member
+        if node:
+            target = self._cluster.member(node)
+            self._cluster.require_in_service(target)
+            if not sees_storage(target):
+                local = ", ".join(sorted(required))
+                raise DeployPlacementError(
+                    f"the disks or linked backing files stay on {local}, so the VM must run "
+                    f"on {member.name}; {target.name} must see the same shared storage"
+                )
+        elif required:
+            candidates = []
+            for candidate in self._cluster.compute_members():
+                if candidate.maintenance:
+                    continue
+                try:
+                    if sees_storage(candidate):
+                        candidates.append(candidate)
+                except NodeUnavailable:
+                    continue
+            try:
+                target = self._cluster.pick_node(source.spec.memory_mb, candidates=candidates)
+            except NodeUnavailable:
+                target = member
         with self._lock:
             pending = {j.vm for j in self._jobs if j.state in ("queued", "running")}
             if clone.name in pending or any(
@@ -80,7 +130,8 @@ class DeployManager:
                 vm=clone.name,
                 source=source.spec.name,
                 source_uuid=uuid,
-                node=member.name,
+                source_node=member.name,
+                node=target.name,
                 linked=clone.linked,
                 customized=clone.customization is not None,
                 power_on=power_on,
@@ -94,9 +145,23 @@ class DeployManager:
     def _run(self, job: Deploy, clone: CloneSpec) -> None:
         job.state = "running"
         try:
-            member = self._cluster.member(job.node)
+            member = self._cluster.member(job.source_node)
             vm = member.driver.clone_vm(job.source_uuid, clone)
             job.result = vm.uuid
+            if job.node != job.source_node:
+                try:
+                    move = self.migrations.start(vm.uuid, node=job.node, copy_storage=False)
+                    while move.state in ("queued", "running"):
+                        self._sleep(0.1)
+                    if move.state != "done":
+                        raise InvalidState(move.error or "cold migration failed")
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"cloned on {job.source_node}, but could not move to {job.node}: {exc}. "
+                        f"The new VM remains stopped on {job.source_node}."
+                    ) from exc
+                member = self._cluster.member(job.node)
+                vm = member.driver.get_vm(vm.uuid)
             self.on_done(job, vm)
             if job.power_on:
                 try:

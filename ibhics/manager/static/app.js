@@ -541,7 +541,7 @@ function allTasks() {
     ...state.deploys.map((d) => ({
       kind: "Deploy VM", title: d.vm, sub: `from ${d.source} on ${d.node}${d.customized ? " · customized" : ""}`,
       state: d.state, step: "Copying the disks", percent: null, created: d.created, finished: d.finished,
-      error: d.error, id: d.id, result: d.result ? `VM ${d.result}${d.power_on ? ", powered on" : ""}` : "",
+      error: d.error, id: d.id, result: d.result ? `VM ${d.result}${d.power_on && d.state === "done" ? ", powered on" : ""}` : "",
     })),
     // Replication runs: the live one with its progress, then each finished run with its real result.
     ...(state.replications || []).flatMap((j) => [
@@ -1044,7 +1044,7 @@ function activities() {
     ...state.jobs.map((j) => ({ kind: JOB_KINDS[j.kind] || "Backup", icon: "i-backup", what: j.vm, where: j.target, state: j.state, created: j.created, error: j.error })),
     ...state.moves.map((m) => ({ kind: "Live migration", icon: "i-migrate", what: m.vm, where: `${m.source} → ${m.target || "?"}`, state: m.state, created: m.created, error: m.error })),
     ...state.imports.map((j) => ({ kind: "Import", icon: "i-compute", what: j.name, where: j.source, state: j.state, created: j.created, error: j.error })),
-    ...state.deploys.map((d) => ({ kind: "Deploy VM", icon: "i-template", what: d.vm, where: `from ${d.source}`, state: d.state, created: d.created, error: d.error })),
+    ...state.deploys.map((d) => ({ kind: "Deploy VM", icon: "i-template", what: d.vm, where: `from ${d.source} → ${d.node}`, state: d.state, created: d.created, error: d.error })),
   ];
   return items.sort((a, b) => (b.created || "").localeCompare(a.created || ""));
 }
@@ -1806,6 +1806,25 @@ $("#tpl-grid").addEventListener("click", async (e) => {
   } catch (err) { fail(err); }
 });
 
+function deployPlacement(src, pool, linked = false) {
+  const names = new Set(pool ? [pool] : src.disks.map(d => d.pool));
+  if (linked) src.disks.forEach(d => names.add(d.pool));
+  const groups = [...names].map(name => StorageView.groupFor(state.pools, src.node, name));
+  const shared = groups.length > 0 && groups.every(g => g?.shared);
+  const nodes = shared ? computeMembers().filter(m => m.healthy && !m.maintenance &&
+    groups.every(g => g.members.some(p => p.node === m.name && p.active))).map(m => m.name) : [src.node];
+  return { shared, nodes };
+}
+function syncDeployNode(src) {
+  const form = $("#deploy-form"), select = form.elements.node;
+  const placement = deployPlacement(src, form.elements.pool.value, form.elements.linked?.checked);
+  const was = select.disabled ? "" : select.value;
+  select.innerHTML = (placement.shared ? '<option value="">Automatic</option>' : '') + placement.nodes.map(n => `<option value="${esc(n)}">${esc(nodeOptionText(n))}</option>`).join('');
+  if (placement.nodes.includes(was)) select.value = was;
+  select.disabled = !placement.shared;
+  $("#deploy-run-on").hidden = !placement.shared;
+}
+
 function openDeploy(uuid) {
   const src = [...state.templates, ...state.vms].find((v) => v.uuid === uuid);
   if (!src) return;
@@ -1826,11 +1845,15 @@ function openDeploy(uuid) {
   const pools = StorageView.forNode(state.pools, src.node);
   form.elements.pool.innerHTML = `<option value="">Same pool as the ${isTpl ? "template" : "VM"}</option>`
     + pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} · ${num(p.available_gb)} GB free</option>`).join("");
+  form.elements.node.value = "";
+  syncDeployNode(src);
+  form.elements.pool.onchange = () => syncDeployNode(src);
   syncSwitch(form);
 }
 handlers["deploy-dialog"] = async (f, ctx) => {
   const custom = f.get("custom");
   const body = { name: f.get("name"), power_on: f.get("power_on") === "on", reset_identity: f.get("reset_identity") === "on" };
+  if (f.get("node")) body.node = f.get("node");
   if (f.get("description")) body.description = f.get("description");
   if (f.get("pool")) body.pool = f.get("pool");
   if (custom !== "none") {
@@ -5642,12 +5665,34 @@ function importChosen() { return importBatch.vms.filter((vm) => importBatch.pick
 function importNetworkKeys(vm) {
   return Array.from({ length: Math.max(vm.nics ?? 1, vm.networks?.length || 0, vm.macs?.length || 0) }, (_, i) => vm.networks?.[i] || `Adapter ${i + 1} (unspecified)`);
 }
+function importPlacementNode(t) {
+  return t.node || state.cluster?.members?.find(m => m.local)?.name || "";
+}
+function importNodes(vm) {
+  return computeMembers().filter(m => m.healthy && !m.maintenance && (!vm.staged_nodes || vm.staged_nodes.includes(m.name))).map(m => m.name);
+}
+function importNodeOptions(vm, selected) {
+  const options = importOptions(importNodes(vm), selected);
+  return vm.staged_nodes?.length > 1 ? options.replace('Select…', 'Automatic') : options;
+}
+function normalizeImportPlacement(vm, t) {
+  if (!t.node && vm.staged_nodes) {
+    const local = importPlacementNode(t);
+    const names = t.disks.length ? t.disks.map(d => d.pool) : [t.pool];
+    if (names.some(name => !StorageView.groupFor(state.pools, local, name)?.shared)) t.node = local;
+  }
+}
 function importTarget(vm) {
-  if (!importBatch.targets.has(vm.ref)) importBatch.targets.set(vm.ref, {
-    node: importForm.elements.node.value, originalNode: importForm.elements.node.value,
-    pool: importForm.elements.pool.value, originalPool: importForm.elements.pool.value, start: false, clear_hibernation: false, optimize_drivers: true,
-    disks: (vm.disks_gb || []).map((size) => ({ pool: importForm.elements.pool.value, size_gb: size || null })),
-  });
+  if (!importBatch.targets.has(vm.ref)) {
+    const target = {
+      node: vm.staged_nodes?.length > 1 ? "" : vm.staged_nodes?.[0] || importForm.elements.node.value,
+      pool: importForm.elements.pool.value, originalPool: importForm.elements.pool.value, start: false, clear_hibernation: false, optimize_drivers: true,
+      disks: (vm.disks_gb || []).map((size) => ({ pool: importForm.elements.pool.value, size_gb: size || null })),
+    };
+    normalizeImportPlacement(vm, target);
+    target.originalNode = target.node;
+    importBatch.targets.set(vm.ref, target);
+  }
   return importBatch.targets.get(vm.ref);
 }
 function importNicKey(vm, i) { return JSON.stringify([vm.ref, i]); }
@@ -5656,7 +5701,7 @@ function importNicNetwork(vm, i, source) {
   return importBatch.networks.get(nic) ?? importBatch.networks.get(source) ?? importDefaultNetwork(vm, source);
 }
 function importAvailableNetworks(vm) {
-  const node = importTarget(vm).node;
+  const node = importPlacementNode(importTarget(vm));
   return state.networks.filter((n) => (!n.node || n.node === node) && (!n.nodes?.length || n.nodes.includes(node)));
 }
 function importNetworkVlan(n, node) { return n.configurations?.[node] ? n.configurations[node].vlan : n.vlan; }
@@ -5739,7 +5784,7 @@ function renderImportTargets() {
     r.cpu_cores ??= r.vcpus / r.cpu_sockets;
     r.vcpus = r.cpu_sockets * r.cpu_cores;
     importBatch.resources.set(vm.ref, r);
-    const pools = StorageView.forNode(state.pools, t.node);
+    const pools = StorageView.forNode(state.pools, importPlacementNode(t));
     const field = (label, key, value, original, control, disk = null) => {
       const changed = String(value ?? "") !== String(original ?? "");
       const attrs = `data-target-vm="${v}" data-target-field="${key}" ${disk == null ? "" : `data-target-disk="${disk}"`} ${locked}`;
@@ -5754,7 +5799,7 @@ function renderImportTargets() {
       <div class="mg-transfer-arrow" aria-hidden="true"><div class="mg-beam"><i></i><b>›</b><b>›</b><b>›</b><em>MIGRATE</em></div></div>
       <section class="mg-target-pane"><span class="mg-eyebrow">DESTINATION / ibHiCS</span><div class="mg-target-grid">
       ${input("VM name", "name", importBatch.names.get(vm.ref) ?? vm.name, vm.name)}
-      ${field("Node", "node", t.node, initialNode, (attrs) => `<select ${attrs}>${importOptions(computeMembers().filter((m) => m.healthy).map((m) => m.name), t.node)}</select>`)}
+      ${field("Node", "node", t.node, initialNode, (attrs) => `<select ${attrs}>${importNodeOptions(vm, t.node)}</select>`)}
       <label>Total vCPU <input type="number" value="${r.vcpus}" readonly></label>
       ${input("Sockets", "cpu_sockets", r.cpu_sockets, vm.sockets || 1, "number", 'min="1" max="256" step="1"')}
       ${input("Cores per socket", "cpu_cores", r.cpu_cores, vm.cores_per_socket || vm.vcpus, "number", 'min="1" max="256" step="1"')}
@@ -5798,10 +5843,11 @@ function renderImportTargets() {
     else if (disk != null) t.disks[Number(disk)][key] = value;
     else t[key] = value;
     if (key === "node") {
-      const pools = StorageView.forNode(state.pools, t.node);
+      const pools = StorageView.forNode(state.pools, importPlacementNode(t));
       t.disks.forEach((d) => { if (!pools.some((p) => p.name === d.pool)) d.pool = pools[0]?.name || ""; });
       if (!pools.some((p) => p.name === t.pool)) t.pool = pools[0]?.name || "";
     }
+    normalizeImportPlacement(vm, t);
     renderImportTargets(); importCapacity(); renderMigrateSummary();
   };
   $$("#import-disk-targets [data-random-mac-vm]").forEach((button) => { button.onclick = () => {
@@ -5823,14 +5869,14 @@ function importCapacity() {
     const scratch = t.disks[0]?.pool || t.pool || importForm.elements.pool.value;
     const shrinking = t.disks.some((d, i) => d.size_gb && d.size_gb < vm.disks_gb[i]);
     const add = (pool, size, unknown) => {
-      const attachment = state.pools.find(p => p.node === t.node && p.name === pool && p.active);
+      const attachment = state.pools.find(p => p.node === importPlacementNode(t) && p.name === pool && p.active);
       if (!attachment) invalid = true;
       const key = attachment?.storage_id || JSON.stringify([t.node, pool]);
       const entry = demand.get(key) || { size: 0, unknown: false, node: t.node, name: pool, pool: attachment };
       entry.size += size; entry.unknown ||= unknown;
       demand.set(key, entry);
     };
-    if (!computeMembers().some((m) => m.healthy && m.name === t.node)) invalid = true;
+    if (!computeMembers().some((m) => m.healthy && m.name === importPlacementNode(t))) invalid = true;
     add(scratch, t.disks.reduce((sum, d, i) => sum + Math.max(d.size_gb || vm.disks_gb[i] || 0, vm.disks_gb[i] || 0), 0) * (shrinking ? 3 : 1), !t.disks.length || vm.disks_gb.some((g) => !g));
     t.disks.forEach((d, i) => {
       if (d.size_gb != null && (!Number.isInteger(d.size_gb) || d.size_gb < 1)) invalid = true;
@@ -5853,7 +5899,7 @@ function importCapacity() {
 }
 function importTargetPools() {
   const sel = importForm.elements.pool, was = sel.value;
-  const pools = StorageView.forNode(state.pools, importForm.elements.node.value);
+  const pools = StorageView.forNode(state.pools, importPlacementNode({node: importForm.elements.node.value}));
   sel.innerHTML = pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} (${Math.floor(p.available_gb)} GB free, ${esc(p.type)})</option>`).join("");
   if (pools.some((p) => p.name === was)) sel.value = was;
   importCapacity();
@@ -5865,6 +5911,7 @@ function importApplyAll() {
     t.node = importForm.elements.node.value;
     t.pool = importForm.elements.pool.value;
     t.disks.forEach((d) => { d.pool = importForm.elements.pool.value; });
+    normalizeImportPlacement(vm, t);
   }
   renderImportTargets(); importCapacity(); renderMigrateSummary();
 }
@@ -5882,12 +5929,16 @@ const importWiz = wizard("import-dialog", {
     $("#import-power-hint").textContent = importBatch.replication ? "Source VMs may remain running while snapshots sync." : "Power off selected VMs at the source to continue.";
     $("#import-submit-status").textContent = "";
     importForm.elements.node.innerHTML = computeMembers().filter((m) => m.healthy).map((m) => `<option value="${esc(m.name)}">${esc(nodeOptionText(m.name))}</option>`).join("");
+    if (importChosen().length && importChosen().every(vm => vm.staged_nodes?.length > 1)) {
+      importForm.elements.node.innerHTML = '<option value="">Automatic</option>' + importForm.elements.node.innerHTML;
+      importForm.elements.node.value = "";
+    }
     importTargetPools();
   },
   check(step) {
     const chosen = importChosen();
     if (!chosen.length) throw new Error("Select at least one VM.");
-    if (!importBatch.replication && chosen.some((vm) => vm.state === "running")) throw new Error("Power off all selected VMs at the source, then refresh the inventory before migration.");
+    if (!importBatch.replication && importBatch.source !== "physical" && chosen.some((vm) => vm.state === "running")) throw new Error("Power off all selected VMs at the source, then refresh the inventory before migration.");
     if (step >= 2) {
       const { invalid, insufficient } = importCapacity();
       if (invalid) throw new Error("Choose a healthy node, an available pool, and a positive whole disk size (or leave size blank to keep the original).");
@@ -5917,7 +5968,7 @@ const importWiz = wizard("import-dialog", {
     if (step === 3) {
       $("#import-summary").innerHTML = importChosen().map((vm) => {
         const t = importTarget(vm), r = importBatch.resources.get(vm.ref) || vm;
-        return `<article class="mg-vm-target"><h4>${esc(vm.name)} → ${esc(importBatch.names.get(vm.ref) ?? vm.name)}</h4><p>${esc(t.node)} · vCPU ${vm.vcpus} → ${r.vcpus} (${r.cpu_sockets || 1} × ${r.cpu_cores || r.vcpus}) · Memory ${vm.memory_mb} → ${r.memory_mb} MB · Start: ${t.start ? "Yes" : "No"} · Clear hibernation: ${t.clear_hibernation ? "Yes" : "No"}${importBatch.replication ? "" : ` · Optimize drivers: ${t.optimize_drivers ? "Best effort" : "Compatible devices"}`}</p><p>${t.disks.map((d, i) => `Disk ${i + 1}: ${vm.disks_gb[i] || "Size detected after conversion"} → ${d.size_gb || "Original"} GiB / ${esc(d.pool)} ${d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i] ? "SHRINK" : vm.disks_gb[i] && d.size_gb > vm.disks_gb[i] ? "GROW" : ""}`).join("<br>") || `Storage pool: ${esc(t.pool)} · size detected after conversion`}</p><p>${importNetworkKeys(vm).map((src, i) => `NIC ${i + 1}: ${esc(src)} → ${esc(importNicLabel(vm, i, src))} · MAC ${esc(importNicMac(vm, i))}`).join("<br>")}</p></article>`;
+        return `<article class="mg-vm-target"><h4>${esc(vm.name)} → ${esc(importBatch.names.get(vm.ref) ?? vm.name)}</h4><p>${esc(t.node || "Automatic")} · vCPU ${vm.vcpus} → ${r.vcpus} (${r.cpu_sockets || 1} × ${r.cpu_cores || r.vcpus}) · Memory ${vm.memory_mb} → ${r.memory_mb} MB · Start: ${t.start ? "Yes" : "No"} · Clear hibernation: ${t.clear_hibernation ? "Yes" : "No"}${importBatch.replication ? "" : ` · Optimize drivers: ${t.optimize_drivers ? "Best effort" : "Compatible devices"}`}</p><p>${t.disks.map((d, i) => `Disk ${i + 1}: ${vm.disks_gb[i] || "Size detected after conversion"} → ${d.size_gb || "Original"} GiB / ${esc(d.pool)} ${d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i] ? "SHRINK" : vm.disks_gb[i] && d.size_gb > vm.disks_gb[i] ? "GROW" : ""}`).join("<br>") || `Storage pool: ${esc(t.pool)} · size detected after conversion`}</p><p>${importNetworkKeys(vm).map((src, i) => `NIC ${i + 1}: ${esc(src)} → ${esc(importNicLabel(vm, i, src))} · MAC ${esc(importNicMac(vm, i))}`).join("<br>")}</p></article>`;
       }).join("") + `<p class="hint">${importBatch.replication ? "Sync starts immediately. Shut down the source only when ready for cutover." : "Keep source VMs powered off until migration completes."}</p>`;
     }
   },
@@ -5946,7 +5997,7 @@ handlers["import-dialog"] = async (f) => {
         cpu_sockets: (importBatch.resources.get(vm.ref) || {}).cpu_sockets || 1,
         cpu_cores: (importBatch.resources.get(vm.ref) || {}).cpu_cores || (importBatch.resources.get(vm.ref) || vm).vcpus,
         source: importBatch.source, vm: vm.ref, name: importBatch.names.get(vm.ref) ?? vm.name,
-        node: t?.node || f.get("node"), pool: t?.disks[0]?.pool || t?.pool || f.get("pool"), disks: t?.disks.length ? t.disks.map((d) => ({pool: d.pool, size_gb: d.size_gb})) : undefined, vcpus: (importBatch.resources.get(vm.ref) || vm).vcpus, memory_mb: (importBatch.resources.get(vm.ref) || vm).memory_mb, network: importNetworkKeys(vm).map((k, i) => importNicNetwork(vm, i, k)), nics: importNetworkKeys(vm).length ? importNetworkKeys(vm).map((k, i) => ({network: importNicNetwork(vm, i, k), mac_mode: importNicSettings(vm, i).mac_mode, mac: importNicSettings(vm, i).mac_mode === "custom" ? importNicSettings(vm, i).mac.toLowerCase() : null})) : undefined, start: t ? t.start : f.get("start") === "on",
+        node: (t ? t.node : f.get("node")) || null, pool: t?.disks[0]?.pool || t?.pool || f.get("pool"), disks: t?.disks.length ? t.disks.map((d) => ({pool: d.pool, size_gb: d.size_gb})) : undefined, vcpus: (importBatch.resources.get(vm.ref) || vm).vcpus, memory_mb: (importBatch.resources.get(vm.ref) || vm).memory_mb, network: importNetworkKeys(vm).map((k, i) => importNicNetwork(vm, i, k)), nics: importNetworkKeys(vm).length ? importNetworkKeys(vm).map((k, i) => ({network: importNicNetwork(vm, i, k), mac_mode: importNicSettings(vm, i).mac_mode, mac: importNicSettings(vm, i).mac_mode === "custom" ? importNicSettings(vm, i).mac.toLowerCase() : null})) : undefined, start: t ? t.start : f.get("start") === "on",
         optimize_drivers: t?.optimize_drivers ?? true,
         clear_hibernation: (t ? t.clear_hibernation : f.get("clear_hibernation") === "on") && /windows/i.test(vm.guest_os) && !$("#import-hib").hidden,
       });

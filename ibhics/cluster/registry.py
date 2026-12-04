@@ -312,10 +312,10 @@ class Cluster:
                 member.last_error = str(exc)
         raise VMNotFound(uuid)
 
-    def pick_node(self, memory_mb: int) -> Member:
+    def pick_node(self, memory_mb: int, *, candidates: list[Member] | None = None) -> Member:
         """Place a new VM on the healthy compute node with the most unallocated memory."""
         best, best_free = None, None
-        for member in self.compute_members():
+        for member in self.compute_members() if candidates is None else candidates:
             if member.maintenance:
                 continue
             try:
