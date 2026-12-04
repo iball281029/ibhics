@@ -98,7 +98,12 @@ def acquire(home, run_dir=RUN_DIR, timeout=TIMEOUT):
         # or restarting the agent (or a login session) must never drop a running lock.
         # --scope runs the command as our child, so the readiness pipe still works.
         scope = []
-        if shutil.which("systemd-run") and Path("/run/systemd/system").is_dir():
+        # Only root can create a system scope; the agent runs as root on every node.
+        if (
+            os.geteuid() == 0
+            and shutil.which("systemd-run")
+            and Path("/run/systemd/system").is_dir()
+        ):
             scope = [
                 "systemd-run",
                 "--scope",

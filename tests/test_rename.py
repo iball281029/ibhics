@@ -177,8 +177,14 @@ def test_libvirt_restart_with_pending_changes_power_cycles(monkeypatch):
 
     d._power_off = off
     d.start_vm = lambda _u: calls.append("start") or "started"
-    assert d.restart_vm("u") == "started"
-    assert calls == ["shutdown", "destroy", "start"]
+    # A guest that ignores the shutdown request is not killed behind the user's back
+    # (changed deliberately in cae4332): the restart fails and Force restart is needed.
+    with pytest.raises(InvalidState):
+        d.restart_vm("u")
+    assert calls == ["shutdown"]
+    calls.clear()
+    assert d.restart_vm("u", force=True) == "started"
+    assert calls == ["destroy", "start"]
     calls.clear()
     pending["on"] = False
     d.restart_vm("u")
