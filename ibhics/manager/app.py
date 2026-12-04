@@ -53,7 +53,7 @@ from . import datastore
 from .auth import Auth, AuthError, Forbidden, Role, User
 from .backups import BackupManager, Policy
 from .cluster_storage import group_pools, storage_identity
-from .deploys import Deploy, DeployManager
+from .deploys import Deploy, DeployManager, DeployPlacementError
 from .edge import EdgeManager
 from .errors import install_cluster_errors, install_driver_errors
 from .imports import ImportManager, upload_path
@@ -420,6 +420,7 @@ def create_app(
     p2v = p2v or P2VSessions()
     p2v.storage_guard = imports.require_data_storage
     imports.p2v = p2v
+    deploys.migrations = migrations
     imports.migrations = migrations
     app.state.imports = imports
     from .replications import ReplicationManager
@@ -1821,7 +1822,11 @@ def create_app(
     @api.post("/vms/{uuid}/clone", response_model=DeployOut, status_code=status.HTTP_202_ACCEPTED)
     def clone_vm(uuid: str, body: CloneIn) -> DeployOut:
         """Deploy a VM from a template, or clone a stopped VM. Runs as a task."""
-        return DeployOut(**asdict(deploys.start(uuid, body.to_clone(), body.power_on)))
+        try:
+            job = deploys.start(uuid, body.to_clone(), body.power_on, body.node)
+        except DeployPlacementError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return DeployOut(**asdict(job))
 
     @api.get("/deploys", response_model=list[DeployOut])
     def list_deploys() -> list[DeployOut]:
@@ -1995,7 +2000,10 @@ def create_app(
 
     @api.get("/migrate/sources/{name}/vms", response_model=list[SourceVMOut])
     def source_vms(name: str) -> list[SourceVMOut]:
-        return [SourceVMOut(**vm.to_dict()) for vm in imports.source_vms(name)]
+        return [
+            SourceVMOut(**vm.to_dict(), staged_nodes=imports.staged_nodes(name, vm))
+            for vm in imports.source_vms(name)
+        ]
 
     @api.post("/migrate/jobs", response_model=ImportJobOut, status_code=status.HTTP_202_ACCEPTED)
     def start_import(body: ImportRequest) -> ImportJobOut:

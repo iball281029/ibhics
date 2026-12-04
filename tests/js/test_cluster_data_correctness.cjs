@@ -35,6 +35,7 @@ state.targets = [{name:'repo',type:'local',settings:{}}];
 context.renderTargets();
 assert.match(elements.get('#targets').innerHTML, /100 bytes/);
 assert.doesNotMatch(elements.get('#targets').innerHTML, /200 bytes/);
+extract('function importPlacementNode(', 'function importNodes(');
 extract('function importCapacity(', 'function importTargetPools(');
 const chosen = [{name:'a',disks_gb:[30]}, {name:'b',disks_gb:[30]}];
 context.importChosen = () => chosen;

@@ -361,6 +361,13 @@ class RemoteDriver(HypervisorDriver):
     def list_pools(self) -> list[PoolInfo]:
         return [_pool_info(p) for p in self._ok(self._client.request("GET", "/pools")).json()]
 
+    def staged_pool_path(self, name: str) -> str | None:
+        """Remote root for conversion; pool_path still means manager-accessible files."""
+        response = self._client.request("GET", f"/pools/{quote(name, safe='')}/path")
+        if response.status_code in (404, 405):
+            raise NotImplementedError("this agent does not report staged storage paths")
+        return self._ok(response).json()["path"]
+
     def create_pool(self, spec: PoolSpec) -> PoolInfo:
         body = {k: str(v) if k == "type" else v for k, v in spec.__dict__.items()}
         resp = self._client.request("POST", "/pools", json=body)

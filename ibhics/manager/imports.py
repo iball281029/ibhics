@@ -10,11 +10,11 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from ..cluster import Cluster
+from ..cluster import Cluster, NodeUnavailable
 from ..hypervisor import InvalidState, PoolNotFound, VMExists
 from ..hypervisor.base import BLOCK_POOL_TYPES
 from ..importer import Source, SourceNotFound, SourceType, SourceUnavailable, SourceVM, list_vms
@@ -22,7 +22,7 @@ from ..importer.diagnostics import test_source
 from ..importer.logs import clean_v2v_log, parse_v2v_log
 from ..importer.nics import validate_nics
 from ..importer.sources import IMAGE_SUFFIXES
-from .cluster_storage import storage_identity
+from .cluster_storage import same_storage, storage_identity
 from .events import publish
 
 
@@ -309,13 +309,19 @@ class ImportManager:
             taken |= {j.name for j in self._jobs if j.state in ("queued", "running")}
             if name in taken:
                 raise VMExists(f"a VM named {name!r} already exists; choose another name")
+
+            def path_mapper(path):
+                return path
+
             if source.type in (SourceType.UPLOAD, SourceType.P2V):
-                # Uploaded files are on the manager's own disk, so it converts them.
-                member = next((m for m in self._cluster.compute_members() if m.local), None)
-                if member is None or (node and node != member.name):
-                    raise ValueError(
-                        "uploaded files are imported on the node that runs the web console"
-                    )
+                member, path_mapper = self._staged_target(
+                    source,
+                    vm,
+                    node,
+                    memory_mb or vm.memory_mb,
+                    {pool} | {d.get("pool") or pool for d in disks or []},
+                )
+                source = replace(source, path=path_mapper(source.path) if source.path else None)
             else:
                 member = (
                     self._cluster.member(node)
@@ -433,6 +439,13 @@ class ImportManager:
                 if source.type == SourceType.P2V and self.p2v is not None:
                     import_vm = self.p2v.claim_import(vm.ref)
                     p2v_claimed = True
+                import_vm = replace(
+                    import_vm,
+                    ref=path_mapper(import_vm.ref)
+                    if source.type == SourceType.UPLOAD
+                    else import_vm.ref,
+                    disk_paths=[path_mapper(path) for path in import_vm.disk_paths],
+                )
                 extra = {"clear_hibernation": True} if clear_hibernation else {}
                 if not optimize_drivers:
                     extra["optimize_drivers"] = False
@@ -482,6 +495,97 @@ class ImportManager:
 
         self._executor.submit(run)
         return job
+
+    def staged_nodes(self, source_name, vm):
+        source = self.source(source_name)
+        if source.type not in (SourceType.UPLOAD, SourceType.P2V):
+            return None
+        nodes = []
+        for member in self._cluster.compute_members():
+            try:
+                target, _ = self._staged_target(source, vm, member.name, vm.memory_mb, set())
+                if target.name == member.name:
+                    nodes.append(member.name)
+            except (ValueError, InvalidState, NodeUnavailable):
+                continue
+        return nodes
+
+    def _staged_target(self, source, vm, node, memory_mb, destination_pools):
+        """Place staged files only where every file's shared attachment is visible."""
+        local = next((m for m in self._cluster.compute_members() if m.local), None)
+        legacy = "uploaded files are imported on the node that runs the web console"
+        if local is None:
+            raise ValueError(legacy)
+        paths = [source.path, vm.ref] if source.type == SourceType.UPLOAD else vm.disk_paths
+        roots = []
+        for pool in local.driver.list_pools():
+            root = local.driver.pool_path(pool.name) if pool.active else None
+            if root:
+                roots.append((Path(root).resolve(), pool))
+        roots.sort(key=lambda entry: len(entry[0].parts), reverse=True)
+        staged = []
+        for path in paths:
+            if not path:
+                continue
+            absolute = Path(path).resolve()
+            match = next(
+                ((root, pool) for root, pool in roots if absolute.is_relative_to(root)), None
+            )
+            if match is None or storage_identity(local.name, match[1])[1] != "shared":
+                if node and node != local.name:
+                    raise ValueError(legacy)
+                return local, lambda path: path
+            staged.append(match)
+        if not staged:
+            if node and node != local.name:
+                raise ValueError(legacy)
+            return local, lambda path: path
+
+        def mapping(target):
+            if target.name == local.name:
+                return lambda path: path
+            mounts = [p for p in target.driver.list_pools() if p.active]
+            translations = []
+            for root, pool in staged:
+                mount = next(
+                    (p for p in mounts if same_storage(local.name, pool, target.name, p)), None
+                )
+                path_reader = getattr(target.driver, "staged_pool_path", target.driver.pool_path)
+                target_root = path_reader(mount.name) if mount else None
+                if not target_root:
+                    raise ValueError(f"{target.name} cannot access the shared staged files")
+                translations.append((root, Path(target_root)))
+            for name in destination_pools:
+                if not any(p.name == name for p in mounts):
+                    raise ValueError(f"{target.name} cannot access destination storage {name!r}")
+
+            def translate(path):
+                absolute = Path(path).resolve()
+                for root, target_root in translations:
+                    if absolute.is_relative_to(root):
+                        return str(target_root / absolute.relative_to(root))
+                raise ValueError(f"staged file {path!r} is outside the shared storage")
+
+            return translate
+
+        if node:
+            target = self._cluster.member(node)
+            self._cluster.require_in_service(target)
+            try:
+                return target, mapping(target)
+            except NotImplementedError:
+                return local, lambda path: path  # rolling upgrade: keep the old conversion node
+        candidates = []
+        for target in self._cluster.compute_members():
+            if target.maintenance:
+                continue
+            try:
+                mapping(target)
+                candidates.append(target)
+            except (ValueError, NodeUnavailable, NotImplementedError):
+                continue
+        target = self._cluster.pick_node(memory_mb, candidates=candidates)
+        return target, mapping(target)
 
     # Relay: a node the target cannot reach the source from converts for it
 

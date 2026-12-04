@@ -563,6 +563,11 @@ def create_agent_app(
                 for p in driver.list_pools()
             ]
 
+        @api.get("/pools/{name}/path")
+        def staged_pool_path(name: str) -> dict:
+            """The node's mount root, for translating shared staged import paths."""
+            return {"path": driver.pool_path(name)}
+
         @api.patch("/pools/{name}", response_model=PoolOut)
         def rename_pool(name: str, body: NodeDisplayNameIn) -> PoolOut:
             pool = next((p for p in driver.list_pools() if p.name == name), None)
