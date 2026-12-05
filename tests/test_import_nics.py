@@ -270,3 +270,37 @@ def test_legacy_request_omits_new_fields_for_old_agent():
         == info.uuid
     )
     assert calls == ["/agent/v1/imports/run"]
+
+
+def test_vmware_inventory_keeps_listing_when_one_vm_is_unreadable():
+    from ibhics.importer.sources import Source, SourceType, list_vms
+
+    class Dom:
+        def __init__(self, name, xml=None):
+            self._name, self._xml = name, xml
+
+        def name(self):
+            return self._name
+
+        def isActive(self):
+            return False
+
+        def XMLDesc(self, _flags):
+            if self._xml is None:
+                raise RuntimeError("internal error: VMX entry 'firmware' has unknown value 'bios'")
+            return self._xml
+
+    good = "<domain><name>good</name><memory>1024</memory><vcpu>1</vcpu><devices/></domain>"
+    conn = type(
+        "C",
+        (),
+        {
+            "listAllDomains": lambda self: [Dom("bad"), Dom("good", good)],
+            "close": lambda self: None,
+        },
+    )()
+    source = Source(name="esx", type=SourceType.VMWARE, host="esx")
+    vms = list_vms(source, opener=lambda _s: conn, fetch=lambda *_a: "")
+    assert [v.name for v in vms] == ["bad", "good"]
+    assert "firmware" in vms[0].notes and "OVA" in vms[0].notes
+    assert vms[1].state == "stopped"
