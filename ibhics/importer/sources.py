@@ -217,8 +217,15 @@ def list_vms(
         conn = opener(source)
         try:
             found = []
+            unreadable = []
             for dom in conn.listAllDomains():
-                xml = dom.XMLDesc(0)
+                try:
+                    xml = dom.XMLDesc(0)
+                except Exception as exc:  # noqa: BLE001 - libvirtError; libvirt is imported lazily
+                    # One VM whose settings libvirt cannot parse (e.g. a .vmx with
+                    # firmware = "bios") must not hide the rest of the inventory.
+                    unreadable.append(unreadable_vmware_vm(dom, exc))
+                    continue
                 vm = parse_vmware_xml(xml)
                 vm.state = "running" if dom.isActive() else "stopped"
                 found.append((vm, vmware_disk_files(xml)))
@@ -229,7 +236,7 @@ def list_vms(
         with ThreadPoolExecutor(max_workers=8) as pool:
             reader = fetch or read_datastore_file
             list(pool.map(lambda item: add_vmware_details(source, *item, fetch=reader), found))
-        return sorted((vm for vm, _ in found), key=lambda v: v.name.lower())
+        return sorted([*(vm for vm, _ in found), *unreadable], key=lambda v: v.name.lower())
     folder = Path(source.path)
     if not folder.is_dir():
         raise SourceUnavailable(f"{folder} is not a folder on this node; is the share mounted?")
@@ -258,6 +265,31 @@ def list_vms(
         for p in sorted(folder.iterdir())
         if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()
     ]
+
+
+def unreadable_vmware_vm(dom, exc: Exception) -> SourceVM:
+    """A placeholder for a VM whose settings the ESX driver could not read."""
+    try:
+        name = dom.name()
+    except Exception:  # noqa: BLE001 - the name is only for display
+        name = "unknown VM"
+    try:
+        state = "running" if dom.isActive() else "stopped"
+    except Exception:  # noqa: BLE001
+        state = ""
+    detail = str(exc).removeprefix("internal error: ").strip()
+    return SourceVM(
+        ref=name,
+        name=name,
+        state=state,
+        vcpus=0,
+        memory_mb=0,
+        nics=0,
+        notes=(
+            f"Settings could not be read from ESXi ({detail}). "
+            "Export this VM as OVA and use Import VM."
+        ),
+    )
 
 
 def interface_networks(root) -> list[str]:
