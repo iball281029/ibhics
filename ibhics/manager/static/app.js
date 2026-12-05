@@ -5660,6 +5660,7 @@ handlers["replication-test-dialog"] = async (f, j) => {
 };
 
 const importForm = $("#import-form");
+const importFromFiles = () => importBatch.source === "uploads";
 const importBatch = { vms: [], picked: new Set(), names: new Map(), resources: new Map(), targets: new Map(), networks: new Map(), nicSettings: new Map(), submitted: new Set() };
 function importChosen() { return importBatch.vms.filter((vm) => importBatch.picked.has(vm.ref)); }
 function importNetworkKeys(vm) {
@@ -5795,7 +5796,7 @@ function renderImportTargets() {
     const initialPool = t.originalPool ?? importForm.elements.pool.value;
     const nicKeys = importNetworkKeys(vm);
     const shrinking = t.disks.some((d, i) => d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i]);
-    return `<article class="mg-vm-target mg-transfer"><section class="mg-source-pane"><span class="mg-eyebrow">TARGET / CURRENT VM</span><h4>${esc(vm.name)}</h4><dl class="mg-source-specs"><div><dt>OS / firmware</dt><dd>${esc(vm.guest_os || "OS not reported")} · ${esc(vm.firmware || "Not reported")}</dd></div><div><dt>Compute</dt><dd>${vm.vcpus} vCPU · ${vm.memory_mb} MB memory</dd></div><div><dt>Power</dt><dd>${esc(vm.state || "Not reported")}</dd></div></dl><div class="mg-device-list">${nicKeys.map((net, i) => `<p>NIC ${i + 1} · ${esc(net)}${vm.macs?.[i] ? `<small>${esc(vm.macs[i])}</small>` : ""}</p>`).join("")}${(vm.disks_gb || []).map((size, i) => `<p>Disk ${i + 1} · ${size ? `${size} GiB` : "size detected after conversion"}</p>`).join("") || "<p>Disk size detected after conversion</p>"}</div></section>
+    return `<article class="mg-vm-target mg-transfer"><section class="mg-source-pane"><span class="mg-eyebrow">TARGET / CURRENT VM</span><h4>${esc(vm.name)}</h4><dl class="mg-source-specs"><div><dt>OS / firmware</dt><dd>${esc(vm.guest_os || "OS not reported")} · ${esc(vm.firmware || "Not reported")}</dd></div><div><dt>Compute</dt><dd>${vm.vcpus} vCPU · ${vm.memory_mb} MB memory</dd></div>${importFromFiles() ? `<div><dt>Source</dt><dd>${esc(vm.ref.split("/").pop())}</dd></div>` : `<div><dt>Power</dt><dd>${esc(vm.state || "Not reported")}</dd></div>`}</dl><div class="mg-device-list">${nicKeys.map((net, i) => `<p>NIC ${i + 1} · ${esc(net)}${vm.macs?.[i] ? `<small>${esc(vm.macs[i])}</small>` : ""}</p>`).join("")}${(vm.disks_gb || []).map((size, i) => `<p>Disk ${i + 1} · ${size ? `${size} GiB` : "size detected after conversion"}</p>`).join("") || "<p>Disk size detected after conversion</p>"}</div></section>
       <div class="mg-transfer-arrow" aria-hidden="true"><div class="mg-beam"><i></i><b>›</b><b>›</b><b>›</b><em>MIGRATE</em></div></div>
       <section class="mg-target-pane"><span class="mg-eyebrow">DESTINATION / ibHiCS</span><div class="mg-target-grid">
       ${input("VM name", "name", importBatch.names.get(vm.ref) ?? vm.name, vm.name)}
@@ -5920,13 +5921,15 @@ const importWiz = wizard("import-dialog", {
   reset() {
     const ctx = dialogContext;
     Object.assign(importBatch, { source: ctx.source, vms: ctx.vms, picked: new Set(ctx.indices.map((i) => ctx.vms[i].ref)), names: new Map(), resources: new Map(), targets: new Map(), networks: new Map(), nicSettings: new Map(), submitted: new Set(), replication: !!ctx.replication });
-    $("#import-title").textContent = importBatch.replication ? "New replication" : "Migrate VMs";
+    const files = importFromFiles();
+    $("#import-title").textContent = importBatch.replication ? "New replication" : files ? "Import VMs" : "Migrate VMs";
     $("#import-source-pick").hidden = !importBatch.replication;
     $("#import-final-step").textContent = importBatch.replication ? "Schedule & review" : "Summary";
     $("#replication-schedule").hidden = !importBatch.replication;
     $$("#replication-schedule input").forEach((input) => { input.disabled = !importBatch.replication; });
-    $("#import-dialog .wiz-ok").textContent = importBatch.replication ? "Create replication" : "Start migration";
-    $("#import-power-hint").textContent = importBatch.replication ? "Source VMs may remain running while snapshots sync." : "Power off selected VMs at the source to continue.";
+    $("#import-dialog .wiz-ok").textContent = importBatch.replication ? "Create replication" : files ? "Start import" : "Start migration";
+    $("#import-power-hint").textContent = importBatch.replication ? "Source VMs may remain running while snapshots sync." : files ? "These are uploaded VM files: nothing needs to be powered off." : "Power off selected VMs at the source to continue.";
+    $("#import-power-col").textContent = files ? "Source" : "Power";
     $("#import-submit-status").textContent = "";
     importForm.elements.node.innerHTML = computeMembers().filter((m) => m.healthy).map((m) => `<option value="${esc(m.name)}">${esc(nodeOptionText(m.name))}</option>`).join("");
     if (importChosen().length && importChosen().every(vm => vm.staged_nodes?.length > 1)) {
@@ -5956,7 +5959,7 @@ const importWiz = wizard("import-dialog", {
   },
   show(step) {
     if (step === 1) {
-      $("#import-pick-vms").innerHTML = importBatch.vms.map((vm, i) => `<tr><td><input type="checkbox" data-wizard-vm="${i}" ${importBatch.picked.has(vm.ref) ? "checked" : ""} ${importBatch.submitted.size ? "disabled" : ""} aria-label="Select ${esc(vm.name)}"></td><td>${esc(vm.name)}</td><td>${esc(vm.state || "Unknown")}${vm.state === "running" && !importBatch.replication ? " — power off first" : ""}</td><td>${(vm.disks_gb || []).map((g) => g ? `${g} GiB` : "Size detected after conversion").join(", ") || "Size detected after conversion"}</td></tr>`).join("");
+      $("#import-pick-vms").innerHTML = importBatch.vms.map((vm, i) => `<tr><td><input type="checkbox" data-wizard-vm="${i}" ${importBatch.picked.has(vm.ref) ? "checked" : ""} ${importBatch.submitted.size ? "disabled" : ""} aria-label="Select ${esc(vm.name)}"></td><td>${esc(vm.name)}</td><td>${importFromFiles() ? `${esc((vm.ref.split(".").pop() || "").toUpperCase())} file` : `${esc(vm.state || "Unknown")}${vm.state === "running" && !importBatch.replication ? " — power off first" : ""}`}</td><td>${(vm.disks_gb || []).map((g) => g ? `${g} GiB` : "Size detected after conversion").join(", ") || "Size detected after conversion"}</td></tr>`).join("");
     }
     if (step === 2) {
       const source = state.sources.find((s) => s.name === importBatch.source);
@@ -5969,7 +5972,7 @@ const importWiz = wizard("import-dialog", {
       $("#import-summary").innerHTML = importChosen().map((vm) => {
         const t = importTarget(vm), r = importBatch.resources.get(vm.ref) || vm;
         return `<article class="mg-vm-target"><h4>${esc(vm.name)} → ${esc(importBatch.names.get(vm.ref) ?? vm.name)}</h4><p>${esc(t.node || "Automatic")} · vCPU ${vm.vcpus} → ${r.vcpus} (${r.cpu_sockets || 1} × ${r.cpu_cores || r.vcpus}) · Memory ${vm.memory_mb} → ${r.memory_mb} MB · Start: ${t.start ? "Yes" : "No"} · Clear hibernation: ${t.clear_hibernation ? "Yes" : "No"}${importBatch.replication ? "" : ` · Optimize drivers: ${t.optimize_drivers ? "Best effort" : "Compatible devices"}`}</p><p>${t.disks.map((d, i) => `Disk ${i + 1}: ${vm.disks_gb[i] || "Size detected after conversion"} → ${d.size_gb || "Original"} GiB / ${esc(d.pool)} ${d.size_gb && vm.disks_gb[i] && d.size_gb < vm.disks_gb[i] ? "SHRINK" : vm.disks_gb[i] && d.size_gb > vm.disks_gb[i] ? "GROW" : ""}`).join("<br>") || `Storage pool: ${esc(t.pool)} · size detected after conversion`}</p><p>${importNetworkKeys(vm).map((src, i) => `NIC ${i + 1}: ${esc(src)} → ${esc(importNicLabel(vm, i, src))} · MAC ${esc(importNicMac(vm, i))}`).join("<br>")}</p></article>`;
-      }).join("") + `<p class="hint">${importBatch.replication ? "Sync starts immediately. Shut down the source only when ready for cutover." : "Keep source VMs powered off until migration completes."}</p>`;
+      }).join("") + `<p class="hint">${importBatch.replication ? "Sync starts immediately. Shut down the source only when ready for cutover." : importFromFiles() ? "The uploaded file stays in the list until you delete it." : "Keep source VMs powered off until migration completes."}</p>`;
     }
   },
 });
