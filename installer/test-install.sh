@@ -379,21 +379,13 @@ out = call("POST", f"/nodes/{name}/terminal", {"command": "ip -br addr"}, token=
 assert out["code"] == 0 and "br0" in out["output"], out
 print("ok  the Terminal runs diagnostic commands on the node")
 
-# v0.7 network: a VLAN with a router (gateway, NAT, DHCP), a firewall rule and a ping
-# of the gateway, all on the real node (ip, nft, dnsmasq).
-call("POST", "/networks", {"name": "edge-test", "vlan": 77}, token=token)
-edge = call("PUT", "/edge/routers/edge-test", {"gateway": "10.77.0.1/24"}, token=token)
-assert edge["routers"][0]["network"] == "edge-test", edge
-rules = [{"name": "no-ssh", "action": "deny", "src": "any", "dst": "edge-test",
-          "proto": "tcp", "port": 22}]
-assert call("PUT", "/edge/rules", rules, token=token)["rules"][0]["name"] == "no-ssh"
-ping = call("POST", "/edge/test", {"kind": "ping", "target": "10.77.0.1",
-                                   "network": "edge-test"}, token=token)
-assert ping["ok"], ping
-print("ok  a VLAN gets a router with NAT and DHCP, a firewall rule, and its gateway answers")
-call("PUT", "/edge/rules", [], token=token)
-call("DELETE", "/edge/routers/edge-test", token=token)
+# Cluster network: a VLAN network is created and removed again on the real node.
+# (Network Advanced routers were removed from the product on purpose.)
+net = call("POST", "/networks", {"name": "edge-test", "vlan": 77}, token=token)
+assert any(n["name"] == "edge-test" for n in call("GET", "/networks", token=token)), net
+print("ok  a VLAN network is created")
 call("DELETE", "/networks/edge-test", token=token)
-print("ok  and the router and network are removed again")
+assert not any(n["name"] == "edge-test" for n in call("GET", "/networks", token=token))
+print("ok  and removed again")
 EOF
 echo ">> All checks passed"
