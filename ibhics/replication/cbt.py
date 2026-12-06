@@ -5,13 +5,14 @@ import posixpath
 import re
 from dataclasses import replace
 
+from .control import SyncStopped, noop
 from .ssh import SnapshotSSHProvider
 from .vsphere import VSphereCBT
 
 
 class ESXiCBTProvider(SnapshotSSHProvider):
-    def __init__(self, source, vm, ssh=None, cbt_factory=VSphereCBT):
-        super().__init__(source, vm, ssh)
+    def __init__(self, source, vm, ssh=None, cbt_factory=VSphereCBT, check_stop=noop, phase=noop):
+        super().__init__(source, vm, ssh, check_stop, phase)
         self.cbt_factory = cbt_factory
         self.cbt = None
         self.tracking = "hash-delta"
@@ -20,6 +21,7 @@ class ESXiCBTProvider(SnapshotSSHProvider):
         self.disk_tokens = {}
 
     def begin(self):
+        self.check_stop()
         # Discovery uses VM names; vim-cmd and direct ESXi SOAP require VM ids.
         # Resolve only an exact, unique datastore VMX path, never a display name.
         if not self.vm.ref.isdecimal():
@@ -33,13 +35,20 @@ class ESXiCBTProvider(SnapshotSSHProvider):
             if len(ids) != 1:
                 raise ValueError("ESXi VMX path did not resolve to a unique VM id")
             self.vm = replace(self.vm, ref=ids[0])
+        self.check_stop()
         return super().begin()
 
     def _prepare_tracking(self):
         try:
             self.cbt = self.cbt_factory(self.source)
+            self.cbt.check_stop = self.check_stop
+            self.check_stop()
             self.cbt.connect(self.source)
+            self.check_stop()
             self.cbt.enable(self.vm.ref)
+            self.check_stop()
+        except SyncStopped:
+            raise
         except Exception:
             # Never persist SDK/HTTP exceptions: responses may echo credentials.
             self.fallback_reason = "CBT API unavailable, unsupported or permission denied"
@@ -48,6 +57,7 @@ class ESXiCBTProvider(SnapshotSSHProvider):
         if self.fallback_reason:
             return self.name
         try:
+            self.check_stop()
             self.snapshot_mor, devices = self.cbt.snapshot_disks(self.vm.ref, self.name)
             by_path = {}
             for filename, device in devices.items():
@@ -56,7 +66,9 @@ class ESXiCBTProvider(SnapshotSSHProvider):
                     raise ValueError("not a datastore path")
                 path = posixpath.normpath(f"/vmfs/volumes/{match[1]}/{match[2]}")
                 by_path[path] = device
+            self.check_stop()
             for disk in disks:
+                self.check_stop()
                 device = by_path[self.descriptors[disk.key]]
                 if device["size"] != disk.size:
                     raise ValueError("disk size mismatch")
@@ -75,6 +87,8 @@ class ESXiCBTProvider(SnapshotSSHProvider):
                 },
                 sort_keys=True,
             )
+        except SyncStopped:
+            raise
         except Exception:
             self.disk_tokens = {}
             self.fallback_reason = "CBT snapshot changeIds unavailable or disk backing unsupported"
@@ -100,6 +114,7 @@ class ESXiCBTProvider(SnapshotSSHProvider):
                 raise ValueError("different disk set")
             ranges = {}
             for path, current in self.disk_tokens.items():
+                self.check_stop()
                 prior = old[path]
                 if (
                     prior["key"] != current["key"]
@@ -116,8 +131,11 @@ class ESXiCBTProvider(SnapshotSSHProvider):
                     current["size"],
                     prior["change_id"],
                 )
+            self.check_stop()
             self.tracking, self.fallback_reason = "cbt", None
             return ranges
+        except SyncStopped:
+            raise
         except Exception:
             self.tracking = "hash-delta"
             self.fallback_reason = (

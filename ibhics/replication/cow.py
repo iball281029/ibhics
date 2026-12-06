@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
 
+from .control import CleanupFailed, SyncStopped
 from .store import ReplicaStore, durable_json, fsync_dir
 
 MAX_DEPTH = 32
@@ -83,9 +85,14 @@ class CowReplicaStore(ReplicaStore):
         committed = False
         try:
             try:
+                self.phase("prepare")
+                self.check_stop()
                 progress(0, 0)  # also observes an operator stop before snapshot work
                 provider.prepare(previous.get("token"))
+                self.check_stop()
                 point = provider.begin()
+                self.check_stop()
+                self.phase("changes")
                 old_disks = previous["disks"]
                 if (
                     len(point.disks) != len(old_disks)
@@ -119,6 +126,8 @@ class CowReplicaStore(ReplicaStore):
                     for disk, indices in zip(point.disks, plans, strict=True)
                     for n in indices
                 )
+                self.check_stop()
+                self.phase("copy")
                 progress(0, total)
                 done = changed = transferred = 0
                 records = []
@@ -130,6 +139,7 @@ class CowReplicaStore(ReplicaStore):
                     record["hashes"] = list(old["hashes"])
                     target = None
                     for n in indices:
+                        self.check_stop()
                         progress(done, total)
                         offset = n * self.chunk
                         length = min(self.chunk, disk.size - offset)
@@ -161,7 +171,15 @@ class CowReplicaStore(ReplicaStore):
                             os.fsync(image.fileno())
                     records.append(record)
             finally:
-                provider.end()
+                self.phase("cleanup")
+                stopping = isinstance(sys.exception(), SyncStopped)
+                try:
+                    provider.end()
+                except Exception:
+                    if stopping:
+                        raise CleanupFailed from None
+                    raise
+            self.check_stop()
             manifest = {
                 "generation": generation,
                 "token": point.token,

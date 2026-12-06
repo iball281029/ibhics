@@ -20,6 +20,7 @@ from urllib.parse import unquote
 from ..importer.convert import SSH_KEY, VMX_DISK, vmdk_flat_file, vmx_disk_files, vmx_ssh_url
 from ..importer.kvm import parse_libvirt_domain, parse_qm_config
 from ..importer.sources import Source, SourceType, SourceVM
+from .control import CleanupFailed, noop
 from .providers import ChangeProvider, Disk, Point
 
 
@@ -71,7 +72,8 @@ class SSH:
 
 
 class SnapshotSSHProvider(ChangeProvider):
-    def __init__(self, source: Source, vm: SourceVM, ssh=None):
+    def __init__(self, source: Source, vm: SourceVM, ssh=None, check_stop=noop, phase=noop):
+        self.check_stop, self.phase = check_stop, phase
         self.source, self.vm = source, vm
         self.ssh = ssh or SSH(source)
         self.name = "ibhics-repl-" + uuid.uuid4().hex
@@ -210,6 +212,7 @@ class SnapshotSSHProvider(ChangeProvider):
     def _esxi(self) -> Point:
         if not self.vm.ref.isdecimal():
             raise ValueError("ESXi SSH replication requires a numeric VM id")
+        self.check_stop()
         self.kind = "esxi"
         snapshots = self.command("vim-cmd", "vmsvc/snapshot.get", self.vm.ref)
         # A run that was stopped before its cleanup leaves our own snapshot: remove it.
@@ -222,7 +225,9 @@ class SnapshotSSHProvider(ChangeProvider):
         if re.search(r"Snapshot (?:Id|Name)\s*:", snapshots, re.I):
             raise ValueError("Consolidate existing ESXi snapshots before replication")
         path = unquote(vmx_ssh_url(self.source, self.vm).split(self.source.host, 1)[1])
+        self.check_stop()
         config = self.command("cat", path)
+        self.check_stop()
         for entry in VMX_DISK.finditer(config):
             if (entry["key"].lower() == "mode" and "independent" in entry["val"].lower()) or (
                 entry["key"].lower() == "sharing" and entry["val"].lower() == "multi-writer"
@@ -231,6 +236,7 @@ class SnapshotSSHProvider(ChangeProvider):
         folder = posixpath.dirname(path)
         disks = []
         for descriptor in vmx_disk_files(config):
+            self.check_stop()
             descpath = posixpath.normpath(posixpath.join(folder, descriptor))
             flat = vmdk_flat_file(self.command("cat", descpath), descriptor)
             remote = posixpath.normpath(posixpath.join(posixpath.dirname(descpath), flat))
@@ -240,7 +246,11 @@ class SnapshotSSHProvider(ChangeProvider):
             disks.append(Disk(remote, size))
         if not disks:
             raise ValueError("ESXi VM has no flat disks")
+        self.check_stop()
         self._prepare_tracking()
+        self.check_stop()
+        self.phase("snapshot")
+        self.check_stop()
         self.snapshot_attempted = True
         self.command(
             "vim-cmd",
@@ -251,7 +261,10 @@ class SnapshotSSHProvider(ChangeProvider):
             "0",
             "0",
         )
+        self.check_stop()
         self.esxi_snapshot_id = self._snapshot_id()
+        self.check_stop()
+        self.phase("changes")
         if not self.esxi_snapshot_id:
             raise RuntimeError("ESXi snapshot ownership could not be verified")
         return Point(self._tracking_token(disks), tuple(disks))
@@ -410,4 +423,4 @@ class SnapshotSSHProvider(ChangeProvider):
             except Exception:
                 errors.append(f"snapshot cleanup failed: {self.name}; inspect source manually")
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise CleanupFailed("; ".join(errors))

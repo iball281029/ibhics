@@ -13,6 +13,7 @@ from ..importer.resize import ResizeError, resize_image
 from ..importer.sources import SourceType
 from .bitmap import KVMPullProvider
 from .cbt import ESXiCBTProvider
+from .control import CleanupFailed, SyncStopped, noop
 from .nutanix import NutanixSnapshotProvider
 from .store import ReplicaStore, durable_json, operation_lock, replica_path, replica_size
 
@@ -56,7 +57,7 @@ class LocalRuntime:
             roots.append(Path(base) / ".ibhics-replicas" / job.id / str(len(roots)))
         return ReplicaStore(roots[0].parent / "metadata", roots)
 
-    def sync(self, job, source, vm, progress):
+    def sync(self, job, source, vm, progress, check_stop=None, phase=None):
         provider = {
             SourceType.VMWARE: ESXiCBTProvider,
             SourceType.KVM: KVMPullProvider,
@@ -69,7 +70,12 @@ class LocalRuntime:
             from .cow import CowReplicaStore
 
             store = CowReplicaStore(store.root, store.disk_roots, store.chunk)
-        return store.sync(provider(source, vm), progress)
+        return store.sync(
+            provider(source, vm),
+            progress,
+            check_stop=check_stop or getattr(progress, "check_stop", noop),
+            phase=phase or getattr(progress, "phase", noop),
+        )
 
     def ownership(self, job):
         path = self.store(job).root / "ownership.json"
@@ -238,11 +244,15 @@ class ClusterRuntime(LocalRuntime):
 
         from ..hypervisor import InvalidState
 
+        payload = asdict(job)
+        # Older agents construct their dataclass directly from this payload.
+        for key in ("phase", "phase_started", "phase_durations"):
+            payload.pop(key, None)
         try:
             response = member.client.request(
                 "POST",
                 f"/replications/{job.id}/{action}",
-                json={"job": asdict(job), **body},
+                json={"job": payload, **body},
                 timeout=None,
             )
         except Exception:
@@ -253,6 +263,8 @@ class ClusterRuntime(LocalRuntime):
             from .cow import CBTRequired, ReplicaMaintenanceRequired
 
             detail = response.json().get("detail")
+            if detail == "REPLICATION_CLEANUP_FAILED":
+                raise CleanupFailed
             if detail == "REPLICA_RESIZE_FAILED":
                 raise ResizeError(
                     "Replica disk resize failed. Match the destination disk size to the source "
@@ -282,20 +294,23 @@ class ClusterRuntime(LocalRuntime):
 
         return super().store(replace(job, node=member.name))
 
-    def sync(self, job, source, vm, progress):
+    def sync(self, job, source, vm, progress, check_stop=None, phase=None):
         from dataclasses import replace
 
         member = self.cluster.member(job.via or job.node)
         if member.local:
             local = replace(job, node=member.name)
-            return super().sync(local, source, vm, progress)
-        return self._remote_sync(member, job, source, progress)
+            return super().sync(local, source, vm, progress, check_stop, phase)
+        return self._remote_sync(member, job, source, progress, check_stop=check_stop, phase=phase)
 
-    def _remote_sync(self, member, job, source, progress, every=3.0):
+    def _remote_sync(self, member, job, source, progress, every=3.0, check_stop=None, phase=None):
         """Run the sync on the node and relay its progress; a stop raised by the
         progress callback (operator Pause) is passed on to the node."""
         import threading
 
+        check_stop = check_stop or getattr(progress, "check_stop", noop)
+        phase = phase or getattr(progress, "phase", noop)
+        check_stop()
         outcome = {}
 
         def run():
@@ -309,23 +324,45 @@ class ClusterRuntime(LocalRuntime):
         stopped = None
         while worker.is_alive():
             worker.join(every)
-            if not worker.is_alive() or stopped:
+            if not worker.is_alive():
                 continue
             try:
+                if not stopped:
+                    check_stop()
                 state = self._call(member, "progress", job)
-                progress(state.get("done", 0), state.get("total", 0))
+                if "phase" in state:
+                    phase(
+                        state["phase"], state.get("phase_started"), state.get("phase_durations", {})
+                    )
+                if not stopped:
+                    progress(state.get("done", 0), state.get("total", 0))
             except Exception as exc:
                 if type(exc).__name__ == "SyncStopped":
                     stopped = exc
                     try:
                         self._call(member, "stop", job)
                     except Exception:
-                        pass
-        if stopped:
-            raise stopped
+                        pass  # the node's own result below says whether it stopped
         if "error" in outcome:
+            try:
+                state = self._call(member, "progress", job)
+                if "phase" in state:
+                    phase(
+                        state["phase"], state.get("phase_started"), state.get("phase_durations", {})
+                    )
+            except Exception:
+                pass
             raise outcome["error"]
-        return outcome["result"]
+        result = outcome["result"]
+        if isinstance(result, dict) and "phase_durations" in result:
+            phase(None, None, result["phase_durations"])
+        if isinstance(result, dict) and result.get("stopped"):
+            raise stopped or SyncStopped()
+        if stopped and not (isinstance(result, dict) and result.get("generation")):
+            raise stopped  # an older node that ended without a new point
+        # The node finished the sync before (or without) honouring the stop: the new
+        # point is complete and durable, so report it rather than a pause.
+        return result
 
     def ownership(self, job):
         member = self.cluster.member(job.node)

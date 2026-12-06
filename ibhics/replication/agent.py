@@ -9,6 +9,7 @@ from ..cluster import Cluster
 from ..hypervisor import InvalidState
 from ..importer import Source, SourceVM
 from ..importer.resize import ResizeError
+from .control import CleanupFailed, SyncStopped
 from .cow import CBTRequired, ReplicaMaintenanceRequired
 from .runtime import LocalRuntime
 from .ssh import SourceScratchUnavailable
@@ -19,13 +20,23 @@ def install(api, name, driver, root: Path, guard=Path("/run/lock/ibhics-replicat
     runtime = LocalRuntime(Cluster.standalone(name, driver), root)
     progress: dict[str, tuple[int, int]] = {}  # running syncs, read by the manager
     stops: set[str] = set()
+    phases: dict[str, dict] = {}
 
     def report(job_id):
         def update(done, total):
             if job_id in stops:
-                raise RuntimeError("Replication stopped by the operator")
+                raise SyncStopped
             progress[job_id] = (done, total)
 
+        def check_stop():
+            if job_id in stops:
+                raise SyncStopped
+
+        def phase(name, started, durations):
+            phases[job_id] = {"phase": name, "phase_started": started, "phase_durations": durations}
+
+        update.check_stop = check_stop
+        update.phase = phase
         return update
 
     @api.post("/replications/{job_id}/{action}")
@@ -44,7 +55,12 @@ def install(api, name, driver, root: Path, guard=Path("/run/lock/ibhics-replicat
             raise HTTPException(422, "Replication id mismatch")
         if action == "progress":
             done, total = progress.get(job_id, (0, 0))
-            return {"done": done, "total": total, "running": job_id in progress}
+            return {
+                "done": done,
+                "total": total,
+                "running": job_id in progress,
+                **phases.get(job_id, {}),
+            }
         if action == "stop":
             stops.add(job_id)
             return {"ok": True}
@@ -62,8 +78,12 @@ def install(api, name, driver, root: Path, guard=Path("/run/lock/ibhics-replicat
                     vm = SourceVM.from_dict(job.source_vm)
                     stops.discard(job_id)
                     progress[job_id] = (0, 0)
+                    phases.pop(job_id, None)
                     try:
-                        return runtime.sync(job, source, vm, report(job_id))
+                        result = runtime.sync(job, source, vm, report(job_id))
+                        return {**result, **phases.get(job_id, {})}
+                    except SyncStopped:
+                        return {"stopped": True, **phases.get(job_id, {})}
                     finally:
                         progress.pop(job_id, None)
                         stops.discard(job_id)
@@ -84,7 +104,10 @@ def install(api, name, driver, root: Path, guard=Path("/run/lock/ibhics-replicat
                     return {"ok": True}
                 if action == "delete":
                     runtime.delete(job)
+                    phases.pop(job_id, None)
                     return {"ok": True}
+            except CleanupFailed:
+                raise HTTPException(409, "REPLICATION_CLEANUP_FAILED") from None
             except ResizeError:
                 raise HTTPException(409, "REPLICA_RESIZE_FAILED") from None
             except SourceScratchUnavailable:

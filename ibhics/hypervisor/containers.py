@@ -52,7 +52,8 @@ DISTROS = {
     "ubuntu-22.04": ("ubuntu", "jammy", "Ubuntu 22.04 LTS"),
     "rockylinux-9": ("rockylinux", "9", "Rocky Linux 9"),
     "almalinux-9": ("almalinux", "9", "AlmaLinux 9"),
-    "alpine-3.20": ("alpine", "3.20", "Alpine Linux 3.20"),
+    "alpine-3.23": ("alpine", "3.23", "Alpine Linux 3.23"),
+    "alpine-3.20": ("alpine", "3.20", "Alpine Linux 3.20"),  # existing containers only
 }
 APT = "apt-get update && apt-get install -y "
 # Docker in an unprivileged container: overlay2 when the kernel lets the container mount
@@ -166,6 +167,11 @@ def catalog(images: list[dict] | None = None) -> list[dict]:
         d, r, os_title = DISTROS[base]
         out.append({"id": f"app:{k}", "kind": "app", "title": title, "distro": d,
                     "release": r, "base": os_title})  # fmt: skip
+    if images:
+        # The image server drops old releases (e.g. Alpine 3.20): offer only what it
+        # still serves. Without the index (no internet) keep the curated list as is.
+        served = {(t["distro"], t["release"]) for t in images}
+        out = [t for t in out if (t["distro"], t["release"]) in served]
     curated = {(t["distro"], t["release"]) for t in out}
     out += [t for t in images or [] if (t["distro"], t["release"]) not in curated]
     return out

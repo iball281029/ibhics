@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
+from .control import noop
+
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
 VIM = "urn:vim25"
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
@@ -28,7 +30,10 @@ class CBTUnavailable(RuntimeError):
 
 
 class VSphereCBT:
-    def __init__(self, source, http=None):
+    check_stop = staticmethod(noop)
+
+    def __init__(self, source, http=None, check_stop=noop):
+        self.check_stop = check_stop
         self.http = http or httpx.Client(
             base_url=f"https://{source.host}",
             verify=source.verify_tls,
@@ -85,6 +90,8 @@ class VSphereCBT:
         self.login()
 
     def property(self, kind, ref, path):
+        self.check_stop()
+
         def build(op):
             spec = element(op, "specSet")
             prop = element(spec, "propSet")
@@ -95,6 +102,7 @@ class VSphereCBT:
             element(op, "options")
 
         root = self.call("RetrievePropertiesEx", "PropertyCollector", self.collector, build)
+        self.check_stop()
         for prop in root.findall(".//propSet"):
             if prop.findtext("name") == path:
                 value = prop.find("val")
@@ -103,6 +111,7 @@ class VSphereCBT:
         raise CBTUnavailable("vSphere CBT property is unavailable")
 
     def enable(self, vm_ref):
+        self.check_stop()
         if (
             self.property("VirtualMachine", vm_ref, "capability.changeTrackingSupported").text
             != "true"
@@ -114,6 +123,7 @@ class VSphereCBT:
         def build(op):
             element(element(op, "spec"), "changeTrackingEnabled", "true")
 
+        self.check_stop()
         task = self.call("ReconfigVM_Task", "VirtualMachine", vm_ref, build).findtext(
             ".//returnval"
         )
@@ -121,7 +131,9 @@ class VSphereCBT:
             raise CBTUnavailable("CBT configuration task was not returned")
         deadline = time.monotonic() + 45
         while True:
+            self.check_stop()
             state = self.property("Task", task, "info.state").text
+            self.check_stop()
             if state == "success":
                 return
             if state == "error" or time.monotonic() >= deadline:
@@ -165,6 +177,7 @@ class VSphereCBT:
     def changed(self, vm_ref, snapshot, key, size, change_id):
         ranges, offset = [], 0
         while offset < size:
+            self.check_stop()
 
             def build(op, start_offset=offset):
                 element(op, "snapshot", snapshot, type="VirtualMachineSnapshot")
@@ -173,6 +186,7 @@ class VSphereCBT:
                 element(op, "changeId", change_id)
 
             info = self.call("QueryChangedDiskAreas", "VirtualMachine", vm_ref, build)
+            self.check_stop()
             value = info.find(".//returnval")
             if value is None:
                 raise CBTUnavailable("CBT returned no changed disk information")

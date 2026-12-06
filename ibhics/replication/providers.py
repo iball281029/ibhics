@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from ..importer.sources import Source, SourceType
+from .control import noop
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class ChangeProvider(ABC):
     by disk. None means unknown: hash every chunk. Tokens advance only at commit.
     """
 
+    check_stop = staticmethod(noop)
+    phase = staticmethod(noop)
     tracking = "hash-delta"
     fallback_reason: str | None = None
 
