@@ -123,6 +123,16 @@
       return s;
     } catch (err) {available = false; statusText.textContent = errorText(err); input.disabled = send.disabled = true;}
   }
+  window.addEventListener("ibhics:explain-error", async event => {
+    const {error, help} = event.detail;
+    await refreshStatus();
+    // Catalog guidance remains readable even while the licensed assistant is asleep.
+    licenseNotice.hidden = true;
+    panel.hidden = false; layout(); launcher.setAttribute("aria-expanded", "true");
+    message(`${help.title}\n${help.cause}\n${help.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}${help.fix ? `\n${help.fix.label}` : ''}`);
+    input.value = `ช่วยอธิบาย error นี้และวิธีแก้สั้น ๆ:\n${error}`;
+    if (available) input.focus();
+  });
   launcher.addEventListener("click", async () => {
     if (!panel.hidden || !licenseNotice.hidden) {collapse(); return;}
     const status = await refreshStatus();

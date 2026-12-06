@@ -420,7 +420,12 @@ def install(api, cluster, backups, ha=None) -> None:
     @api.get("/containers/{name}/jobs/{job}")
     def ct_job_read(name: str, job: str, offset: int = 0) -> dict:
         member, _ = find(name)
-        return cts(member).exec_read(name, job, offset)
+        result = cts(member).exec_read(name, job, offset)
+        if result.get("done") and result.get("code") not in (None, 0):
+            from .fixes import explain
+
+            result = {**result, "help": explain(result.get("output") or "Container command failed")}
+        return result
 
     @api.delete("/containers/{name}/jobs/{job}", status_code=status.HTTP_204_NO_CONTENT)
     def ct_job_stop(name: str, job: str) -> None:

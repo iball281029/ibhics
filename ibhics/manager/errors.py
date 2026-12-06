@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from ..backup import BackupNotFound, RepositoryBusy, TargetUnavailable
 from ..hypervisor import (
@@ -14,37 +17,42 @@ from ..hypervisor import (
     VMExists,
     VMNotFound,
 )
+from .fixes import explain
 
 
 def _handler(status: int, prefix: str = ""):
     async def handle(_: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=status, content={"detail": f"{prefix}{exc}"})
+        return JSONResponse(
+            status_code=status,
+            content={"detail": f"{prefix}{exc}", "help": explain(f"{prefix}{exc}", status)},
+        )
 
     return handle
 
 
+async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        headers=exc.headers,
+        content={"detail": exc.detail, "help": explain(exc.detail, exc.status_code)},
+    )
+
+
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith(("/api/v1/share-users", "/agent/v1/fileshares")):
+        # Never echo submitted passwords or hashes back.
+        detail = [
+            {"loc": list(e["loc"]), "msg": "invalid file service field", "type": e["type"]}
+            for e in exc.errors()
+        ]
+    else:
+        detail = jsonable_encoder(exc.errors())
+    return JSONResponse(status_code=422, content={"detail": detail, "help": explain(detail, 422)})
+
+
 def install_driver_errors(app: FastAPI) -> None:
-    from fastapi.exception_handlers import request_validation_exception_handler
-    from fastapi.exceptions import RequestValidationError
-
-    @app.exception_handler(RequestValidationError)
-    async def safe_share_validation(request: Request, exc: RequestValidationError):
-        if request.url.path.startswith(("/api/v1/share-users", "/agent/v1/fileshares")):
-            return JSONResponse(
-                status_code=422,
-                content={
-                    "detail": [
-                        {
-                            "loc": list(error["loc"]),
-                            "msg": "invalid file service field",
-                            "type": error["type"],
-                        }
-                        for error in exc.errors()
-                    ]
-                },
-            )
-        return await request_validation_exception_handler(request, exc)
-
+    app.add_exception_handler(HTTPException, http_error)
+    app.add_exception_handler(RequestValidationError, validation_error)
     app.add_exception_handler(VMNotFound, _handler(404, "VM not found: "))
     app.add_exception_handler(PoolNotFound, _handler(404, "storage pool not found: "))
     app.add_exception_handler(BackupNotFound, _handler(404, "backup not found: "))
