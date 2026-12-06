@@ -13,6 +13,13 @@ class Cache:
 
     def __call__(self, args):
         self.calls.append(args)
+        if args[0] == "drbdadm":
+            if args[1] == "sh-ll-dev":
+                return "/dev/ibhv-test/volume_00000"
+            return (
+                "test role:Primary\n  disk:UpToDate\n"
+                "  peer role:Secondary\n    peer-disk:UpToDate\n"
+            )
         if args[0] == "lvs":
             if self.policy == "cleaner" and not self.stuck:
                 self.dirty = 0
@@ -49,7 +56,7 @@ def test_writeback_changes_existing_cache_without_disk_preparation(tmp_path):
     run = Cache()
     result = set_cache_mode(CacheModeIn(name="test", mode="writeback"), root=tmp_path, run=run)
     assert result["mode"] == "writeback"
-    assert all(args[0] in ("lvs", "lvchange") for args in run.calls)
+    assert all(args[0] in ("lvs", "lvchange", "drbdadm") for args in run.calls)
 
 
 def test_writethrough_flushes_dirty_cache_and_restores_policy(tmp_path):

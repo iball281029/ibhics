@@ -40,6 +40,11 @@ KNOWLEDGE = {
         "routes VLANs. The former Network Advanced isolated gateway is retired. "
     ),
     "storage": (
+        "SSD cache guard monitors SSD health. A failed clean or Writethrough local cache "
+        "can be bypassed so VMs continue on HDD; replace the SSD and add cache again in Storage. "
+        "Dirty Writeback data may exist only on the failed SSD: never force removal. "
+        "Virtual Storage relies on DRBD and a connected UpToDate peer; never uncache below DRBD. "
+        "Single SSD local Writeback is blocked; use a healthy mirrored SSD or Writethrough. "
         "Storage manages pools and Virtual Storage. Check capacity and health before "
         "placing new workloads. Do not format, delete or rebuild storage just to clear a "
         "warning; first establish the data impact and obtain operator approval. "

@@ -115,6 +115,14 @@ def create_agent_app(
     install_driver_errors(app)
     api = APIRouter(prefix="/agent/v1", dependencies=[Depends(check_token)])
 
+    @api.get("/cache-guard")
+    def cache_guard_status() -> dict:
+        return (
+            driver.cache_guard_status()
+            if driver
+            else {"caches": [], "actions": [], "checked_at": None, "error": None}
+        )
+
     @api.get("/health")
     def health() -> dict:
         return {"name": name, "role": str(role), "version": __version__}

@@ -304,6 +304,10 @@ def create_app(
         cluster, virtual_storage_path.with_name("virtual-storage-runtime")
     )
 
+    from .cache_health import CacheHealth
+
+    cache_health = CacheHealth(cluster)
+
     def backing_up(vm_name: str) -> bool:
         return any(
             j.kind == "backup" and j.vm == vm_name and j.state in ("queued", "running")
@@ -381,6 +385,7 @@ def create_app(
             async def schedule() -> None:
                 while True:
                     for name, work in (
+                        ("SSD cache health", cache_health.tick),
                         ("Update check", lambda: settings.check(True)),
                         ("Backup schedule", backups.tick),
                         ("Replication schedule", replications.tick),
@@ -450,6 +455,8 @@ def create_app(
     balancer.event = notifications.event
     container_ha.event = notifications.event
     app.state.notifications = notifications
+    cache_health.event = notifications.event
+    app.state.cache_health = cache_health
     notifications.storage_status = storage_controller.status
     notifications.pool_label = pool_labels.get
     backups.notify = notifications.emit
@@ -972,6 +979,10 @@ def create_app(
     def create_cluster(body: ClusterCreate) -> ClusterOut:
         cluster.create_cluster(body.name)
         return cluster_status()
+
+    @api.get("/storage/cache-health")
+    def storage_cache_health() -> dict:
+        return cache_health.collect()
 
     @api.get("/cluster/pairing")
     def cluster_pairing(request: Request, response: Response) -> dict:

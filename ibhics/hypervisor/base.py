@@ -642,6 +642,10 @@ class HypervisorDriver(abc.ABC):
     @abc.abstractmethod
     def create_pool(self, spec: PoolSpec) -> PoolInfo: ...
 
+    def cache_guard_status(self) -> dict:
+        """Latest cache guard observation; unsupported drivers have no caches."""
+        return {"caches": [], "actions": [], "checked_at": None, "error": None}
+
     def pool_cache(
         self,
         name: str,

@@ -92,6 +92,12 @@ class RemoteDriver(HypervisorDriver):
     def __init__(self, client: AgentClient) -> None:
         self._client = client
 
+    def cache_guard_status(self) -> dict:
+        response = self._client.request("GET", "/cache-guard")
+        if response.status_code == 404:
+            return super().cache_guard_status()
+        return self._ok(response).json()
+
     def hardware_capabilities(self) -> dict:
         response = self._client.request("GET", "/hardware-capabilities")
         if response.status_code == 404:

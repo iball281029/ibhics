@@ -75,6 +75,31 @@ def set_cache_mode(
         before = cache_status(body.name, run)
         if before["mode"] == body.mode:
             return before
+        if body.mode == "writeback":
+            from .hypervisor.cache_guard import (
+                FIELDS,
+                WRITEBACK_ERROR,
+                cache_devices,
+                drbd_state,
+                require_writeback_redundancy,
+                rows,
+            )
+
+            vg = "ibhv-" + body.name
+            lvs = rows(run(["lvs", "-a", "--reportformat", "json", "-o", FIELDS, vg]), "lv")
+            try:
+                require_writeback_redundancy(run, cache_devices(lvs))
+            except ValueError:
+                try:
+                    peer = drbd_state(run, body.name)["peer_up_to_date"]
+                except (RuntimeError, OSError):
+                    peer = False
+                if not peer:
+                    raise ValueError(WRITEBACK_ERROR) from None
+                report(
+                    "Warning: single SSD Writeback relies on the UpToDate DRBD peer. "
+                    "Losing both copies can lose data; mirrored SSDs or Writethrough are safer."
+                )
         lv = "ibhv-" + body.name + "/thin_tdata"
         cleaning = False
         try:
