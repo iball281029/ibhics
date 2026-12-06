@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import socket
+import threading
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -188,6 +189,7 @@ ADMIN_ROUTES = {
     ("POST", f"{API}/cluster/create"),
     ("PATCH", f"{API}/cluster/nodes/{{name}}"),
     ("POST", f"{API}/cluster/nodes"),
+    ("POST", f"{API}/cluster/nodes/{{name}}/attach-storage"),
     ("DELETE", f"{API}/cluster/nodes/{{name}}"),
     ("POST", f"{API}/nodes/{{name}}/pools"),
     ("DELETE", f"{API}/nodes/{{name}}/pools/{{pool}}"),
@@ -294,7 +296,9 @@ def create_app(
     settings = settings or Settings(
         path=auth._state_path.with_name("settings.json") if auth and auth._state_path else None,
         cluster_id=lambda: cluster.cluster_id,
-        node_count=lambda: len(cluster.compute_members()),  # a witness is not a licensed node
+        node_count=lambda: len(
+            cluster.compute_members(healthy_only=False)
+        ),  # a witness is not a licensed node
     )
     backups = backups or BackupManager(cluster)
     groups = groups or VMGroups()
@@ -957,6 +961,7 @@ def create_app(
             ha_capable=topology in (Topology.TWO_NODE_WITNESS, Topology.CLUSTER),
             members=[
                 MemberOut(
+                    storage=storage_controller.attachment_status(m.name),
                     name=m.name,
                     display_name=m.display_name or m.name,
                     role=m.role,
@@ -998,19 +1003,34 @@ def create_app(
             host = f"[{host}]"
         return {**cluster.pairing(), "address": f"http://{host}:8007"}
 
+    membership_lock = threading.Lock()
+
     @api.post("/cluster/nodes", response_model=MemberOut, status_code=status.HTTP_201_CREATED)
     def join_node(body: NodeJoin) -> MemberOut:
-        member = cluster.join(
-            body.name,
-            body.role,
-            body.address,
-            body.agent_token.get_secret_value() if body.agent_token else "",
-        )
+        with membership_lock:
+            if body.role == "compute":
+                license = settings.license()
+                count = len(cluster.compute_members(healthy_only=False))
+                if settings.data.get("license") and (not license or license["nodes"] < count + 1):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            "License does not cover another compute node; update the license first"
+                        ),
+                    )
+            member = cluster.join(
+                body.name,
+                body.role,
+                body.address,
+                body.agent_token.get_secret_value() if body.agent_token else "",
+            )
         if migration_tls is not None and migration_tls.enabled and member.role == "compute":
             # The node joins either way; a failure is shown under migration certificates.
             with contextlib.suppress(Exception):
                 migration_tls.enroll(member.name)
+        storage = storage_controller.attach_storage(member)
         return MemberOut(
+            storage=storage,
             name=member.name,
             display_name=member.display_name or member.name,
             role=member.role,
@@ -1019,6 +1039,10 @@ def create_app(
             healthy=cluster.is_healthy(member),
             last_error=None,
         )
+
+    @api.post("/cluster/nodes/{name}/attach-storage")
+    def attach_node_storage(name: str) -> dict:
+        return storage_controller.attach_storage(cluster.member(name))
 
     @api.patch("/cluster/nodes/{name}", response_model=MemberOut)
     def update_node_display_name(name: str, body: NodeDisplayNameIn) -> MemberOut:
@@ -1037,6 +1061,12 @@ def create_app(
     @api.delete("/cluster/nodes/{name}", status_code=status.HTTP_204_NO_CONTENT)
     def remove_node(name: str) -> None:
         was_compute = any(m.name == name and m.role == "compute" for m in cluster.members())
+        member = next((m for m in cluster.members() if m.name == name), None)
+        if member is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+        if member.local:
+            raise HTTPException(status_code=400, detail="The manager node cannot be removed")
+        storage_controller.detach_storage_client(member)
         cluster.remove(name)
         if migration_tls is not None and migration_tls.enabled and was_compute:
             with contextlib.suppress(Exception):

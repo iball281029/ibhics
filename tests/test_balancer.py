@@ -213,13 +213,17 @@ def test_ha_prefers_rule_compliance_but_can_fall_back(env):
     assert response.status_code == 201
     failed = env.create_vm("failed", pool="shared", node="node2")
     env.b.add_rule("separate", [failed, env.uuid])
-    record = {"name": "failed", "definition": env.node2.vm_definition(failed)}
+    env.ha.enabled.add(failed)
+    env.ha._observe()
+    record = env.ha.records[failed]
     env.ha._restart_one(failed, record, env.cluster.member("node2"))
     assert third.get_vm(failed).state == "running"
     # With no compliant target that has enough RAM, HA still restarts the VM.
     another = env.create_vm("large", pool="shared", node="node2", memory_mb=10000)
     env.b.add_rule("fallback", [another, env.uuid])
-    record = {"name": "large", "definition": env.node2.vm_definition(another)}
+    env.ha.enabled.add(another)
+    env.ha._observe()
+    record = env.ha.records[another]
     env.ha._restart_one(another, record, env.cluster.member("node2"))
     assert env.node1.get_vm(another).state == "running"
 

@@ -247,3 +247,18 @@ def test_export_waits_for_started_service(workflow, monkeypatch):
     messages = []
     result = controller._wait_export("example", messages.append)
     assert messages and result["status"]["service"] == "Started"
+
+
+def test_review_with_three_computes_selects_only_two_data_nodes(workflow):
+    from test_cluster import join
+
+    from ibhics.cluster import NodeRole
+    from ibhics.hypervisor.fake import FakeDriver
+
+    env, controller, spec, _ = workflow
+    env.agents.add("http://172.16.12.101:8007", "node3", NodeRole.COMPUTE, FakeDriver())
+    assert join(env.client, "node3", "compute", "http://172.16.12.101:8007").status_code == 201
+    review = controller.review(spec)["review"]
+    assert {n["node"] for n in review["nodes"]} == {"node1", "node2"}
+    assert set(review["addresses"]) == {"node1", "node2", "witness"}
+    assert not env.cluster.member("node3").driver.list_pools()[0].type == "nfs"

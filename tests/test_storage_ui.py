@@ -126,6 +126,10 @@ for (const n of mirror.nodes) {
 }
 mirror.nodes.push({name:'arbiter',role:'witness',healthy:true,resources:[{name:'virtualstorage',devices:[{'disk-state':'Diskless',quorum:true}],connections:[{name:'one','connection-state':'Connected'},{name:'two','connection-state':'Connected'}]}]});
 assert.equal(mirrorStatus(mirror).protectedData,true);
+mirror.created.spec.nodes = [{node:'one'},{node:'two'}];
+mirror.nodes.push({name:'compute-client',role:'compute',healthy:true,resources:[]});
+assert(replicationConnected(mirror));
+assert.equal(mirrorStatus(mirror).protectedData,true);
 assert.equal(mirrorStatus(mirror).copies,2);
 assert.equal(mirrorStatus(mirror).pending,0);
 assert(replication(mirror).includes('Your data is in sync'));

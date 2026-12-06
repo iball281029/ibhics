@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import os
 import secrets
 import subprocess
+import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from .cluster.topology import NodeRole
 from .hypervisor import PoolSpec, PoolType
 from .hypervisor.storage_inventory import inventory
+from .storage_acl import GatewayACLIn, config_path, digest, edit_clients, node_acl
 from .storage_cache import CacheModeIn, cache_status, set_cache_mode
 from .storage_create import RF2_CREATION_POLICY, StorageCreateSpec, review_disks
 from .storage_jobs import StorageJobs
@@ -23,8 +26,8 @@ from .storage_node import NodeProvisionIn, provision
 from .storage_software import prepare_software, software_status
 
 
-def remote(member, method: str, path: str, **kwargs):
-    response = member.client.request(method, path, timeout=20, **kwargs)
+def remote(member, method: str, path: str, *, timeout=20, **kwargs):
+    response = member.client.request(method, path, timeout=timeout, **kwargs)
     if response.status_code >= 400:
         raise RuntimeError(f"{member.name}: {response.text[:1000]}")
     return response.json()
@@ -51,19 +54,26 @@ def inventories(cluster) -> dict:
 
 
 class StorageController:
+    _acl_lock = threading.Lock()
+
     def __init__(self, cluster, root: Path):
         self.cluster = cluster
         self.root = root
         self.jobs = StorageJobs(root / "manager-jobs")
 
-    def _members(self):
+    def _members(self, selected=None):
         self.cluster.require_quorum()
         members = self.cluster.members()
         compute = [m for m in members if m.role == NodeRole.COMPUTE]
         witness = [m for m in members if m.role == NodeRole.WITNESS]
-        if len(compute) != 2 or len(witness) != 1:
+        if len(compute) < 2 or len(witness) != 1:
             raise ValueError("Virtual Storage requires two data nodes and one Arbiter")
-        if not all(self.cluster.is_healthy(m) for m in members):
+        if selected is not None:
+            names = set(selected)
+            compute = [m for m in compute if m.name in names]
+            if len(names) != 2 or len(compute) != 2:
+                raise ValueError("Select exactly two compute data nodes")
+        if not all(self.cluster.is_healthy(m) for m in compute + witness):
             raise ValueError("Both data nodes and Arbiter must be online")
         if len([m for m in compute if m.local]) != 1:
             raise ValueError("Create Virtual Storage on the cluster's management node")
@@ -117,9 +127,7 @@ class StorageController:
         return json.loads(done.stdout)[0]
 
     def _check(self, spec):
-        compute, witness = self._members()
-        if {n.node for n in spec.nodes} != {m.name for m in compute}:
-            raise ValueError("Selected data nodes do not match this cluster")
+        compute, witness = self._members(n.node for n in spec.nodes)
         if spec.arbiter != witness.name:
             raise ValueError("Select this cluster's Arbiter witness")
         for member in compute + [witness]:
@@ -242,7 +250,7 @@ class StorageController:
         return self.jobs.start("create", receipt["review"], work)
 
     def _create(self, spec, review, report):
-        compute, witness = self._members()
+        compute, witness = self._members(n.node for n in spec.nodes)
         for selection in spec.nodes:
             member = self.cluster.member(selection.node)
             body = NodeProvisionIn(
@@ -259,7 +267,7 @@ class StorageController:
 
     def _connect(self, spec, review, report):
         """Connect prepared providers. Never prepares or erases physical disks."""
-        compute, witness = self._members()
+        compute, witness = self._members(n.node for n in spec.nodes)
 
         def command(*args, timeout=180):
             done = subprocess.run(
@@ -312,7 +320,14 @@ class StorageController:
             "service_ip": f"{spec.virtual_ip}/{spec.prefix}",
             "resource_group": group,
             "implementation": "kernel",
-            "allowed_ips": [review["addresses"][m.name] + "/32" for m in compute],
+            "allowed_ips": [
+                (
+                    review["addresses"].get(m.name)
+                    or str(ipaddress.ip_address(urlparse(m.address).hostname))
+                )
+                + "/32"
+                for m in self.cluster.compute_members(healthy_only=False)
+            ],
             "resource_timeout": 120_000_000_000,
             "volumes": [
                 {
@@ -331,27 +346,8 @@ class StorageController:
         self._wait_export(spec.name, report)
         report("Mounting shared storage on both data nodes")
         export = "/srv/gateway-exports/" + spec.name
-        for member in compute:
-            if member.local:
-                member.driver.create_pool(
-                    PoolSpec(name=spec.name, type=PoolType.NFS, host=spec.virtual_ip, export=export)
-                )
-            else:
-                response = member.client.request(
-                    "POST",
-                    "/pools",
-                    timeout=180,
-                    json={
-                        "name": spec.name,
-                        "type": "nfs",
-                        "host": spec.virtual_ip,
-                        "export": export,
-                    },
-                )
-                response.raise_for_status()
-            pool = next(p for p in member.driver.list_pools() if p.name == spec.name)
-            if not pool.active or pool.capacity_gb <= 0:
-                raise RuntimeError(f"{member.name}: shared pool did not mount successfully")
+        for member in self.cluster.compute_members():
+            self._attach_pool(member, spec.name, spec.virtual_ip, export)
         resource = next(r for r in self._gateway() if r["name"] == spec.name)
         if resource["status"].get("service") != "Started":
             raise RuntimeError("Storage export is not running; inspect service status")
@@ -361,6 +357,192 @@ class StorageController:
         temporary.chmod(0o600)
         temporary.replace(self.root / "created.json")
         return result
+
+    def _attach_pool(self, member, name, host, export):
+        existing = next((p for p in member.driver.list_pools() if p.name == name), None)
+        if existing is not None:
+            if existing.type != PoolType.NFS or existing.source != f"{host}:{export}":
+                raise ValueError(f"{member.name}: a different storage pool already uses this name")
+            if existing.active and existing.capacity_gb > 0:
+                return
+            raise ValueError(f"{member.name}: shared pool exists but is not active")
+        body = PoolSpec(name=name, type=PoolType.NFS, host=host, export=export)
+        if member.local:
+            member.driver.create_pool(body)
+        else:
+            response = member.client.request(
+                "POST",
+                "/pools",
+                timeout=180,
+                json={"name": name, "type": "nfs", "host": host, "export": export},
+            )
+            response.raise_for_status()
+        pool = next(p for p in member.driver.list_pools() if p.name == name)
+        if not pool.active or pool.capacity_gb <= 0:
+            raise RuntimeError(f"{member.name}: shared pool did not mount successfully")
+
+    def _acl_nodes(self, name):
+        created = json.loads((self.root / "created.json").read_text())
+        if created["spec"]["name"] != name:
+            raise ValueError("Unknown managed gateway")
+        if self.cluster is None:
+            raise ValueError("Storage node agent addresses are required")
+        return [self.cluster.member(n["node"]) for n in created["spec"]["nodes"]]
+
+    def update_clients(self, name, address, remove=False, nodes=None):
+        """Persist the ACL, apply on Primary and refresh only Secondary promoters.
+
+        Retries always reconcile node state, including when the external file is
+        already updated by a previous, partially successful request.
+        """
+        body = GatewayACLIn(name=name, address=address, remove=remove)
+        path = str(config_path(name))
+        with self._acl_lock:
+            nodes = self._acl_nodes(name) if nodes is None else nodes
+            if len(nodes) != 2 or len({n.name for n in nodes}) != 2:
+                raise ValueError("Exactly two distinct storage nodes are required")
+            # prepare.sh pins both the gateway and controller to localhost:3370.
+            with httpx.Client(base_url="http://127.0.0.1:3370", timeout=20) as client:
+                endpoint = "/v1/files/" + quote(path, safe="")
+                response = client.get(endpoint)
+                response.raise_for_status()
+                content = base64.b64decode(response.json()["content"], validate=True).decode()
+                updated = edit_clients(content, address, remove)
+                if updated != content:
+                    response = client.put(
+                        endpoint,
+                        json={
+                            "path": path,
+                            "content": base64.b64encode(updated.encode()).decode(),
+                        },
+                    )
+                    response.raise_for_status()
+            body.action, body.digest = "apply", digest(updated)
+            result = {"persisted": True, "live_applied": None, "reloaded": [], "pending": []}
+
+            def call(member, request):
+                if member.local:
+                    return node_acl(request)
+                return remote(
+                    member,
+                    "POST",
+                    "/virtual-storage/client-acl",
+                    json=request.model_dump(),
+                    timeout=45,
+                )
+
+            # Inspect all roles before applying; live ACL must precede Secondary reloads.
+            roles = {}
+            for member in nodes:
+                try:
+                    roles[member.name] = call(
+                        member, body.model_copy(update={"action": "inspect"})
+                    )["role"]
+                except Exception as exc:
+                    result["pending"].append({"node": member.name, "error": str(exc)})
+            primary = [n for n in nodes if roles.get(n.name) == "Primary"]
+            if len(primary) != 1:
+                result["pending"].append({"error": "Cannot identify exactly one Primary; retry"})
+                return result
+            ordered = primary + [n for n in nodes if roles.get(n.name) == "Secondary"]
+            for member in ordered:
+                try:
+                    applied = call(member, body)
+                    if applied.get("live_applied"):
+                        result["live_applied"] = member.name
+                        result["pending"].append(
+                            {
+                                "node": member.name,
+                                "reason": "Promoter uses new config on next restart",
+                            }
+                        )
+                    if applied.get("reloaded"):
+                        result["reloaded"].append(member.name)
+                except Exception as exc:
+                    result["pending"].append({"node": member.name, "error": str(exc)})
+                    if member in primary:
+                        break
+            return result
+
+    def _client_acl(self, member, state, remove=False):
+        address = str(ipaddress.ip_address(urlparse(member.address).hostname))
+        name = state["created"]["spec"]["name"]
+        owner = self.cluster.member(state["controller_node"])
+        if owner.local:
+            result = self.update_clients(name, address, remove)
+        else:
+            nodes = [self.cluster.member(n["node"]) for n in state["created"]["spec"]["nodes"]]
+            result = remote(
+                owner,
+                "POST",
+                "/virtual-storage/clients",
+                timeout=180,
+                json={
+                    "name": name,
+                    "address": address,
+                    "remove": remove,
+                    "nodes": [
+                        {
+                            "name": n.name,
+                            "address": n.address or self.cluster.local_agent,
+                            "token": n.agent_token,
+                        }
+                        for n in nodes
+                    ],
+                },
+            )
+        if result is not None and (
+            not result.get("live_applied") or any("error" in p for p in result["pending"])
+        ):
+            raise RuntimeError(f"Storage ACL reconciliation is pending: {result['pending']}")
+
+    def attachment_status(self, name):
+        path = self.root / "attachments.json"
+        try:
+            return json.loads(path.read_text()).get(name)
+        except (OSError, ValueError):
+            return None
+
+    def _save_attachment(self, name, result):
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = self.root / "attachments.json"
+        with self._acl_lock:
+            rows = json.loads(path.read_text()) if path.exists() else {}
+            rows[name] = result
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(rows))
+            temporary.chmod(0o600)
+            temporary.replace(path)
+        return result
+
+    def attach_storage(self, member):
+        if member.role != NodeRole.COMPUTE:
+            return {"status": "not required"}
+        try:
+            state = self.status()
+            if not state["created"]:
+                return {"status": "not configured"}
+            self._client_acl(member, state)
+            created = state["created"]
+            self._attach_pool(
+                member, created["spec"]["name"], created["spec"]["virtual_ip"], created["export"]
+            )
+            result = {"status": "attached"}
+        except Exception as exc:
+            result = {"status": "storage not attached", "error": str(exc)}
+        try:
+            return self._save_attachment(member.name, result)
+        except OSError:
+            return result
+
+    def detach_storage_client(self, member):
+        if member.role != NodeRole.COMPUTE:
+            return
+        state = self.status()
+        if state["created"]:
+            if member.name in {n["node"] for n in state["created"]["spec"]["nodes"]}:
+                raise ValueError("A Virtual Storage data node cannot be removed")
+            self._client_acl(member, state, remove=True)
 
     def status(self) -> dict:
         path = self.root / "created.json"

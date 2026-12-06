@@ -292,14 +292,13 @@ def _lead(args):
     from .leader import Leadership, restore, standby_app
 
     address = args.migration_host or args.host
-    leader = Leadership(Path(shared), args.node_name, address)
+    leader = Leadership(Path(shared), args.node_name, address, require_shared=True)
     if not leader.available:
-        print(f"Shared state {shared} unavailable: running on this node's own state", flush=True)
-        return None
+        print(f"Shared state {shared} unavailable or not shared: remaining standby", flush=True)
     files = _state_files(args)
 
     previous = leader.current().get("node")
-    if os.environ.get("IBHICS_LEADER_FD") or leader.try_acquire():
+    if leader.available and leader.try_acquire():
         if previous and previous != args.node_name and not os.environ.get("IBHICS_LEADER_FD"):
             names = restore(files, leader.shared, Path("/var/lib/ibhics"))
             print(f"Taking over from {previous}: restored {', '.join(names)}", flush=True)

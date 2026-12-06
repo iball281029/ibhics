@@ -58,7 +58,7 @@ window.VirtualStorageUI = (() => {
       .filter((s) => s.dataset.vsNode === node && s.value === role).map((s) => s.dataset.vsDisk);
   }
   function capacity() {
-    const nodes = inspected.map((n) => {
+    const nodes = inspected.filter((n) => selected(n.name, "data").length).map((n) => {
       const picked = selected(n.name, "data");
       const data = n.disks.filter((d) => picked.includes(d.path)).map((d) => d.size_gib);
       if (!data.length) return {raw: 0, maximum: 0};
@@ -125,7 +125,7 @@ window.VirtualStorageUI = (() => {
     try {
       inspected = (await api("/virtual-storage/inventory")).nodes;
       diskPicker();
-      if (inspected.length !== 2 || inspected.some((n) => n.error)) {
+      if (inspected.filter((n) => !n.error).length < 2) {
         throw new Error("Both data nodes must return their disk inventories before storage can be created.");
       }
       $("#vs-review-button").disabled = false;
@@ -146,12 +146,13 @@ window.VirtualStorageUI = (() => {
     button.disabled = true;
     error();
     try {
-      if (!Number(form.elements.size_gib.value) || inspected.some((n) => !selected(n.name, "data").length)) {
-        throw new Error("Choose data disks on both nodes before reviewing the storage.");
+      const dataNodes = inspected.filter((n) => selected(n.name, "data").length);
+      if (!Number(form.elements.size_gib.value) || dataNodes.length !== 2) {
+        throw new Error("Choose data disks on exactly two nodes before reviewing the storage.");
       }
       const body = {name: form.elements.name.value, virtual_ip: form.elements.virtual_ip.value,
         prefix: Number(form.elements.prefix.value), size_gib: Number(form.elements.size_gib.value),
-        replicas: 2, arbiter: form.elements.arbiter.value, nodes: inspected.map((n) => ({node: n.name,
+        replicas: 2, arbiter: form.elements.arbiter.value, nodes: dataNodes.map((n) => ({node: n.name,
           fingerprint: n.fingerprint, data: selected(n.name, "data"), cache: selected(n.name, "cache")}))};
       receipt = await post("/virtual-storage/review", body);
       const r = receipt.review;
@@ -234,8 +235,15 @@ window.VirtualStorageUI = (() => {
   function cacheGauges(data) {
     return `<div class="vs-replicas">${(data.cache || []).map((n) => `<article class="vs-replica"><h3>${esc(nodeName(n.node))}</h3>${gauge(n.dirty_bytes == null ? null : n.dirty_bytes / 1024**2, "Pending to HDD", n.error || n.mode || "", " MiB")}<p class="hint">${n.dirty_bytes == null ? "Pending bytes unavailable" : n.dirty_bytes === 0 ? "Cache is clean" : "Dirty data waiting to destage"}. Cache capacity is not reported; no percentage is estimated.</p></article>`).join("")}</div>`;
   }
+  function storageDataNodes(data) {
+    const selectedNodes = data.created?.spec?.nodes;
+    return (data.nodes || []).filter((n) => selectedNodes
+      ? selectedNodes.some((d) => d.node === n.name)
+      : n.role === "compute" && n.resources?.some((r) => r.name === data.created?.spec?.name
+        && r.devices?.some((d) => d["disk-state"] !== "Diskless")));
+  }
   function replicationConnected(data) {
-    const nodes = data.nodes.filter((n) => n.role === "compute");
+    const nodes = storageDataNodes(data);
     return nodes.length === 2 && !["degraded", "failed"].includes(data.phase) && nodes.every((n) => {
       const r = n.resources?.find((r) => r.name === data.created?.spec.name);
       return n.healthy && r?.devices?.length && r.devices.every((d) => d["disk-state"] === "UpToDate")
@@ -243,7 +251,7 @@ window.VirtualStorageUI = (() => {
     });
   }
   function topologyScene(data, pool) {
-    const nodes = data.nodes.filter((n) => n.role === "compute");
+    const nodes = storageDataNodes(data);
     const witness = data.nodes.find((n) => n.role === "witness");
     const spec = data.created?.spec;
     const connected = replicationConnected(data);
@@ -309,10 +317,10 @@ window.VirtualStorageUI = (() => {
   // added twice just because both peers report it.
   function mirrorStatus(data) {
     const name = data.created?.spec?.name;
-    const nodes = (data.nodes || []).filter(n => n.role === "compute").map(n => {
+    const nodes = storageDataNodes(data).map(n => {
       const resource = n.resources?.find(r => r.name === name);
       const disks = resource?.devices || [];
-      const peers = (data.nodes || []).filter(p => p.role === "compute" && p.name !== n.name);
+      const peers = storageDataNodes(data).filter(p => p.name !== n.name);
       const connection = resource?.connections?.find(c => peers.some(p => p.name === c.name));
       const volumes = connection?.peer_devices || [];
       const current = !!n.healthy && disks.length > 0 && disks.every(d => d["disk-state"] === "UpToDate" && d.quorum === true)
@@ -411,8 +419,8 @@ window.VirtualStorageUI = (() => {
         await load("pools");
       }
       renderPools();
-      const running = busy(data.job), prepared = data.nodes.length === 3 && data.nodes.every((n) => n.healthy && n.software_ready);
-      const topology = data.nodes.filter((n) => n.role === "compute").length === 2 && data.nodes.filter((n) => n.role === "witness" && n.healthy).length === 1;
+      const running = busy(data.job), prepared = data.nodes.filter((n) => n.role === "compute" && n.healthy && n.software_ready).length >= 2 && data.nodes.some((n) => n.role === "witness" && n.healthy && n.software_ready);
+      const topology = data.nodes.filter((n) => n.role === "compute").length >= 2 && data.nodes.filter((n) => n.role === "witness" && n.healthy).length === 1;
       $("#vs-prepare").hidden = !!data.created || prepared;
       $("#vs-prepare").disabled = running || !topology;
       $("#vs-create").hidden = false;
