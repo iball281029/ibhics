@@ -17,6 +17,7 @@ import socket
 import ssl
 import subprocess
 import tarfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -25,7 +26,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from http.cookies import SimpleCookie
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote
 
 from ..hypervisor.base import HOST_RE, NAME_RE, Firmware
@@ -233,9 +236,14 @@ def list_vms(
             conn.close()
         # Disk sizes and guest OS are in the VM's files on the datastore, not in what
         # libvirt reports; read them in parallel and leave blanks where that fails.
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            reader = fetch or read_datastore_file
-            list(pool.map(lambda item: add_vmware_details(source, *item, fetch=reader), found))
+        session = _DatastoreReader(source) if fetch is None else None
+        try:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                reader = session.read if session is not None else fetch
+                list(pool.map(lambda item: add_vmware_details(source, *item, fetch=reader), found))
+        finally:
+            if session is not None:
+                session.logout()
         return sorted([*(vm for vm, _ in found), *unreadable], key=lambda v: v.name.lower())
     folder = Path(source.path)
     if not folder.is_dir():
@@ -399,6 +407,84 @@ def read_datastore_file(source: Source, url: str, limit: int = 65536) -> str:
     req.add_header("Range", f"bytes=0-{limit - 1}")  # descriptors are small; never pull a disk
     with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
         return resp.read(limit).decode("utf-8", "replace")
+
+
+class _DatastoreReader:
+    """Share one hostd HTTP session across an inventory's parallel file reads."""
+
+    def __init__(self, source: Source):
+        self.source = source
+        self.context = ssl.create_default_context()
+        if not source.verify_tls:
+            self.context.check_hostname, self.context.verify_mode = False, ssl.CERT_NONE
+        self.cookies = SimpleCookie()
+        self.lock = Lock()
+
+    def _cookie_header(self) -> str:
+        return "; ".join(f"{name}={cookie.coded_value}" for name, cookie in self.cookies.items())
+
+    def read(self, source: Source, url: str, limit: int = 65536) -> str:
+        with self.lock:
+            cookie = self._cookie_header()
+        if cookie:
+            try:
+                return self._get(source, url, limit, cookie)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 401:
+                    raise
+                exc.close()
+        # Only one worker authenticates; the others wait and then reuse its session.
+        with self.lock:
+            current = self._cookie_header()
+            if current and current != cookie:
+                cookie = current
+            else:
+                self.cookies.clear()
+                return self._get(source, url, limit, "")
+        return self._get(source, url, limit, cookie)
+
+    def _get(self, source: Source, url: str, limit: int, cookie: str) -> str:
+        req = urllib.request.Request(url)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        else:
+            token = base64.b64encode(f"{source.username}:{source.password}".encode()).decode()
+            req.add_header("Authorization", f"Basic {token}")
+        req.add_header("Range", f"bytes=0-{limit - 1}")
+        with urllib.request.urlopen(req, context=self.context, timeout=10) as resp:
+            if not cookie:
+                for header in resp.headers.get_all("Set-Cookie", []):
+                    self.cookies.load(header)
+            return resp.read(limit).decode("utf-8", "replace")
+
+    def logout(self) -> None:
+        with self.lock:
+            cookie = self._cookie_header()
+            if not cookie:
+                return
+            body = (
+                b'<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">'
+                b'<soapenv:Body><Logout xmlns="urn:vim25">'
+                b'<_this type="SessionManager">ha-sessionmgr</_this>'
+                b"</Logout></soapenv:Body></soapenv:Envelope>"
+            )
+            req = urllib.request.Request(
+                f"https://{self.source.host}/sdk",
+                data=body,
+                headers={
+                    "Cookie": cookie,
+                    "Content-Type": "text/xml; charset=utf-8",
+                    "SOAPAction": '"urn:vim25/6.0"',
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, context=self.context, timeout=10):
+                    pass
+            except Exception:  # noqa: BLE001 - cleanup must not hide inventory results
+                pass
+            finally:
+                self.cookies.clear()
 
 
 def add_vmware_details(
