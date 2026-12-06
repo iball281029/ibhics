@@ -400,6 +400,12 @@ def lxc_config(spec: ContainerSpec, bridge, rootfs: str = "") -> str:
     if spec.nesting:
         lines += [
             "lxc.include = /usr/share/lxc/config/nesting.conf",
+            # nesting.conf picks lxc-container-default-with-nesting, which ignores the raw
+            # rules below and denies Docker's bind mounts (runc "permission denied" on
+            # fuse-overlayfs, e.g. on Virtual Storage): back to the generated profile.
+            "lxc.apparmor.profile = generated",
+            "lxc.apparmor.raw = mount options=(rw, bind),",
+            "lxc.apparmor.raw = mount options=(rw, rbind),",
             # Docker: overlay mounts and /dev/fuse (fuse-overlayfs). The device list
             # repeats LXC's defaults, so adding /dev/fuse keeps /dev/null, ttys, ...
             "lxc.apparmor.raw = mount fstype=overlay,",
