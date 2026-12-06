@@ -332,13 +332,21 @@ function layout(w,h) {
     }
     l.anchor=anchor;if(!anchor.visible)continue;
     const lines=l.kind==='vm'||l.kind==='ghost'?[[l.el.children[0].textContent,11],...(l.kind==='vm'?[[l.el.children[1].textContent,10]]:[])]:[[l.el.textContent,11]];
-    const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`${size}px monospace`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)+10;}));
+    const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`${l.zone?'bold ':''}${size}px monospace`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)*(l.zone?1.08:1)+(l.zone?18:10);}));
     const box={x:anchor.x-width/2,y:anchor.y+3,w:width,h:labelHeight(l)};
     points.push({l,box,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
   }
-  for(const p of points){
-    const {l,box}=p;
-    const dim=!l.zone&&!p.active&&(points.some(q=>q!==p&&core.overlaps(box,q.box)&&(q.active||q.depth<p.depth||q.depth===p.depth&&points.indexOf(q)<points.indexOf(p)))||models.some(m=>m.l!==l&&core.overlaps(box,m.box)));
+  // Greedy placement: zone labels and the active label first, then nearest first.
+  // A label only yields to labels that are actually shown, so one collision no
+  // longer hides every caption in a dense floor.
+  const order=[...points].sort((a,b)=>(b.l.zone?1:0)-(a.l.zone?1:0)||(b.active?1:0)-(a.active?1:0)||a.depth-b.depth);
+  const placed=[];
+  for(const p of order){
+    const {l,box}=p;let dim=false;
+    if(!l.zone&&!p.active){
+      dim=placed.some(q=>core.overlaps(box,q));
+    }
+    if(!dim)placed.push(box);
     l.el.hidden=dim&&!!l.uuid;l.height=box.h;l.el.classList.toggle('nw-label-dim',dim);l.el.classList.toggle('nw-label-active',p.active);
     l.el.style.opacity=focusedZone&&l.owner?.userData.net&&l.owner.userData.net!==focusedZone?'.15':dim?'.25':'1';l.el.style.zIndex=p.active?'10000':String(1+points.filter(q=>q.depth>p.depth).length);
     l.el.style.width=`${box.w}px`;l.el.style.height=`${box.h}px`;l.el.style.left=`${box.x}px`;l.el.style.top=`${box.y}px`;
