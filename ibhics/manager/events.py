@@ -183,6 +183,15 @@ CATALOG = {
         "in_app": True,
         "email": True,
     },
+    "balance.moved": {
+        "id": "balance.moved",
+        "category": "Cluster",
+        "level": "info",
+        "description": "Auto balance moved a VM",
+        "hooked": True,
+        "in_app": True,
+        "email": False,
+    },
     "ha.restarted": {
         "id": "ha.restarted",
         "category": "VM",

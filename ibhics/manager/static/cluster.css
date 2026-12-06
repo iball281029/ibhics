@@ -159,3 +159,23 @@
 #page-cluster .cl-id code{font:600 14px ui-monospace,SFMono-Regular,monospace;letter-spacing:.5px;color:#f4fbff;text-shadow:0 0 10px #3ef0ff88;overflow-wrap:anywhere}
 #page-cluster .cl-id button{border:1px solid #ffd98a88;background:#ffd98a14;color:#ffe9bd;border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer}
 #page-cluster .cl-id button:hover{background:#ffd98a2a}
+
+/* Auto balance follows the Cluster HA panel in both themes. */
+#page-cluster .cl-balance-controls{display:flex;flex-wrap:wrap;gap:20px;margin-bottom:12px}
+#page-cluster .cl-balance-controls label{display:grid;gap:8px}
+#page-cluster .cl-balance-switch{display:flex;gap:4px}
+#page-cluster .cl-balance-switch button[aria-pressed="true"]{border-color:#3ef0ff;background:#3ef0ff22;box-shadow:0 0 10px -5px #3ef0ff}
+#page-cluster .cl-balance-node{padding:12px;border:1px solid #3ef0ff33;border-radius:12px}
+#page-cluster .cl-balance-node small{display:block;color:var(--cl-muted);margin:6px 0 12px}
+#page-cluster .cl-balance-bar{height:3px;background:#3ef0ff22;border-radius:4px;overflow:visible}
+#page-cluster .cl-balance-bar i{display:block;height:3px;border-radius:4px;background:#3ef0ff;box-shadow:0 0 7px #3ef0ff88;transition:width .4s}
+#page-cluster .cl-balance-rec{border:1px solid #3ef0ff55;border-radius:12px;padding:16px;margin:16px 0}
+#page-cluster .cl-balance-rules article{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 0}
+#page-cluster .cl-balance-rules article span{flex:1;color:var(--cl-muted)}
+#page-cluster .cl-balance-add form{display:grid;gap:12px;padding:12px 0}
+#page-cluster .cl-balance-add fieldset{border:1px solid #3ef0ff33;border-radius:12px;padding:12px;min-width:0}
+#page-cluster .cl-balance-events{max-height:240px;overflow:auto;font-size:13px}
+:root[data-theme="light"] #page-cluster .cl-balance-switch button[aria-pressed="true"]{background:#def5fa;border-color:#067a94;color:#075569}
+:root[data-theme="light"] #page-cluster :is(.cl-balance-node,.cl-balance-rec,.cl-balance-add fieldset){border-color:#a9cbd7}
+:root[data-theme="light"] #page-cluster .cl-balance-bar{background:#c5e0e9}
+:root[data-theme="light"] #page-cluster .cl-balance-bar i{background:#087e9b;box-shadow:0 0 5px #087e9b66}

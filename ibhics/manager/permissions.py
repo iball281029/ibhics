@@ -30,6 +30,10 @@ def category(route: str) -> str:
         return "backup"
     if path.startswith(("migrate", "migrations", "deploys", "p2v")) or "/migrate" in path:
         return "replication"
+    if path == "balance/apply":
+        return "replication"
+    if path.startswith("balance") or path.endswith("/balance"):
+        return "cluster"
     if path == "ha" or path.endswith("/ha"):
         return "cluster"
     if path.startswith(("edge", "networks")):

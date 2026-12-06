@@ -45,6 +45,7 @@ class HighAvailability:
         self._clock = clock or getattr(cluster, "_clock", time.monotonic)
         self._wall = wall
         self._lock = threading.Lock()
+        self.avoid: Callable[[str, str], bool] | None = None
         self.enabled: set[str] = set()
         self.records: dict[str, dict] = {}  # uuid -> node, name, running, definition, files
         self.moved: dict[str, dict] = {}  # uuid -> {"from", "to"} until the old node is clean
@@ -179,7 +180,12 @@ class HighAvailability:
             self._retry[uuid] = self._clock() + RETRY_S
             self._event("restart", name, failed.name, "no other node has enough free memory")
             return
-        target = targets[0]
+        preferred = [
+            m
+            for m in targets
+            if _free(m) >= memory and (self.avoid is None or not self.avoid(uuid, m.name))
+        ]
+        target = preferred[0] if preferred else targets[0]
         staged, defined = [], False
         try:
             staged = target.driver.stage_migration_files(files) if files else []
