@@ -421,6 +421,10 @@ class FakeDriver(HypervisorDriver):
 
     def create_pool(self, spec: PoolSpec) -> PoolInfo:
         spec.validate()
+        if spec.cache_devices and spec.cache_mode == "writeback":
+            from .cache_guard import WRITEBACK_ERROR
+
+            raise ValueError(WRITEBACK_ERROR)
         with self._lock:
             if spec.name in self._pools:
                 raise InvalidState(f"a pool named {spec.name!r} already exists")
@@ -445,6 +449,10 @@ class FakeDriver(HypervisorDriver):
             have = self._caches[name]
             if mode not in ("writethrough", "writeback"):
                 raise ValueError("cache mode is writethrough or writeback")
+            if action in ("add", "mode") and mode == "writeback":
+                from .cache_guard import WRITEBACK_ERROR
+
+                raise ValueError(WRITEBACK_ERROR)
             if action == "add":
                 if have:
                     raise InvalidState("this pool has a cache already; remove it first")

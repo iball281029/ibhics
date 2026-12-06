@@ -66,6 +66,7 @@ def main() -> None:
         if args.driver == "libvirt"
         else None,
     )
+    recovery = None
     if (
         driver is not None
         and type(driver).__name__ == "LibvirtDriver"
@@ -76,7 +77,24 @@ def main() -> None:
 
         from ..hypervisor.io_recovery import IORecovery
 
-        IORecovery(lambda: libvirt.open(args.libvirt_uri)).start()
+        recovery = IORecovery(lambda: libvirt.open(args.libvirt_uri))
+        recovery.start()
+    if driver is not None and type(driver).__name__ == "LibvirtDriver":
+        from ..hypervisor.cache_guard import start
+
+        def recover_cached_guests():
+            # Local hybrid pools can use a custom mount path. Only admit roots of
+            # managed hybrid pools, preserving IORecovery's path boundary checks.
+            roots = set(recovery.allowed_roots)
+            for pool in driver.list_pools():
+                if pool.hybrid:
+                    path = driver.pool_path(pool.name)
+                    if path:
+                        roots.add(os.path.realpath(path).rstrip("/") + "/")
+            recovery.allowed_roots = tuple(roots)
+            recovery.trigger()
+
+        start(recover=recover_cached_guests if recovery else None)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

@@ -34,7 +34,9 @@ Run = Callable[[list[str]], str]
 
 
 def run_lvm(cmd: list[str]) -> str:
-    done = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    done = subprocess.run(
+        cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120
+    )
     if done.returncode:
         raise RuntimeError(f"{cmd[0]} failed: {(done.stderr or done.stdout).strip()[-400:]}")
     return done.stdout
@@ -54,6 +56,10 @@ def build(run: Run, pool: str, data: list[str], cache: list[str], mode: str,
           cache_gb: int | None) -> str:  # fmt: skip
     """The volume group, its data volume on the HDDs and the SSD cache; returns the data
     volume's device, which the pool formats XFS and mounts."""
+    if cache and mode == "writeback":
+        from .cache_guard import require_writeback_redundancy
+
+        require_writeback_redundancy(run, cache)
     vg = vg_name(pool)
     for dev in [*data, *cache]:
         run(["pvcreate", "-ff", "-y", dev])
@@ -67,6 +73,10 @@ def build(run: Run, pool: str, data: list[str], cache: list[str], mode: str,
 def attach(run: Run, vg: str, cache: list[str], mode: str, cache_gb: int | None) -> None:
     if mode not in CACHE_MODES:
         raise ValueError(f"cache mode is one of {', '.join(CACHE_MODES)}")
+    if mode == "writeback":
+        from .cache_guard import require_writeback_redundancy
+
+        require_writeback_redundancy(run, cache)
     size = ["-L", f"{cache_gb}G"] if cache_gb else ["-l", "100%PVS"]
     run(["lvcreate", "-y", "-n", "cache", *size, vg, *cache])
     run(["lvconvert", "-y", "--type", "cache", "--cachevol", "cache", "--cachemode", mode,
@@ -86,6 +96,10 @@ def chunk_size(run: Run, vg: str, max_chunks: int = 1_000_000) -> str:
 def add_cache(run: Run, vg: str, cache: list[str], mode: str, cache_gb: int | None) -> None:
     if stats(run, vg):
         raise InvalidState("this pool has a cache already; remove it first")
+    if mode == "writeback":
+        from .cache_guard import require_writeback_redundancy
+
+        require_writeback_redundancy(run, cache)
     for dev in cache:
         run(["pvcreate", "-ff", "-y", dev])
     run(["vgextend", "-y", vg, *cache])
@@ -109,6 +123,11 @@ def set_mode(run: Run, vg: str, mode: str) -> None:
         raise ValueError(f"cache mode is one of {', '.join(CACHE_MODES)}")
     if not stats(run, vg):
         raise InvalidState("this pool has no cache")
+    if mode == "writeback":
+        from .cache_guard import FIELDS, cache_devices, require_writeback_redundancy, rows
+
+        lvs = rows(run(["lvs", "-a", "--reportformat", "json", "-o", FIELDS, vg]), "lv")
+        require_writeback_redundancy(run, cache_devices(lvs))
     run(["lvchange", "-y", "--cachemode", mode, f"{vg}/data"])
 
 
