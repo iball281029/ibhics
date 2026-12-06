@@ -79,6 +79,9 @@ async function checkDiorama() {
     prepend(...items) { this.children.unshift(...items); }
     replaceChildren(...items) { this.children=items; }
     setAttribute(k,v) { this.attributes[k]=v; }
+    getAttribute(k) { return this.attributes[k]; }
+    focus() {}
+    querySelectorAll(s) { return this.children.flatMap(c=>c instanceof Element?[...(c.className?.split(' ').includes(s.slice(1))?[c]:[]),...c.querySelectorAll(s)]:[]); }
     addEventListener(k,v) { this.events[k]=v; }
     querySelector(s) { return this.children.find(c=>c.className===s.slice(1)) || new Element(); }
     getContext() { return {createRadialGradient:()=>({addColorStop(){}}),fillRect(){}}; }
@@ -115,6 +118,48 @@ async function checkDiorama() {
     let pending=0;
     const motion={matches:true,addEventListener(){}};
     const api=new Function('THREE','OrbitControls','window','document','matchMedia','ResizeObserver','MutationObserver','devicePixelRatio','localStorage','requestAnimationFrame','cancelAnimationFrame',source+'\nreturn {draw,layout,setView,finishDrag,selectVM,up,move,down, snapshot:()=>({drag,nodes,labels,beams,particles,renderer,camera,controls,scans,lamps,zones,fitPoints}),setDrag:d=>drag=d};')({...THREE,WebGLRenderer:Renderer},Controls,window,doc,()=>motion,class {observe(){}},class {observe(){}},2,localStorage,()=>++pending,()=>{pending=0;});
+    assert.equal(api.snapshot().renderer,undefined,'Layers starts without a WebGL renderer');
+    assert.equal(storage.get('nw-topology-view'),'layers');
+    const layerBoard=$('#nw-three').children.find(c=>c.className==='nw-layer-board');
+    assert(layerBoard&&!layerBoard.hidden,'Layers is the default view');
+    assert.equal(layerBoard.children.length,3,'uplink, shared fabric and VLAN layers');
+    const layerTools=$('#nw-three').children.find(c=>c.className==='nw-layer-tools');
+    const layerSearch=layerTools.children[0];
+    const layerVMs=()=>layerBoard.querySelectorAll('.nw-layer-vm');
+    const layerZones=()=>layerBoard.querySelectorAll('.nw-layer-zone');
+    assert.equal(layerVMs().length,vmCount+1,'primary and secondary connections render');
+    const secondary=layerVMs().find(c=>c.className.includes('nw-layer-ghost'));
+    assert(secondary.title.includes('NIC 2'));
+    secondary.onclick();assert.equal(window.selected,vms[0].uuid);
+    assert.equal(layerVMs().filter(c=>c.classes.has('selected')).length,2,'all selected connections highlight');
+    layerTools.children[2].onclick();assert.equal(layerVMs().length,0,'Collapse all hides cards');
+    assert(Object.values(JSON.parse(storage.get('test:hologram')).layerCollapsed).every(Boolean));
+    layerSearch.value='10.0.11.160';layerSearch.oninput();
+    assert.equal(layerVMs().length,2,'search uses every IP and opens matching zones');
+    assert.equal(layerZones().length,2);
+    assert(layerZones().every(z=>z.children[0].attributes['aria-expanded']==='true'));
+    layerSearch.value='';layerSearch.oninput();assert.equal(layerVMs().length,0,'clearing search restores saved collapse');
+    layerTools.children[1].onclick();
+    $('#nw-stopped').checked=false;$('#nw-stopped').onchange();
+    assert(layerVMs().every(c=>c.attributes['data-state']==='running'));
+    $('#nw-stopped').checked=true;$('#nw-stopped').onchange();
+    $('#nw-labels').checked=false;$('#nw-labels').onchange();
+    assert.equal(layerBoard.querySelectorAll('.nw-layer-secondary').filter(c=>c.className==='nw-layer-secondary'&&c.textContent.startsWith('10.')).length,0);
+    $('#nw-labels').checked=true;$('#nw-labels').onchange();
+    assert(layerBoard.querySelectorAll('.nw-layer-traffic').length>0);
+    $('#nw-traffic').checked=false;$('#nw-traffic').onchange();
+    assert.equal(layerBoard.querySelectorAll('.nw-layer-traffic').length,0);
+    $('#nw-traffic').checked=true;$('#nw-traffic').onchange();
+    const originalVMs=data.vms;
+    data.vms=Array.from({length:200},(_,i)=>({...vms[0],uuid:'large-'+i,name:'large-'+i,nics:[{network:'default'}]}));
+    window.Network3D.update();assert.equal(layerVMs().length,12,'crowded zone initially bounds DOM to 12 cards');
+    const more=layerBoard.querySelectorAll('.nw-layer-more')[0];assert.equal(more.textContent,'Show 188 more');more.onclick();
+    assert.equal(layerVMs().length,200,'Show more reveals remaining VMs');
+    data.vms=originalVMs;window.Network3D.update();
+    api.setView('edit');window.Network3D.update();assert.equal(api.snapshot().renderer,undefined,'legacy editor update does not require WebGL');
+    api.setView('invalid');assert.equal(storage.get('nw-topology-view'),'layers','invalid stored view falls back to Layers');
+    api.setView('3d');
+    assert.equal(storage.get('nw-topology-view'),'3d','chosen view persists');
     api.draw(1);
     let snapshot=api.snapshot();
     assert.equal(snapshot.nodes.filter(n=>!n.userData.ghost).length,vmCount);

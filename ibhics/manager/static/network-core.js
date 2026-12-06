@@ -141,6 +141,27 @@
       .map(network => ({ network, cards: vms.filter(vm => (stopped || vm.state === 'running') && vm.nics?.some(n => n.network === network.name))
         .map(vm => ({ vm, ghost: vm.nics[0].network !== network.name })) }));
   }
+  // Counts describe the full zone; cards/matched reflect visibility and search.
+  // Duplicate NICs on one network share one card, with a one-based NIC index.
+  function layerLayout(networks, vms, {stopped = true, query = ''} = {}) {
+    const needle = String(query).trim().toLocaleLowerCase();
+    return [...networks].sort((a, b) =>
+      Number(b.name === 'default') - Number(a.name === 'default') ||
+      (Number(a.vlan) || 1) - (Number(b.vlan) || 1) || a.name.localeCompare(b.name))
+      .map(network => {
+        const members = vms.flatMap(vm => {
+          const index = (vm.nics || []).findIndex(n => n.network === network.name);
+          return index < 0 ? [] : [{vm, ghost: index > 0, nicIndex: index + 1}];
+        });
+        const cards = members.filter(({vm}) => (stopped || vm.state === 'running') &&
+          (!needle || [vm.name, ...(vm.ips || [])].some(value => String(value || '').toLocaleLowerCase().includes(needle))))
+          .sort((a, b) => Number(b.vm.state === 'running') - Number(a.vm.state === 'running') ||
+            String(a.vm.name || '').localeCompare(String(b.vm.name || '')));
+        const running = members.filter(({vm}) => vm.state === 'running').length;
+        return {network, cards, running, stopped: members.length - running, total: members.length,
+          matched: cards.length, filtered: cards.length !== members.length};
+      });
+  }
   function clampSlot(p, zone) {
     return { x: Math.max(-zone.w / 2 + 1.8, Math.min(zone.w / 2 - 1.8, p.x)), z: Math.max(-zone.d / 2 + 2.5, Math.min(zone.d / 2 - 1.8, p.z)) };
   }
@@ -157,7 +178,7 @@
     if(!vm || !target || target === `vm:${vm.name}`) return null;
     return {src:`vm:${vm.name}`,dst:target};
   }
-  const api = { topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
+  const api = { layerLayout, topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
   if (typeof module !== 'undefined') module.exports = api;
   else root.NetworkCore = api;
 })(globalThis);
