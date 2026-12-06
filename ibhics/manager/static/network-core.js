@@ -129,7 +129,7 @@
     });
     // At the default shallow angle, even the deepest lower floor clears the
     // next floor's front edge, including the tallest VM and its caption.
-    const gap = Math.max(10, Math.max(0, ...zones.map(z => z.d)) * .5 + 5);
+    const gap = Math.max(8, Math.max(0, ...zones.map(z => z.d)) * .38 + 4);
     return zones.map((zone,i) => ({...zone, y:order.indexOf(networks[i]) * gap}));
   }
   // Ordered membership only; CSS grid owns all dimensions and containment.
