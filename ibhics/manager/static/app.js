@@ -980,7 +980,10 @@ async function refresh(page, auto = false) {
   if (page === "home") { await load("vms", "pools", "targets", "policies", "jobs", "moves", "imports", "users", "summaries"); await loadHomeHistory(); renderHome(); }
   if (page === "compute") { await load("vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"); if (!auto || !document.querySelector("details.more[open]")) { renderVMs(); renderMoves(); } }
   if (page === "vm") { await load("vms", "groups", "pools", "targets", "jobs", "moves", "imports", "guests", "stats", "recycle"); await renderVMDetail(); }
-  if (page === "storage") { await load("pools", "vms", "isos"); renderPools(); renderIsos(); await renderVirtualStorage(); }
+  if (page === "storage") { await load("pools", "vms", "isos");
+    try { state.cacheHealth = await api("/storage/cache-health"); }
+    catch (err) { state.cacheHealth = { caches: [], error: err.message }; }
+    renderPools(); renderIsos(); await renderVirtualStorage(); }
   if (page === "network") { await load("vms", "containers", "networks", "edge", "groups", "guests", "stats"); renderNetworks(); renderEdge(); await renderTopology(); window.Network3D?.update(); }
   if (page === "cluster") { await load("vms", "summaries", "pools"); renderCluster(); }
   if (page === "node") { await load("vms", "pools"); await renderNodeDetail(auto); }
@@ -2344,7 +2347,13 @@ handlers["migrate-dialog"] = async (f, ctx) => {
 
 // ---------- storage ----------
 async function renderVirtualStorage() {
-  if (window.VirtualStorageUI) return window.VirtualStorageUI.render();
+  if (window.VirtualStorageUI) {
+    await window.VirtualStorageUI.render();
+    const box = $("#virtual-storage-status");
+    if (box) box.insertAdjacentHTML("beforeend", (state.cacheHealth?.caches || [])
+      .filter((c) => c.kind === "virtual").map((c) => `<div class="hint"><b>${esc(nodeLabel(c.node))}</b> ${cacheHealthBadge(c)}</div>`).join(""));
+    return;
+  }
   const box = $("#virtual-storage-status");
   try {
     const data = await api("/virtual-storage");
@@ -2962,6 +2971,18 @@ handlers["net-dialog"] = async (f) => {
   await refresh("network");
 };
 
+function cacheHealthBadge(c) {
+  const stale = c.error || !c.checked_at || Date.now() / 1000 - c.checked_at > 120 || c.probe_errors?.length;
+  const label = c.bypassed ? "Bypassed (running on HDD)" : c.state === "failed" ? "Failed" : c.state === "degraded" || stale ? "Warning" : "Healthy";
+  const tone = c.bypassed || label === "Warning" ? "warning" : label === "Failed" ? "offline" : "online";
+  const message = [c.message, stale ? "Health telemetry unavailable or stale. Check the node agent and SSD." : ""].filter(Boolean).join(" ");
+  return `<span class="badge ${tone}">SSD cache: ${label}</span>${message ? `<div class="hint">${esc(message)}</div>` : ""}`;
+}
+function poolCacheHealth(p) {
+  const c = (state.cacheHealth?.caches || []).find((c) => c.node === p.node && c.vg === `ibhc-${p.name}`);
+  if (c) return cacheHealthBadge(c);
+  return p.cache ? '<span class="badge warning">SSD cache: Warning</span><div class="hint">Cache health has not reported yet. Check the node agent.</div>' : "";
+}
 function renderPools() {
   const admin = isAdmin();
   const pools = StorageView.pools(state.pools).filter((p) => !window.VirtualStorageUI?.ownsPool(p));
@@ -2970,7 +2991,7 @@ function renderPools() {
     return `<tr>
       <td data-label="Pool"><div class="name-cell pool-link" data-pool-view="${esc(p.name)}" data-node="${esc(p.node)}">${avatar("i-storage")}<span class="vm-name">${esc(p.display_name || p.name)}${p.display_name ? `<span class="vm-sub">Pool ID: ${esc(p.name)}</span>` : ""}</span></div></td>
       <td data-label="Scope / nodes">${p.shared ? `<b>Shared · ${esc(state.cluster?.name || "Cluster")}</b><span class="vm-sub">${p.members.map((m) => esc(nodeLabel(m.node))).join(", ")}</span>` : esc(nodeLabel(p.node))}</td>
-      <td data-label="Type"><span class="badge info plain">${esc(poolTypeText(p))}</span></td>
+      <td data-label="Type"><span class="badge info plain">${esc(poolTypeText(p))}</span>${poolCacheHealth(p)}</td>
       <td data-label="Source" class="vm-sub" style="display:table-cell">${esc(p.source)}</td>
       <td data-label="Usage"><div class="bar-row"><span>${p.allocation_gb} / ${p.capacity_gb} GB</span><span>${used}%</span>${bar(used)}</div></td>
       <td data-label="Actions"><div class="actions">${admin ? `<button class="small" data-pool-rename="${esc(p.name)}" data-node="${esc(p.node)}">Rename</button>${p.shared ? "" : `<button class="small danger" data-pool="${esc(p.name)}" data-node="${esc(p.node)}">Remove</button>`}` : ""}</div></td>
@@ -6536,7 +6557,7 @@ window.NetworkUI={getData:()=>({
   applyRules:()=>$('#nw-apply').click(),
   selectVM:uuid=>{
   const v=window.NetworkUI.getData().vms.find(v=>v.uuid===uuid);if(!v)return;
-  $('#nw-vm-panel').innerHTML=`<div class="nw-device-heading ${v.state === "running" ? "up" : "down"}">${NetworkCore.deviceIcon(NetworkCore.detectOS(v),{stopped:v.state !== "running"})}<h3>${esc(v.name)}</h3></div><p>${esc(v.state)} · ${esc(v.node || '')}</p><p>${esc(v.nics.map(n=>n.network).join(' · '))}</p><p>${esc(v.ips.join(', ') || 'No guest IP reported')}</p><h3>Related policy</h3>${nwRules().filter(r=>NetworkCore.matches(r.src,NetworkCore.endpoint(v.name,nwInventory()),state.groups.members)||NetworkCore.matches(r.dst,NetworkCore.endpoint(v.name,nwInventory()),state.groups.members)).map(r=>`<p>${esc(r.name)} · ${esc(r.action)}</p>`).join('') || '<p>No matching endpoint rules</p>'}<button id="nw-vm-test">Test connection</button><div id="nw-layer-colors"></div>`;
+  $('#nw-vm-panel').innerHTML=`<div class="nw-device-heading ${v.state === "running" ? "up" : "down"}">${NetworkCore.deviceIcon(NetworkCore.detectOS(v),{stopped:v.state !== "running"})}<h3>${esc(v.name)}</h3></div><p>${esc(v.state)} · ${esc(v.node || '')}</p><p>${esc(v.nics.map(n=>n.network).join(' · '))}</p><p>${esc(v.ips.join(', ') || 'No guest IP reported')}</p><h3>Related policy</h3>${nwRules().filter(r=>NetworkCore.matches(r.src,NetworkCore.endpoint(v.name,nwInventory()),state.groups.members)||NetworkCore.matches(r.dst,NetworkCore.endpoint(v.name,nwInventory()),state.groups.members)).map(r=>`<p>${esc(r.name)} · ${esc(r.action)}</p>`).join('') || '<p>No matching endpoint rules</p>'}<button id="nw-vm-test">Test connection</button><div id="nw-zone-colors"></div>`;
   $('#nw-vm-test').onclick=()=>{selectTab('net-tabs','net-fw');$('#nw-test-form').elements.src.value=v.name;$('#nw-test-form').elements.dst.focus();};window.Network3D?.colors();
 }};
 

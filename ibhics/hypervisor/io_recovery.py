@@ -85,6 +85,7 @@ class IORecovery:
         window: float = 3600,
         notify=None,
     ):
+        self._wake = threading.Event()
         self.conn_factory = conn_factory
         self.allowed_roots = tuple(allowed_roots)
         self.probe, self.options_of = probe, options_of
@@ -186,6 +187,10 @@ class IORecovery:
                 self.notify(outcome)
         return results
 
+    def trigger(self):
+        """Wake the existing loop after cache bypass without concurrent VM recovery."""
+        self._wake.set()
+
     def start(self, every: float = 30) -> threading.Thread:
         def loop():
             while True:
@@ -193,7 +198,8 @@ class IORecovery:
                     self.run_once()
                 except Exception:
                     log.exception("io-recovery pass failed")
-                self.sleep(every)
+                self._wake.wait(every)
+                self._wake.clear()
 
         thread = threading.Thread(target=loop, name="io-recovery", daemon=True)
         thread.start()

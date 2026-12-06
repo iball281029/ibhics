@@ -217,6 +217,11 @@ class LibvirtDriver(HypervisorDriver):
     def get_vm(self, uuid: str) -> VMInfo:
         return self._info(self._lookup(uuid))
 
+    def cache_guard_status(self) -> dict:
+        from .cache_guard import status
+
+        return status()
+
     def hardware_capabilities(self) -> dict:
         import json
 
@@ -1287,6 +1292,10 @@ class LibvirtDriver(HypervisorDriver):
         if action == "add":
             if not devices:
                 raise ValueError("pick the SSDs for the cache")
+            if mode == "writeback":
+                from .cache_guard import require_writeback_redundancy
+
+                require_writeback_redundancy(self.lvm, devices)
             self.clear_disks(devices)
             hybrid.add_cache(self.lvm, vg, devices, mode, size_gb)
         elif action == "remove":
@@ -1307,6 +1316,10 @@ class LibvirtDriver(HypervisorDriver):
             # Hybrid: HDDs + SSD cache in a volume group of its own; XFS goes on its data
             # volume below, as on a plain thin pool's disk.
             data, cache = spec.all_devices(), list(spec.cache_devices)
+            if spec.cache_mode == "writeback":
+                from .cache_guard import require_writeback_redundancy
+
+                require_writeback_redundancy(self.lvm, cache)
             self.clear_disks([*data, *cache])
             made_vg = hybrid.vg_name(spec.name)
             try:

@@ -3,6 +3,33 @@
 LEVELS = {"info", "warning", "critical"}
 
 CATALOG = {
+    "storage.cache_degraded": {
+        "id": "storage.cache_degraded",
+        "category": "Storage",
+        "level": "warning",
+        "description": "SSD cache degraded",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
+    "storage.cache_bypassed": {
+        "id": "storage.cache_bypassed",
+        "category": "Storage",
+        "level": "warning",
+        "description": "SSD cache bypassed",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
+    "storage.cache_failed": {
+        "id": "storage.cache_failed",
+        "category": "Storage",
+        "level": "critical",
+        "description": "SSD cache failed",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
     "backup.succeeded": {
         "id": "backup.succeeded",
         "category": "Backup",

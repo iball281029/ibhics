@@ -58,12 +58,14 @@ def test_remove_add_and_mode():
     assert "vgreduce ibhc-x /dev/nvme0n1" in cmds and "pvremove -y /dev/nvme0n1" in cmds
     with pytest.raises(InvalidState):
         hybrid.add_cache(run, "ibhc-x", ["/dev/sdc"], "writeback", None)  # has one already
-    hybrid.add_cache(Lvm(cached=False), "ibhc-x", ["/dev/sdc"], "writeback", None)
+    with pytest.raises(ValueError, match="Writeback with one SSD"):
+        hybrid.add_cache(Lvm(cached=False), "ibhc-x", ["/dev/sdc"], "writeback", None)
+    hybrid.add_cache(Lvm(cached=False), "ibhc-x", ["/dev/sdc"], "writethrough", None)
     with pytest.raises(InvalidState):
         hybrid.set_mode(Lvm(cached=False), "ibhc-x", "writeback")
     run = Lvm()
-    hybrid.set_mode(run, "ibhc-x", "writeback")
-    assert run.calls[-1] == ["lvchange", "-y", "--cachemode", "writeback", "ibhc-x/data"]
+    hybrid.set_mode(run, "ibhc-x", "writethrough")
+    assert run.calls[-1] == ["lvchange", "-y", "--cachemode", "writethrough", "ibhc-x/data"]
 
 
 def test_spec_validation():
@@ -91,8 +93,9 @@ def test_api_hybrid_pool_and_cache():
     p = client.post(f"/api/v1/nodes/{node}/pools", json=body).json()
     assert p["hybrid"] and p["cache"]["mode"] == "writethrough"
     url = f"/api/v1/nodes/{node}/pools/hy/cache"
-    assert client.post(url, json={"action": "mode", "mode": "writeback"}).json()["cache"]["mode"] \
-        == "writeback"  # fmt: skip
+    assert client.post(url, json={"action": "mode", "mode": "writeback"}).status_code == 422
+    result = client.post(url, json={"action": "mode", "mode": "writethrough"})
+    assert result.json()["cache"]["mode"] == "writethrough"
     assert client.post(url, json={"action": "remove"}).json()["cache"] is None
     assert client.post(url, json={"action": "add", "devices": ["/dev/sdc"]}).status_code == 422
     r = client.post(url, json={"action": "add", "devices": ["/dev/sdc"], "confirm_wipe": True})

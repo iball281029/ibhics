@@ -115,25 +115,22 @@
     }
     return out;
   }
-  // One floor, variable sized VLAN zones, with a central equipment aisle.
+  // Preserve input indices for consumers; height follows default, VLAN, name.
   function dioramaLayout(networks, vms, stopped = true) {
-    const columns = Math.max(1, Math.ceil(Math.sqrt(networks.length)));
+    const order = [...networks].sort((a,b) => Number(b.name === 'default') - Number(a.name === 'default') ||
+      (Number(a.vlan) || 1) - (Number(b.vlan) || 1) || a.name.localeCompare(b.name));
+    const spacing = 6.8;
     const zones = networks.map(net => {
       const members = vms.filter(v => v.nics?.some(n => n.network === net.name) && (stopped || v.state === 'running'));
       const cols = Math.max(2, Math.ceil(Math.sqrt(members.length))), rows = Math.max(1, Math.ceil(members.length / cols));
-      return {y: 0, w: Math.max(14, cols * 5.4 + 3), d: Math.max(12, rows * 5.4 + 5),
-        slots: members.map((v, j) => ({uuid: v.uuid, ghost: v.nics[0].network !== net.name, x: (j % cols - (cols - 1) / 2) * 5.4, z: -rows * 5.4 / 2 + 2.7 + Math.floor(j / cols) * 5.4 + 1}))};
+      return {x: 0, z: 0, w: Math.max(18, cols * spacing + 4), d: Math.max(14, rows * spacing + 6),
+        slots: members.map((v,j) => ({uuid:v.uuid, ghost:v.nics[0].network !== net.name,
+          x:(j % cols - (cols - 1) / 2) * spacing, z:(Math.floor(j / cols) - (rows - 1) / 2) * spacing}))};
     });
-    const widths = Array.from({length:columns}, (_,c) => Math.max(0,...zones.filter((_,i)=>i%columns===c).map(z=>z.w)));
-    const depths = Array.from({length:Math.ceil(zones.length/columns)}, (_,r) => Math.max(...zones.slice(r*columns,(r+1)*columns).map(z=>z.d)));
-    const aisle = Math.max(9, new Set([...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)), ...vms.map(v=>v.node).filter(Boolean)]).size * 2 + 3);
-    const total = widths.reduce((a,b)=>a+b,0) + Math.max(0,columns-1)*3 + aisle;
-    const depth = depths.reduce((a,b)=>a+b,0) + Math.max(0,depths.length-1)*3;
-    return zones.map((zone,i)=>{
-      const c=i%columns,r=Math.floor(i/columns), split=Math.floor(columns/2);
-      return {...zone,x:-total/2+widths.slice(0,c).reduce((a,b)=>a+b+3,0)+widths[c]/2+(c>=split?aisle:0),
-        z:-depth/2+depths.slice(0,r).reduce((a,b)=>a+b+3,0)+depths[r]/2};
-    });
+    // At the default shallow angle, even the deepest lower floor clears the
+    // next floor's front edge, including the tallest VM and its caption.
+    const gap = Math.max(10, Math.max(0, ...zones.map(z => z.d)) * .5 + 5);
+    return zones.map((zone,i) => ({...zone, y:order.indexOf(networks[i]) * gap}));
   }
   // Ordered membership only; CSS grid owns all dimensions and containment.
   function topViewLayout(networks, vms, stopped = true) {
@@ -141,32 +138,19 @@
       .map(network => ({ network, cards: vms.filter(vm => (stopped || vm.state === 'running') && vm.nics?.some(n => n.network === network.name))
         .map(vm => ({ vm, ghost: vm.nics[0].network !== network.name })) }));
   }
-  // Counts describe the full zone; cards/matched reflect visibility and search.
-  // Duplicate NICs on one network share one card, with a one-based NIC index.
-  function layerLayout(networks, vms, {stopped = true, query = ''} = {}) {
-    const needle = String(query).trim().toLocaleLowerCase();
-    return [...networks].sort((a, b) =>
-      Number(b.name === 'default') - Number(a.name === 'default') ||
-      (Number(a.vlan) || 1) - (Number(b.vlan) || 1) || a.name.localeCompare(b.name))
-      .map(network => {
-        const members = vms.flatMap(vm => {
-          const index = (vm.nics || []).findIndex(n => n.network === network.name);
-          return index < 0 ? [] : [{vm, ghost: index > 0, nicIndex: index + 1}];
-        });
-        const cards = members.filter(({vm}) => (stopped || vm.state === 'running') &&
-          (!needle || [vm.name, ...(vm.ips || [])].some(value => String(value || '').toLocaleLowerCase().includes(needle))))
-          .sort((a, b) => Number(b.vm.state === 'running') - Number(a.vm.state === 'running') ||
-            String(a.vm.name || '').localeCompare(String(b.vm.name || '')));
-        const running = members.filter(({vm}) => vm.state === 'running').length;
-        return {network, cards, running, stopped: members.length - running, total: members.length,
-          matched: cards.length, filtered: cards.length !== members.length};
-      });
-  }
   function clampSlot(p, zone) {
     return { x: Math.max(-zone.w / 2 + 1.8, Math.min(zone.w / 2 - 1.8, p.x)), z: Math.max(-zone.d / 2 + 2.5, Math.min(zone.d / 2 - 1.8, p.z)) };
   }
   function zoneAt(zones, point) {
-    return zones.findIndex(z=>Math.abs(point.x-z.x)<=z.w/2 && Math.abs(point.z-z.z)<=z.d/2);
+    if (!Number.isFinite(point.y)) return -1;
+    let index = -1, distance = Infinity;
+    zones.forEach((z,i) => {
+      const dy = Math.abs(point.y - (z.y + .76));
+      if (dy <= 1 && dy < distance && Math.abs(point.x-z.x)<=z.w/2 && Math.abs(point.z-z.z)<=z.d/2) {
+        index = i; distance = dy;
+      }
+    });
+    return index;
   }
   function stageNicMove(vms, uuid, index, network, networks) {
     const vm=vms.find(v=>v.uuid===uuid);
@@ -178,7 +162,7 @@
     if(!vm || !target || target === `vm:${vm.name}`) return null;
     return {src:`vm:${vm.name}`,dst:target};
   }
-  const api = { layerLayout, topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
+  const api = { topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
   if (typeof module !== 'undefined') module.exports = api;
   else root.NetworkCore = api;
 })(globalThis);
