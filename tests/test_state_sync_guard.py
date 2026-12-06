@@ -45,3 +45,16 @@ def test_new_identity_and_balance_files_are_synced(tmp_path):
     files = set(_state_files(args))
     for name in ("balance.json", "directory.json", "sso.json"):
         assert tmp_path / name in files
+
+
+def test_error_help_has_english_for_every_rule_and_thai_for_ib():
+    from ibhics.manager.fixes import RULES, explain
+    from ibhics.manager.fixes_en import EN
+
+    assert {r.code for r in RULES} <= set(EN)
+    for status in (401, 403, 404, 422, 502, 503, None):
+        assert explain("zz unmatched zz", status)["code"] in EN
+    help = explain("Samba unavailable on n2; run: apt install samba")
+    assert help["title"].startswith("This node has no Samba")
+    assert help["th"]["title"].startswith("Node ยังไม่มี Samba")
+    assert help["fix"]["label"] == "Fix it · Open the related page"

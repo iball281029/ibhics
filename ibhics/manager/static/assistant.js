@@ -129,7 +129,9 @@
     // Catalog guidance remains readable even while the licensed assistant is asleep.
     licenseNotice.hidden = true;
     panel.hidden = false; layout(); launcher.setAttribute("aria-expanded", "true");
-    message(`${help.title}\n${help.cause}\n${help.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}${help.fix ? `\n${help.fix.label}` : ''}`);
+    // น้อง ib speaks Thai: use the Thai catalog text when the card carries it.
+    const said = help.th ? {...help, ...help.th} : help;
+    message(`${said.title}\n${said.cause}\n${said.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}${help.fix ? `\n${help.fix.label}` : ''}`);
     input.value = `ช่วยอธิบาย error นี้และวิธีแก้สั้น ๆ:\n${error}`;
     if (available) input.focus();
   });

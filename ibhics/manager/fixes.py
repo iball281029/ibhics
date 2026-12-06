@@ -459,7 +459,15 @@ RULES = (
 
 
 def explain(exc_or_text, status=None) -> dict:
-    """Return fresh JSON-safe guidance while leaving the original detail untouched."""
+    """Return fresh JSON-safe guidance while leaving the original detail untouched.
+
+    The card follows the Web UI language (English); the Thai text rides along as "th"."""
+    from .fixes_en import localize
+
+    return localize(_explain_th(exc_or_text, status))
+
+
+def _explain_th(exc_or_text, status=None) -> dict:
     text = str(exc_or_text)
     for rule in RULES:
         match = re.search(rule.pattern, text, re.IGNORECASE)
