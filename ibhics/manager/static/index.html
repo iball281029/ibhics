@@ -759,6 +759,7 @@
       <div class="sheet">
         <div class="page-head"><h1>Containers</h1><span class="sub">Linux system containers (LXC): they share the node's kernel, start in a second and use only the memory their programs use. Unprivileged, on the same networks and storage as VMs.</span>
           <span class="spacer"></span>
+          <button id="ct-new-app">+ New app</button>
           <button class="primary" id="ct-new">+ New container</button>
         </div>
         <div class="ct-head"><h3 class="ct-sub">Templates</h3><input id="ct-search" type="search" placeholder="Search templates: ubuntu, nginx, alpine…" autocomplete="off"></div>
@@ -1716,6 +1717,16 @@
       <label class="wide">Template <select name="template" id="ct-template"></select></label>
       <label>Name (also its host name) <input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" title="Small letters, digits and -" autocomplete="off" placeholder="web-01"></label>
       <label>Node <select name="node" class="node-list-auto"></select></label>
+      <div class="wide form-grid" id="ct-app" hidden>
+        <h4 class="wide">App</h4>
+        <div class="wide seg" role="radiogroup"><label class="check"><input type="radio" name="app_kind" value="image" checked> Docker image</label><label class="check"><input type="radio" name="app_kind" value="compose"> Compose file</label></div>
+        <label class="wide" data-app="image">Image <input name="app_image" placeholder="nginx:latest, wordpress, ghcr.io/org/app:1.2" autocomplete="off"></label>
+        <label data-app="image">Ports <input name="app_ports" placeholder="80, 443" inputmode="numeric"></label>
+        <label data-app="image">Data folder in the app (kept on the app's disk) <input name="app_data" placeholder="/var/lib/mysql"></label>
+        <label class="wide" data-app="image">Environment variables (one NAME=value per line) <textarea name="app_env" rows="3" placeholder="TZ=Asia/Bangkok"></textarea></label>
+        <label class="wide" data-app="compose" hidden>docker-compose.yml <textarea name="app_compose" rows="8" placeholder="services:&#10;  web:&#10;    image: nginx&#10;    ports: [&quot;80:80&quot;]"></textarea></label>
+        <p class="hint wide">The app runs with Docker inside its own container: the same HA, backup, migration and network as any container. Open it at http://&lt;IP&gt;:&lt;port&gt; when it is ready.</p>
+      </div>
       <h4 class="wide">2. Resources and network</h4>
       <label>vCPU <input name="vcpus" type="number" min="1" max="256" value="1"></label>
       <label>Memory (MB) <input name="memory_mb" type="number" min="64" step="64" value="512"></label>

@@ -75,8 +75,10 @@ NPM_COMPOSE = (
     '    restart: unless-stopped\n    ports: ["80:80", "81:81", "443:443"]\n'
     "    volumes: [./data:/data, ./letsencrypt:/etc/letsencrypt]\n"
 )
-DOCKER_APPS = {"docker", "npm"}  # these turn nesting on
+DOCKER_APPS = {"docker", "npm", "image"}  # these turn nesting on
 APPS = {
+    # ibHiCS Apps: any Docker image (or a Compose file) as a managed app; see app_compose.
+    "image": ("debian-13", "App from a Docker image or Compose file", DOCKER),
     "nginx": ("debian-13", "Nginx web server", APT + "nginx"),
     "mariadb": ("debian-13", "MariaDB database", APT + "mariadb-server"),
     "postgresql": ("debian-13", "PostgreSQL database", APT + "postgresql"),
@@ -200,6 +202,8 @@ class ContainerSpec:
     # More network cards (eth1, eth2, ...): {"network", "ip", "gateway", "mac"} each.
     nics: list[dict] = field(default_factory=list)
     owner_node: str = ""  # persisted authority hint, never supplied by the Manager create form
+    # ibHiCS Apps ("app:image"): {"image", "ports", "env", "data_path"} or {"compose"}.
+    app: dict = field(default_factory=dict)
 
     def interfaces(self) -> list[dict]:
         """Every network card, eth0 first."""
@@ -256,6 +260,10 @@ class ContainerSpec:
             raise ValueError("the SSH key is one line starting with ssh-ed25519, ssh-rsa, ...")
         if "\n" in self.password:
             raise ValueError("the password is one line")
+        if self.template == "app:image":
+            check_app(self.app)
+        elif self.app:
+            raise ValueError("app settings need the 'App from a Docker image' template")
         if self.template.removeprefix("app:") in DOCKER_APPS:
             self.nesting = True
 
@@ -269,6 +277,12 @@ class ContainerSpec:
     def public(self) -> dict:
         data = asdict(self)
         data.pop("password")
+        if data["app"]:
+            # Environment values and Compose files often hold passwords: names only.
+            app = dict(data["app"])
+            app["env"] = sorted(app.get("env") or {})
+            app["compose"] = bool(app.get("compose"))
+            data["app"] = app
         return data
 
 
@@ -458,6 +472,49 @@ def guest_network_script(spec: ContainerSpec) -> str:
     return "\n".join(steps) + "\n"
 
 
+APP_HOME = "/opt/ibhics-app"
+IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$")
+ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+DATA_RE = re.compile(r"^/[A-Za-z0-9._/-]{0,200}$")
+
+
+def check_app(app: dict) -> None:
+    """One Docker image with its ports, variables and data folder, or a Compose file."""
+    image, compose = str(app.get("image") or ""), str(app.get("compose") or "")
+    if bool(image) == bool(compose):
+        raise ValueError("give an app either a Docker image or a Compose file")
+    if compose:
+        if len(compose) > 65536 or "services" not in compose:
+            raise ValueError("the Compose file needs a 'services:' section (64 KB at most)")
+        return
+    if not IMAGE_RE.match(image):
+        raise ValueError(f"not a Docker image name: {image!r} (e.g. nginx:latest)")
+    ports = app.get("ports") or []
+    if len(ports) > 10 or any(not isinstance(p, int) or not 1 <= p <= 65535 for p in ports):
+        raise ValueError("ports are 1 to 10 numbers from 1 to 65535")
+    env = app.get("env") or {}
+    if len(env) > 50 or any(not ENV_RE.match(str(k)) for k in env):
+        raise ValueError("variable names use letters, digits and _ (50 at most)")
+    if any(len(str(v)) > 4096 for v in env.values()):
+        raise ValueError("a variable value is 4096 characters at most")
+    if app.get("data_path") and not DATA_RE.match(str(app["data_path"])):
+        raise ValueError("the data folder is a path inside the app, e.g. /var/lib/mysql")
+
+
+def app_compose(app: dict) -> str:
+    """The app's docker-compose.yml. JSON is valid YAML, so no quoting surprises."""
+    if app.get("compose"):
+        return str(app["compose"])
+    service = {"image": app["image"], "restart": "unless-stopped"}
+    if app.get("ports"):
+        service["ports"] = [f"{p}:{p}" for p in app["ports"]]
+    if app.get("env"):
+        service["environment"] = {str(k): str(v) for k, v in app["env"].items()}
+    if app.get("data_path"):
+        service["volumes"] = [f"/srv/app-data:{app['data_path']}"]
+    return json.dumps({"services": {"app": service}}, indent=2) + "\n"
+
+
 def first_boot_script(spec: ContainerSpec) -> str:
     """Run once inside the new container: host name, DNS, root access, the app."""
     q = shlex.quote
@@ -476,6 +533,12 @@ def first_boot_script(spec: ContainerSpec) -> str:
     if spec.template.startswith("app:"):
         steps.append("export DEBIAN_FRONTEND=noninteractive")
         steps.append(APPS[spec.template[4:]][2])
+    if spec.template == "app:image":
+        steps += [
+            f"mkdir -p {APP_HOME} /srv/app-data",
+            f"printf %s {q(app_compose(spec.app))} > {APP_HOME}/docker-compose.yml",
+            f"cd {APP_HOME} && docker-compose pull && docker-compose up -d",
+        ]
     return "\n".join(steps) + "\n"
 
 

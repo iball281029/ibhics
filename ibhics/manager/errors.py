@@ -38,6 +38,9 @@ async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
     )
 
 
+SECRET_FIELDS = {"password", "env", "compose", "client_secret", "bind_password", "ssh_key"}
+
+
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     if request.url.path.startswith(("/api/v1/share-users", "/agent/v1/fileshares")):
         # Never echo submitted passwords or hashes back.
@@ -47,6 +50,11 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
         ]
     else:
         detail = jsonable_encoder(exc.errors())
+        for error in detail:
+            # Secrets (passwords, app variables, Compose files) are never echoed back.
+            if SECRET_FIELDS & {str(part) for part in error.get("loc", [])}:
+                error.pop("input", None)
+                error.pop("ctx", None)
     return JSONResponse(status_code=422, content={"detail": detail, "help": explain(detail, 422)})
 
 

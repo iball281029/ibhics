@@ -6682,6 +6682,11 @@ $("#term-form").addEventListener("submit", async (e) => {
 
 // Containers (v1.0): LXC system containers beside the VMs.
 const CT_ICONS = { debian: "🌀", ubuntu: "🟠", rockylinux: "🟢", almalinux: "🔵", alpine: "🏔️" };
+function ctAppLinks(c) {
+  const ip = (c.addresses || [])[0] || (c.ip !== "dhcp" ? String(c.ip || "").split("/")[0] : "");
+  if (!ip || c.state !== "running") return "";
+  return (c.app?.ports || []).map((p) => `<br><a href="${p === 443 ? "https" : "http"}://${esc(ip)}${[80, 443].includes(p) ? "" : `:${p}`}/" target="_blank" rel="noopener">Open :${p}</a>`).join("");
+}
 function renderContainers() {
   const tpls = state.ctTemplates || [];
   const q = ($("#ct-search").value || "").trim().toLowerCase();
@@ -6700,9 +6705,9 @@ function renderContainers() {
     return `<tr>
     <td><b>${esc(c.name)}</b>${c.ha_enabled ? ` <span class="badge plain">HA</span>` : ""}${c.description ? `<br><span class="muted">${esc(c.description)}</span>` : ""}</td>
     <td><span class="badge ${on ? "running" : "plain"}">${esc(c.state)}</span></td>
-    <td>${esc(c.node)}</td><td>${esc(title(c.template))}${c.unprivileged ? "" : ` <span class="badge plain">privileged</span>`}</td>
+    <td>${esc(c.node)}</td><td>${c.app?.image ? `App · <span class="mono">${esc(c.app.image)}</span>` : c.app?.compose ? "App · Compose" : esc(title(c.template))}${c.unprivileged ? "" : ` <span class="badge plain">privileged</span>`}</td>
     <td>${c.vcpus}</td><td>${on ? `${gbText(c.memory_used_mb)} / ` : ""}${gbText(c.memory_mb)}</td>
-    <td>${c.disk_used_gb} / ${c.disk_gb} GB</td><td>${esc(c.pool)}</td><td class="mono">${esc((c.addresses || []).join(" ") || (c.ip === "dhcp" ? "" : c.ip))}</td>
+    <td>${c.disk_used_gb} / ${c.disk_gb} GB</td><td>${esc(c.pool)}</td><td class="mono">${esc((c.addresses || []).join(" ") || (c.ip === "dhcp" ? "" : c.ip))}${ctAppLinks(c)}</td>
     <td>${(c.snapshots || []).length}</td>
     <td class="actions" data-ct="${esc(c.name)}">
       ${on ? `<button class="small" data-act="stop">Stop</button><button class="small" data-act="restart">Restart</button>` : `<button class="small" data-act="start">Start</button>`}
@@ -6817,10 +6822,39 @@ function openCtWizard(tpl = "debian-13") {
     return list.length ? `<optgroup label="${label[k]}">${list.map((t) => `<option value="${esc(t.id)}">${esc(t.title)}${t.kind === "app" ? ` (${esc(t.base)})` : ""}</option>`).join("")}</optgroup>` : "";
   }).join("");
   $("#ct-template").innerHTML = opts;
-  openDialog("ct-dialog", null, { template: tpl });
-  $("#ct-form").elements.nesting.checked = ["app:docker", "app:npm"].includes(tpl);
+  const isApp = tpl === "app:image";
+  openDialog("ct-dialog", null, isApp ? { template: tpl, memory_mb: 1024, disk_gb: 16 } : { template: tpl });
+  $("#ct-form").elements.nesting.checked = ["app:docker", "app:npm", "app:image"].includes(tpl);
+  ctAppFields();
+}
+// ibHiCS Apps: the app section shows only for "App from a Docker image or Compose file".
+function ctAppFields() {
+  const f = $("#ct-form").elements;
+  const isApp = f.template.value === "app:image";
+  $("#ct-app").hidden = !isApp;
+  const kind = isApp ? f.app_kind.value : "";
+  for (const el of $("#ct-app").querySelectorAll("[data-app]")) el.hidden = el.dataset.app !== kind;
+  f.app_image.required = kind === "image";
+  f.app_compose.required = kind === "compose";
+  if (isApp) f.nesting.checked = true;
+}
+$("#ct-template").addEventListener("change", ctAppFields);
+$("#ct-app").addEventListener("change", ctAppFields);
+function ctAppBody(f) {
+  if (f.get("template") !== "app:image") return null;
+  if (f.get("app_kind") === "compose") return { compose: f.get("app_compose") };
+  const env = {};
+  for (const line of f.get("app_env").split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const at = line.indexOf("=");
+    if (at < 1) throw new Error(`Environment line needs NAME=value: ${line}`);
+    env[line.slice(0, at).trim()] = line.slice(at + 1);
+  }
+  const ports = f.get("app_ports").split(/[\s,]+/).filter(Boolean).map(Number);
+  if (ports.some((p) => !Number.isInteger(p))) throw new Error("Ports are numbers, e.g. 80, 443");
+  return { image: f.get("app_image").trim(), ports, env, data_path: f.get("app_data").trim() };
 }
 $("#ct-new").addEventListener("click", () => openCtWizard());
+$("#ct-new-app").addEventListener("click", () => openCtWizard("app:image"));
 $("#ct-search").addEventListener("input", renderContainers);
 $("#ct-catalog").addEventListener("click", (e) => { const b = e.target.closest("[data-tpl]"); if (b) openCtWizard(b.dataset.tpl); });
 handlers["ct-dialog"] = async (f) => {
@@ -6831,6 +6865,7 @@ handlers["ct-dialog"] = async (f) => {
     network: f.get("network"), ip: f.get("ip").trim() || "dhcp", gateway: f.get("gateway").trim(), dns: f.get("dns").trim(),
     password: f.get("password"), ssh_key: f.get("ssh_key").trim(), nesting: f.get("nesting") === "on",
     autostart: f.get("autostart") === "on", unprivileged: f.get("unprivileged") === "on",
+    app: ctAppBody(f),
   });
   toast(`Creating ${r.name} on ${r.node}… it appears when ready (see Tasks)`);
   setTimeout(() => load("jobs").then(renderTasks).catch(() => {}), 800);
