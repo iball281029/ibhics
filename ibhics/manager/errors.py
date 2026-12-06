@@ -24,6 +24,27 @@ def _handler(status: int, prefix: str = ""):
 
 
 def install_driver_errors(app: FastAPI) -> None:
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+
+    @app.exception_handler(RequestValidationError)
+    async def safe_share_validation(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith(("/api/v1/share-users", "/agent/v1/fileshares")):
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": [
+                        {
+                            "loc": list(error["loc"]),
+                            "msg": "invalid file service field",
+                            "type": error["type"],
+                        }
+                        for error in exc.errors()
+                    ]
+                },
+            )
+        return await request_validation_exception_handler(request, exc)
+
     app.add_exception_handler(VMNotFound, _handler(404, "VM not found: "))
     app.add_exception_handler(PoolNotFound, _handler(404, "storage pool not found: "))
     app.add_exception_handler(BackupNotFound, _handler(404, "backup not found: "))

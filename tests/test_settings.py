@@ -513,6 +513,7 @@ def test_every_authenticated_route_has_a_valid_category(env):
     assert len(paths) > 100
     for path in paths:
         assert category(path) in {
+            "files",
             "vms",
             "storage",
             "network",

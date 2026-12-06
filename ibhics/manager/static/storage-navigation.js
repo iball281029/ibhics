@@ -3,7 +3,7 @@
   const tabs = [...document.querySelectorAll('[data-storage-tab]')];
   function sync() {
     const parts = location.hash.slice(1).split('/');
-    const name = ['local', 'iso'].includes(parts[1]) ? parts[1] : 'virtual';
+    const name = ['local', 'iso', 'shares'].includes(parts[1]) ? parts[1] : 'virtual';
     tabs.forEach((tab) => {
       const selected = tab.dataset.storageTab === name;
       tab.setAttribute('aria-selected', String(selected));
@@ -12,6 +12,7 @@
     document.querySelectorAll('[data-storage-panel]').forEach((panel) => {
       panel.hidden = panel.dataset.storagePanel !== name;
     });
+    if (parts[0] === 'storage' && name === 'shares') window.FileSharesUI?.render();
     if (parts[0] === 'storage' && name === 'virtual') {
       window.VirtualStorageUI.selectTab(parts[2] || 'overview');
     }
