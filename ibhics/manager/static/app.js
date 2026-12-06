@@ -2349,9 +2349,6 @@ handlers["migrate-dialog"] = async (f, ctx) => {
 async function renderVirtualStorage() {
   if (window.VirtualStorageUI) {
     await window.VirtualStorageUI.render();
-    const box = $("#virtual-storage-status");
-    if (box) box.insertAdjacentHTML("beforeend", (state.cacheHealth?.caches || [])
-      .filter((c) => c.kind === "virtual").map((c) => `<div class="hint"><b>${esc(nodeLabel(c.node))}</b> ${cacheHealthBadge(c)}</div>`).join(""));
     return;
   }
   const box = $("#virtual-storage-status");
@@ -2971,8 +2968,15 @@ handlers["net-dialog"] = async (f) => {
   await refresh("network");
 };
 
+// Virtual Storage cache health per node, drawn by virtual-storage.js on each refresh.
+window.cacheHealthHTML = () => {
+  const caches = (state.cacheHealth?.caches || []).filter((c) => c.kind === "virtual");
+  return caches.length ? `<div class="vs-cache-health">${caches.map((c) => `<div class="hint"><b>${esc(nodeLabel(c.node))}</b> ${cacheHealthBadge(c)}</div>`).join("")}</div>` : "";
+};
 function cacheHealthBadge(c) {
-  const stale = c.error || !c.checked_at || Date.now() / 1000 - c.checked_at > 120 || c.probe_errors?.length;
+  // A node without smartctl still reports LVM/DRBD health: that alone is not a warning.
+  const probes = (c.probe_errors || []).filter((e) => !/^SMART unavailable/.test(e));
+  const stale = c.error || !c.checked_at || Date.now() / 1000 - c.checked_at > 120 || probes.length;
   const label = c.bypassed ? "Bypassed (running on HDD)" : c.state === "failed" ? "Failed" : c.state === "degraded" || stale ? "Warning" : "Healthy";
   const tone = c.bypassed || label === "Warning" ? "warning" : label === "Failed" ? "offline" : "online";
   const message = [c.message, stale ? "Health telemetry unavailable or stale. Check the node agent and SSD." : ""].filter(Boolean).join(" ");
@@ -3658,7 +3662,7 @@ function renderClusterBalance() {
     <div class="cl-balance-controls"><label>Mode ${segments("mode", ["off", "suggest", "auto"])}</label><label>Sensitivity ${segments("sensitivity", ["low", "medium", "high"])}</label></div>
     <p class="hint">Sensitivity: Low 30 · Medium 20 · High 12 percentage points. Memory shows running VMs’ reserved RAM.</p>
     <div class="cl-ha-list">${Object.entries(data.nodes).map(([node, load]) => `<article class="cl-balance-node"><b>${esc(nodeLabel(node))}</b><small>CPU ${Math.round(load.cpu)}% · Memory ${Math.round(load.mem)}% · ${load.samples} samples</small><div class="cl-balance-bar" role="meter" aria-label="${esc(nodeLabel(node))} load" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(100, load.load))}"><i style="width:${Math.max(0, Math.min(100, load.load))}%"></i></div></article>`).join("") || '<p class="hint">Waiting for load samples.</p>'}</div>
-    <article class="cl-balance-rec"><b>${rec ? `${esc(rec.vm)} · ${esc(nodeLabel(rec.from))} → ${esc(nodeLabel(rec.to))}` : "Current balance"}</b><p>${esc(rec?.reason || data.reason)}</p>${rec && canManage("replication") ? `<button type="button" class="primary" data-balance-apply="${esc(rec.id)}">Apply</button>` : ""}</article>
+    <article class="cl-balance-rec"><b>${rec ? `${esc(rec.vm)} · ${esc(nodeLabel(rec.from))} → ${esc(nodeLabel(rec.to))}` : "Current balance"}</b><p>${esc(Object.keys(data.nodes).reduce((t, n) => t.split(n).join(nodeLabel(n)), rec?.reason || data.reason))}</p>${rec && canManage("replication") ? `<button type="button" class="primary" data-balance-apply="${esc(rec.id)}">Apply</button>` : ""}</article>
     <h3>Keep apart</h3><div class="cl-balance-rules">${settings.keep_apart.map((r) => `<article><b>${esc(r.name)}</b><span>${r.vms.map((uuid) => esc(state.vms.find((v) => v.uuid === uuid)?.name || uuid)).join(", ")}</span>${manage ? `<button type="button" class="small danger" data-balance-delete="${esc(r.id)}">Delete</button>` : ""}</article>`).join("") || '<p class="hint">No rules yet.</p>'}</div>
     ${manage ? `<details class="cl-balance-add"><summary>Add rule</summary><form id="balance-rule-form"><label>Rule name<input name="name" maxlength="80" required></label><fieldset><legend>Choose at least two VMs</legend><div class="cl-ha-list">${clusterHAVMs().map((v) => `<label class="cl-ha-vm"><input type="checkbox" name="vm" value="${esc(v.uuid)}"><i></i><span>${esc(v.name)}</span></label>`).join("")}</div></fieldset><button type="submit">Add keep-apart rule</button></form></details>` : ""}
     <h3>Recent moves</h3><div class="cl-balance-events">${data.events.map((event) => `<p><time>${esc(when(event.at))}</time> · ${esc(event.vm)} · ${esc(nodeLabel(event.from))} → ${esc(nodeLabel(event.to))} · ${event.ok ? "Done" : esc(event.error || "Failed")}</p>`).join("") || '<p class="hint">No balance moves yet.</p>'}</div>`;
