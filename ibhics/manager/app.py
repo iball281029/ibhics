@@ -25,7 +25,6 @@ from fastapi import (
     WebSocket,
     status,
 )
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -56,7 +55,7 @@ from .balancer import LoadBalancer
 from .cluster_storage import group_pools, storage_identity
 from .deploys import Deploy, DeployManager, DeployPlacementError
 from .edge import EdgeManager
-from .errors import install_cluster_errors, install_driver_errors
+from .errors import install_cluster_errors, install_driver_errors, validation_error
 from .imports import ImportManager, upload_path
 from .migrations import MigrationManager
 from .permissions import category
@@ -239,7 +238,7 @@ SELF_ROUTES = {
 def required_role(method: str, route: str) -> Role:
     if (method, route) in ADMIN_ROUTES:
         return Role.ADMIN
-    if method in ("GET", "HEAD") or route in SELF_ROUTES:
+    if method in ("GET", "HEAD") or route in SELF_ROUTES or route == f"{API}/assistant/explain":
         return Role.VIEWER
     return Role.OPERATOR
 
@@ -513,6 +512,7 @@ def create_app(
             # Chat consumes a paid allowance but only reads infrastructure context.
             changes = request.method not in ("GET", "HEAD", "OPTIONS") and route not in {
                 f"{API}/assistant/chat",
+                f"{API}/assistant/explain",
                 f"{API}/assistant/plan",
                 f"{API}/assistant/review",
             }
@@ -1936,14 +1936,28 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def source_test_validation(request: Request, exc: RequestValidationError):
+        from .fixes import explain
+
         if request.url.path.startswith(f"{API}/migrate/sources/") and request.url.path.endswith(
             "/test"
         ):
             # Pydantic's default errors include the rejected password or entire input body.
-            return JSONResponse(status_code=422, content={"detail": "Invalid source test input"})
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": "Invalid source test input",
+                    "help": explain("Invalid source test input", 422),
+                },
+            )
         if request.url.path.startswith((f"{API}/auth/", f"{API}/users", f"{API}/settings")):
-            return JSONResponse(status_code=422, content={"detail": "Invalid request fields"})
-        return await request_validation_exception_handler(request, exc)
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": "Invalid request fields",
+                    "help": explain("Invalid request fields", 422),
+                },
+            )
+        return await validation_error(request, exc)
 
     @api.post("/migrate/sources/test", response_model=SourceTestOut)
     def test_unsaved_source(body: SourceIn) -> dict:

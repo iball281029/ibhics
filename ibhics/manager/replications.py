@@ -163,7 +163,9 @@ class ReplicationManager:
                 if job.last_sync
                 else None
             )
-            return data
+            from .fixes import with_help
+
+            return with_help(data)
 
     def jobs(self):
         with self._lock:

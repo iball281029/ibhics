@@ -466,7 +466,19 @@ class CloneIn(BaseModel):
         )
 
 
-class DeployOut(BaseModel):
+class FailedJobOut(BaseModel):
+    help: dict | None = None
+
+    @model_validator(mode="after")
+    def explain_failure(self) -> Self:
+        from .fixes import explain
+
+        if self.state == "failed":
+            self.help = explain(self.error or "Task failed")
+        return self
+
+
+class DeployOut(FailedJobOut):
     source_node: str
     id: str
     vm: str  # the new VM's name
@@ -499,7 +511,7 @@ class MigrateRequest(BaseModel):
     disks: list[DiskMoveIn] | None = Field(default=None, max_length=64)
 
 
-class MigrationOut(BaseModel):
+class MigrationOut(FailedJobOut):
     reason: str | None = None
     id: str
     vm: str
@@ -834,7 +846,7 @@ class PolicyOut(PolicyIn):
     created: str | None = None
 
 
-class JobOut(BaseModel):
+class JobOut(FailedJobOut):
     entity_type: Literal["vm", "container"] = "vm"
     id: str
     kind: str
@@ -1100,7 +1112,7 @@ class ImportRequest(BaseModel):
     )
 
 
-class ImportJobOut(BaseModel):
+class ImportJobOut(FailedJobOut):
     warnings: list[str] = Field(default_factory=list)
 
     nics: list[NicTarget] | None = Field(default=None, max_length=16)
