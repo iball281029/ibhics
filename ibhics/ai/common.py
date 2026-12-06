@@ -15,8 +15,12 @@ KNOWLEDGE = {
         "Container schedule. Containers also has Backup and Schedule shortcuts. "
         "A running container requires explicit permission to stop temporarily "
         "during filesystem backup, then restarts. Restore creates a new stopped container "
-        "with a new MAC; review static IP addresses before starting it. Container live "
-        "migration is not available in this version. "
+        "with a new MAC; review static IP addresses before starting it. Migrate moves a "
+        "container on shared storage to another node: Live tries to keep memory (CRIU) and "
+        "falls back to a short stop and restart if a checkpoint is not possible; Offline "
+        "stops it first and needs Allow a temporary stop. Only one node owns a container "
+        "at a time; Recover migration finishes an interrupted handover. Container HA "
+        "restarts a protected container on another node if its node fails. "
     ),
     "backup": (
         "Data protection contains Restore points, Schedules, Snapshots, Repositories and "
