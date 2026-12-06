@@ -983,7 +983,8 @@ async function refresh(page, auto = false) {
   if (page === "storage") { await load("pools", "vms", "isos");
     try { state.cacheHealth = await api("/storage/cache-health"); }
     catch (err) { state.cacheHealth = { caches: [], error: err.message }; }
-    renderPools(); renderIsos(); await renderVirtualStorage(); }
+    renderPools(); renderIsos(); await renderVirtualStorage();
+    if (location.hash.startsWith("#storage/shares")) await window.FileSharesUI?.render(); }
   if (page === "network") { await load("vms", "containers", "networks", "edge", "groups", "guests", "stats"); renderNetworks(); renderEdge(); await renderTopology(); window.Network3D?.update(); }
   if (page === "cluster") { await load("vms", "summaries", "pools"); renderCluster(); }
   if (page === "node") { await load("vms", "pools"); await renderNodeDetail(auto); }

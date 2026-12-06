@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="backup.css">
 <link rel="stylesheet" href="light-theme.css">
 <link rel="stylesheet" href="assistant.css">
+<link rel="stylesheet" href="fileshares.css">
 </head>
 <body class="command-workspace spatial-workspace">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -293,6 +294,7 @@
         <button id="storage-tab-virtual" role="tab" aria-selected="true" aria-controls="storage-panel-virtual" data-storage-tab="virtual">Virtual Storage</button>
         <button id="storage-tab-local" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-local" data-storage-tab="local">Local &amp; External</button>
         <button id="storage-tab-iso" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-iso" data-storage-tab="iso">ISO Library</button>
+        <button id="storage-tab-shares" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-shares" data-storage-tab="shares">File shares</button>
       </nav>
       <section class="sheet vs-command" id="storage-panel-virtual" data-storage-panel="virtual" role="tabpanel" aria-labelledby="storage-tab-virtual">
         <div class="page-head"><h1>Virtual Storage</h1><span class="sub">Two data replicas + Arbiter</span><span class="spacer"></span><a class="btn small" href="#cluster">Manage cluster</a><button id="vs-prepare" class="admin-only" disabled>Prepare storage</button><button id="vs-create" class="primary admin-only" disabled>+ Add Virtual Storage</button></div>
@@ -313,6 +315,10 @@
           <thead><tr><th>Pool</th><th>Scope / nodes</th><th>Type</th><th>Source</th><th style="min-width:220px">Usage</th><th></th></tr></thead>
           <tbody id="pools"></tbody>
         </table></div>
+      </section>
+      <section class="sheet vs-command" id="storage-panel-shares" data-storage-panel="shares" role="tabpanel" aria-labelledby="storage-tab-shares" hidden>
+        <div class="page-head"><h1>File shares</h1><span class="sub">SMB &amp; NFS · folders for your users</span><span class="spacer"></span><button id="fs-users" hidden>Share users</button><button id="fs-new" class="primary" hidden>+ New share</button></div>
+        <p id="fs-status" role="status"></p><div id="fileshares-list" class="fs-grid"></div>
       </section>
       <section class="sheet vs-command storage-collection storage-panels" id="storage-panel-iso" data-storage-panel="iso" role="tabpanel" aria-labelledby="storage-tab-iso" hidden>
         <div class="page-head">
@@ -1981,7 +1987,18 @@
 <script src="assistant-operations.js"></script>
 <script src="assistant.js"></script>
 <script src="alerts.js"></script>
+
+<dialog id="fileshare-dialog" class="fs-dialog"><form id="fileshare-form">
+  <h2>File share</h2><p id="fs-step-title"></p>
+  <fieldset data-fs-step="0"><label>Name<input name="name" pattern="[a-z][a-z0-9-]{0,30}" maxlength="31" required placeholder="team-documents"></label><label>Storage<select name="pool" required></select></label><label>Description<textarea name="description" maxlength="500"></textarea></label><label>Soft limit (GiB, optional)<input name="soft_limit_gb" type="number" min="0.01" max="1048576" step="any"></label></fieldset>
+  <fieldset data-fs-step="1" hidden disabled><label class="inline"><input name="smb" type="checkbox" checked> SMB · Windows and Mac</label><div id="fs-user-options"></div><label class="inline"><input name="nfs" type="checkbox"> NFS · Linux</label><label>Allowed NFS networks (CIDR)<textarea name="nfs_clients" placeholder="192.168.1.0/24"></textarea></label><label class="inline"><input name="allow_any" type="checkbox"> Allow all networks (administrator)</label><label class="inline"><input name="read_only" type="checkbox"> Read only</label></fieldset>
+  <fieldset data-fs-step="2" hidden disabled><pre id="fs-review"></pre><p class="hint">SMB credentials are separate from console accounts. Soft limits warn at 90% and 100%; they do not block writes. Local shares stay on their node.</p></fieldset>
+  <p id="fs-wizard-error" role="alert"></p><footer><button type="button" data-fs-close>Cancel</button><button type="button" id="fs-back">Back</button><button type="button" id="fs-next" class="primary">Next</button><button type="submit" id="fs-save" class="primary" hidden>Save share</button></footer>
+</form></dialog>
+<dialog id="share-users-dialog" class="fs-dialog"><h2>Share users</h2><p class="hint">Separate from console accounts. All compute nodes must be reachable when changing credentials.</p><div id="fs-users-list"></div><form id="share-user-form"><label>Name<input name="name" pattern="[a-z][a-z0-9-]{0,26}" maxlength="27" required autocomplete="off"></label><label>Password<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label><footer><button type="button" data-fs-close>Close</button><button type="submit" class="primary">Save user</button></footer></form></dialog>
+
 <script src="virtual-storage.js"></script>
+<script src="fileshares.js"></script>
 <script src="storage-navigation.js"></script>
 <script src="spatial.js"></script>
 <script src="fabric.js"></script>

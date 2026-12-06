@@ -3,6 +3,24 @@
 LEVELS = {"info", "warning", "critical"}
 
 CATALOG = {
+    "files.soft_limit_near": {
+        "id": "files.soft_limit_near",
+        "category": "Storage",
+        "level": "warning",
+        "description": "File share reached 90% of its soft limit",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
+    "files.soft_limit_exceeded": {
+        "id": "files.soft_limit_exceeded",
+        "category": "Storage",
+        "level": "critical",
+        "description": "File share reached 100% of its soft limit",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
     "storage.cache_degraded": {
         "id": "storage.cache_degraded",
         "category": "Storage",

@@ -3,6 +3,7 @@
 CATEGORIES = {
     "vms": "VMs",
     "storage": "Storage",
+    "files": "File shares",
     "network": "Network / Firewall",
     "backup": "Backup",
     "replication": "Replication / Migrate",
@@ -26,6 +27,8 @@ def category(route: str) -> str:
         return "updates"
     if path.startswith(("users", "roles", "audit", "security", "approvals")):
         return "users"
+    if path.startswith(("shares", "share-users")):
+        return "files"
     if path.startswith(("backup",)) or "/backup" in path or "/restore" in path:
         return "backup"
     if path.startswith(("migrate", "migrations", "deploys", "p2v")) or "/migrate" in path:

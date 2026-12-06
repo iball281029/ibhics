@@ -20,6 +20,12 @@ API = "/api/v1"
 
 # (method, route template) -> (category, action). Templates are FastAPI route paths.
 ACTIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("POST", "/shares"): ("File shares", "Create share"),
+    ("PATCH", "/shares/{name}"): ("File shares", "Edit share"),
+    ("DELETE", "/shares/{name}"): ("File shares", "Remove share"),
+    ("POST", "/share-users"): ("File shares", "Create share user"),
+    ("POST", "/share-users/{name}/password"): ("File shares", "Change share password"),
+    ("DELETE", "/share-users/{name}"): ("File shares", "Remove share user"),
     ("POST", "/vms"): ("VM", "Create VM"),
     ("PATCH", "/vms/{uuid}"): ("VM", "Edit VM settings"),
     ("DELETE", "/vms/{uuid}"): ("VM", "Delete VM"),

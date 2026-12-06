@@ -92,6 +92,23 @@ class RemoteDriver(HypervisorDriver):
     def __init__(self, client: AgentClient) -> None:
         self._client = client
 
+    def fileshares(self, action: str, scope: str, body: dict | None = None):
+        if action not in {"list", "usage", "apply", "users-apply"} or scope not in {
+            "local",
+            "virtualstorage",
+        }:
+            raise ValueError("unknown file service operation")
+        path = f"/fileshares/{scope}" + ("" if action == "list" else f"/{action}")
+        response = self._client.request(
+            "GET" if action in {"list", "usage"} else "POST",
+            path,
+            **({} if body is None else {"json": body}),
+            timeout=120,
+        )
+        if response.status_code in (400, 409, 422, 503):
+            raise ValueError(response.json().get("detail", "file service unavailable"))
+        return self._ok(response).json()
+
     def cache_guard_status(self) -> dict:
         response = self._client.request("GET", "/cache-guard")
         if response.status_code == 404:
