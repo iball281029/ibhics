@@ -204,7 +204,12 @@ def register(api: APIRouter, cluster, storage_controller, *, service=None, notif
 
     @api.get("/share-users")
     def users():
-        return rows()[1]
+        # One row per user: every node keeps a local replica of the same account.
+        seen = {}
+        for u in rows()[1]:
+            if u["name"] not in seen or u["scope"] == "virtualstorage":
+                seen[u["name"]] = u
+        return list(seen.values())
 
     def user_target():
         active = virtual()
@@ -240,7 +245,8 @@ def register(api: APIRouter, cluster, storage_controller, *, service=None, notif
 
     @api.post("/share-users", status_code=201)
     def create_user(body: UserIn):
-        if any(u["name"] == body.name for u in rows()[1]):
+        _, authoritative = user_target()
+        if any(u["name"] == body.name and u["scope"] == authoritative for u in rows()[1]):
             raise HTTPException(409, "share user already exists; use change password")
         return put_user(body)
 

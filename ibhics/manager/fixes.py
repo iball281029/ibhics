@@ -20,6 +20,18 @@ class Rule:
 
 RULES = (
     Rule(
+        "samba_missing",
+        "Samba (?:is )?unavailable|apt install samba",
+        "Node ยังไม่มี Samba สำหรับ File shares",
+        "ทุก node ที่อาจถือ Virtual Storage ต้องติดตั้ง Samba",
+        (
+            "บน node ที่ระบุ รัน: apt install samba",
+            "กลับมาที่ Storage > File shares แล้วลองใหม่",
+        ),
+        "#storage",
+        "Samba unavailable on n2; run: apt install samba",
+    ),
+    Rule(
         "pci_passthrough",
         "PCI passthrough|VM uses a passthrough device|no matching ready passthrough",
         "อุปกรณ์ GPU / PCI ยังใช้งานไม่ได้",

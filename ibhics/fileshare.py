@@ -198,6 +198,12 @@ class FileShares:
         ).returncode:
             raise ValueError("Samba is unavailable on this node; run: apt install samba")
 
+    def _passdb(self):
+        out = self.command(
+            ["testparm", "-s", "--parameter-name=passdb backend"], check=False
+        ).stdout.strip()
+        return out.split()[0] if out else "tdbsam"
+
     def apply_users(self, users):
         if not users:
             return
@@ -244,7 +250,10 @@ class FileShares:
                 f"{account}:{uid}:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX:"
                 f"{entry['nt_hash']}:[U          ]:LCT-00000000:\n"
             )
-            self.command(["pdbedit", "-i", "smbpasswd:/dev/stdin"], input=record)
+            # -i alone only reads from that backend; -e writes into Samba's own passdb.
+            self.command(
+                ["pdbedit", "-i", "smbpasswd:/dev/stdin", "-e", self._passdb()], input=record
+            )
 
     def _combined(self, scope, state):
         other = "local" if scope == "virtualstorage" else "virtualstorage"
