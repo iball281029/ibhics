@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import shutil
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -35,7 +37,13 @@ class Leadership:
         node: str,
         address: str,
         clock: Callable[[], float] = time.time,
+        require_shared: bool | None = None,
     ) -> None:
+        self.require_shared = (
+            bool(os.environ.get("IBHICS_SHARED_STATE"))
+            if require_shared is None
+            else require_shared
+        )
         self.shared = Path(shared)
         self.node = node
         self.address = address
@@ -45,9 +53,39 @@ class Leadership:
         if inherited and inherited.isdigit():
             self.fd = int(inherited)  # re-exec'd after winning: the lock came along
 
+    def on_shared_mount(self) -> bool:
+        path = self.shared
+        while not path.exists() and path != path.parent:
+            path = path.parent
+        try:
+            result = subprocess.run(
+                ["findmnt", "-T", str(path), "-n", "-o", "FSTYPE"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if result.returncode == 0:
+                return (
+                    result.stdout.strip()
+                    .lower()
+                    .startswith(("nfs", "ceph", "glusterfs", "fuse.glusterfs"))
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        # A separate device alone could be a local disk. Without a filesystem
+        # identity we cannot safely use it as the cluster's election lock.
+        return False
+
     @property
     def available(self) -> bool:
         try:
+            if self.require_shared and not self.on_shared_mount():
+                logging.getLogger(__name__).warning(
+                    "Shared state %s is not on a verified shared mount; remaining standby",
+                    self.shared,
+                )
+                return False
             if not self.shared.is_dir() and self.shared.parent.is_dir():
                 self.shared.mkdir(mode=0o700)  # first use, on a mounted share
             return self.shared.is_dir() and os.access(self.shared, os.W_OK)
@@ -55,6 +93,8 @@ class Leadership:
             return False
 
     def try_acquire(self) -> bool:
+        if self.require_shared and not self.available:
+            return False
         if self.fd is not None:
             return True
         self.shared.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -188,7 +228,9 @@ class Replicator(threading.Thread):
 
     def step(self) -> None:
         if not self.leader.available:
-            return  # shared storage away: keep running on local state
+            if self.leader.require_shared:
+                self.on_replaced()
+            return
         if not self.leader.still_leader():
             self.on_replaced()
             return

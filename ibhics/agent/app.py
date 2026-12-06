@@ -56,6 +56,7 @@ from ..manager.schemas import (
     VMEditIn,
     VMOut,
 )
+from ..storage_acl import ACLUpdateIn, GatewayACLIn, node_acl
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
 from ..storage_node import NodeProvisionIn, provision
 
@@ -296,6 +297,32 @@ def create_agent_app(
         )
 
     if role == NodeRole.COMPUTE:
+
+        @api.post("/virtual-storage/client-acl")
+        def storage_client_acl(body: GatewayACLIn) -> dict:
+            return node_acl(body)
+
+        @api.post("/virtual-storage/clients")
+        def storage_clients(body: ACLUpdateIn) -> dict:
+            from types import SimpleNamespace
+
+            from ..cluster.remote import AgentClient
+            from ..storage_cluster import StorageController
+
+            controller = StorageController(None, storage_root.with_name("virtual-storage-runtime"))
+            nodes = [
+                SimpleNamespace(
+                    name=n.name,
+                    local=n.name == name,
+                    client=AgentClient(n.address, n.token or token),
+                )
+                for n in body.nodes
+            ]
+            try:
+                return controller.update_clients(body.name, body.address, body.remove, nodes=nodes)
+            finally:
+                for node in nodes:
+                    node.client._http.close()
 
         @api.get("/virtual-storage/manager-status")
         def storage_manager_status() -> dict:

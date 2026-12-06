@@ -17,11 +17,12 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 from ..cluster import Cluster, Member, NodeRole
-from ..hypervisor import InvalidState, VMState
+from ..hypervisor import InvalidState, PoolInfo, VMState
 from .events import publish
 from .migrations import MigrationManager, _shared
 
@@ -61,20 +62,49 @@ class HighAvailability:
         if enabled:
             pools = {p.name: p for p in member.driver.list_pools()}
             others = [m for m in self._computes() if m.name != member.name]
-            for disk in vm.spec.disks:
-                if not others or not all(
-                    _shared(pools.get(disk.pool), self._pool(o, disk.pool)) for o in others
-                ):
-                    raise InvalidState(
-                        f"{vm.spec.name}: disk in {disk.pool!r} is not on storage shared with "
-                        "the other compute nodes, so it cannot restart elsewhere"
-                    )
+            shared_target = False
+            for other in others:
+                if not self._cluster.is_healthy(other):
+                    continue
+                try:
+                    if all(
+                        self._shared_pool(pools.get(d.pool), self._pool(other, d.pool))
+                        for d in vm.spec.disks
+                    ):
+                        shared_target = True
+                        break
+                except Exception:
+                    continue
+            if not shared_target:
+                raise InvalidState(
+                    f"{vm.spec.name}: disks are not on storage shared with another compute node"
+                )
         with self._lock:
             (self.enabled.add if enabled else self.enabled.discard)(uuid)
             if not enabled:
                 self.records.pop(uuid, None)
             self._save()
         self._event("enable" if enabled else "disable", vm.spec.name, member.name)
+
+    @staticmethod
+    def _shared_pool(source, target):
+        return bool(source and target and target.active and _shared(source, target))
+
+    def _eligible(self, member, record):
+        if member.maintenance or not self._cluster.is_healthy(member):
+            return False
+        try:
+            if "pools" not in record or "networks" not in record:
+                return False  # wait for a complete source snapshot
+            pools = {p.name: p for p in member.driver.list_pools()}
+            if not all(
+                self._shared_pool(PoolInfo(**p), pools.get(p["name"])) for p in record["pools"]
+            ):
+                return False
+            networks = {n.name for n in member.driver.list_networks() if n.active}
+            return set(record["networks"]) <= networks
+        except Exception:
+            return False
 
     @staticmethod
     def _pool(member: Member, name: str):
@@ -120,6 +150,9 @@ class HighAvailability:
                 if moved and moved["to"] != member.name:
                     continue  # the stale copy on the old node; _reconcile handles it
                 record = self.records.setdefault(vm.uuid, {})
+                if record.get("uncertain_start") not in (None, member.name):
+                    continue
+                record.pop("uncertain_start", None)
                 record.update(node=member.name, name=vm.spec.name)
                 record["running"] = vm.state in (VMState.RUNNING, VMState.PAUSED)
                 if now - self._refreshed.get(vm.uuid, -1e9) >= REFRESH_S:
@@ -138,9 +171,13 @@ class HighAvailability:
                             ]
                         else:
                             hostdevs = []
+                        source_pools = {p.name: p for p in member.driver.list_pools()}
+                        pools = [asdict(source_pools[d.pool]) for d in vm.spec.disks]
                         definition = member.driver.vm_definition(vm.uuid)
                         files = member.driver.migration_files(vm.uuid)
                         record.update(
+                            pools=pools,
+                            networks=[n.network for n in vm.spec.nics],
                             hostdevs=hostdevs,
                             definition=definition,
                             files={p: base64.b64encode(d).decode() for p, d in files.items()},
@@ -179,7 +216,7 @@ class HighAvailability:
             node = next((m for m in self._computes() if m.name == record["node"]), None)
             if node is None or self._down_for(node) <= self._grace:
                 continue
-            if uuid in seen or now < self._retry.get(uuid, 0):
+            if record.get("uncertain_start") or uuid in seen or now < self._retry.get(uuid, 0):
                 continue
             self._restart_one(uuid, record, node)
 
@@ -202,70 +239,67 @@ class HighAvailability:
         files = {p: base64.b64decode(d) for p, d in record.get("files", {}).items()}
         memory = _memory_mb(definition)
         targets = sorted(
-            (m for m in self._cluster.compute_members() if m.name != failed.name),
-            key=lambda m: -_free(m),
+            (
+                m
+                for m in self._cluster.compute_members()
+                if m.name != failed.name and self._eligible(m, record) and _free(m) >= memory
+            ),
+            key=lambda m: (bool(self.avoid and self.avoid(uuid, m.name)), -_free(m)),
         )
-        if not targets or _free(targets[0]) < memory:
+        if not targets:
             self._retry[uuid] = self._clock() + RETRY_S
-            self._event("restart", name, failed.name, "no other node has enough free memory")
+            self._event(
+                "restart",
+                name,
+                failed.name,
+                "no eligible node has enough free memory, shared storage and VM networks",
+            )
             return
-        preferred = [
-            m
-            for m in targets
-            if _free(m) >= memory and (self.avoid is None or not self.avoid(uuid, m.name))
-        ]
-        target = preferred[0] if preferred else targets[0]
-        if record.get("hostdevs"):
-            from .pci_ha import remap_definition
+        for target in targets:
+            staged, defined = [], False
+            try:
+                definition = record["definition"]
+                if record.get("hostdevs"):
+                    from .pci_ha import remap_definition
 
-            matched = False
-            reasons = []
-            for candidate in preferred + [
-                m for m in targets if m not in preferred and _free(m) >= memory
-            ]:
-                try:
                     definition = remap_definition(
-                        record["definition"], record["hostdevs"], candidate.driver.pci_inventory()
+                        definition, record["hostdevs"], target.driver.pci_inventory()
                     )
-                    target, matched = candidate, True
-                    break
-                except Exception as exc:
-                    reasons.append(f"{candidate.name}: {exc}")
-            if not matched:
+                staged = target.driver.stage_migration_files(files) if files else []
+                target.driver.define_vm(definition)
+                defined = True
+                target.driver.start_vm(uuid)
+            except Exception as exc:
+                safe_to_retry = True
+                if defined:
+                    try:
+                        # A timed-out start may have succeeded. Never forget a running
+                        # VM or attempt a second destination when its state is unknown.
+                        vm = target.driver.get_vm(uuid)
+                        if vm.state != VMState.STOPPED:
+                            safe_to_retry = False
+                        else:
+                            target.driver.forget_vm(uuid)
+                    except Exception:
+                        safe_to_retry = False
+                elif staged:
+                    try:
+                        target.driver.remove_migration_files(staged)
+                    except Exception:
+                        pass
                 self._retry[uuid] = self._clock() + RETRY_S
-                self._event(
-                    "restart",
-                    name,
-                    failed.name,
-                    "no matching ready passthrough device; " + "; ".join(reasons),
-                )
-                return
-        staged, defined = [], False
-        try:
-            staged = target.driver.stage_migration_files(files) if files else []
-            target.driver.define_vm(definition)
-            defined = True
-            target.driver.start_vm(uuid)
-        except Exception as exc:
-            if defined:
-                try:
-                    target.driver.forget_vm(uuid)
-                except Exception:
-                    pass
-            elif staged:
-                try:
-                    target.driver.remove_migration_files(staged)
-                except Exception:
-                    pass
-            self._retry[uuid] = self._clock() + RETRY_S
-            reason = str(exc) or type(exc).__name__
-            if "lock" in reason.lower():
-                reason = f"disk still in use by {failed.name}; waiting ({reason})"
-            self._event("restart", name, target.name, reason)
+                reason = str(exc) or type(exc).__name__
+                if "lock" in reason.lower():
+                    reason = f"disk still in use by {failed.name}; waiting ({reason})"
+                self._event("restart", name, target.name, reason)
+                if not safe_to_retry:
+                    record["uncertain_start"] = target.name
+                    return
+                continue
+            self.moved[uuid] = {"from": failed.name, "to": target.name, "name": name}
+            record["node"] = target.name
+            self._event("restart", name, target.name, None, f"restarted after {failed.name} failed")
             return
-        self.moved[uuid] = {"from": failed.name, "to": target.name, "name": name}
-        record["node"] = target.name
-        self._event("restart", name, target.name, None, f"restarted after {failed.name} failed")
 
     # Status
 

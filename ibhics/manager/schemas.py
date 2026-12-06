@@ -565,6 +565,7 @@ class NodeJoin(BaseModel):
 
 
 class MemberOut(BaseModel):
+    storage: dict | None = None
     name: str
     display_name: str = ""
     role: NodeRole
