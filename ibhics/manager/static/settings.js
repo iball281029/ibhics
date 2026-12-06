@@ -252,7 +252,7 @@ async function renderNotificationConfig() {
   renderEventPreferences(config.catalog, config.preferences);
 
 }
-$("#notification-config").addEventListener("input", e => { e.currentTarget.dataset.dirty = "true"; });
+for (const event of ["input", "change"]) $("#notification-config").addEventListener(event, e => { e.currentTarget.dataset.dirty = "true"; });
 settingsForm("#notification-config", async (f, form) => {
   const body = Object.fromEntries(["host", "security", "username", "from", "summary_at"].map(k => [k, f.get(k)]));
   Object.assign(body, {port:Number(f.get("port")), recipients:f.get("recipients").split(/[,;\s]+/).filter(Boolean), preferences:eventPreferences(), daily_summary:f.has("daily_summary")});
@@ -271,17 +271,28 @@ settingsForm("#notification-config", async (f, form) => {
   form.elements.password.value = "";
   form.elements.clear_password.checked = false;
   delete form.dataset.dirty;
+  $("#notification-result").classList.remove("bp-alert");
   $("#notification-result").textContent = "Settings saved";
   await renderNotificationConfig();
 });
 $("#notification-test").onclick = async e => {
+  const output = $("#notification-result");
+  output.classList.remove("bp-alert");
+  if ($("#notification-config").dataset.dirty) {
+    output.classList.add("bp-alert");
+    output.textContent = "Save notification settings before testing.";
+    return;
+  }
   e.target.disabled = true;
-  $("#notification-result").textContent = "Sending with saved settings…";
+  output.textContent = "Sending with saved settings…";
   try {
     const result = await post("/settings/notifications/test");
-    $("#notification-result").textContent = result.message;
-  } catch (err) { $("#notification-result").textContent = err.message; }
-  finally { e.target.disabled = false; }
+    output.classList.toggle("bp-alert", result.ok !== true);
+    output.textContent = result.message;
+  } catch (err) {
+    output.classList.add("bp-alert");
+    output.textContent = err.message;
+  } finally { e.target.disabled = false; }
 };
 
 $("#notification-test-line").onclick = async e => {

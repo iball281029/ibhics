@@ -79,7 +79,7 @@ const isAdmin = () => !state.me || state.me.role === "admin";
 const canManage = (category) => !state.me || state.me.role === "admin" || (state.me.permissions || []).includes(category);
 const canOperate = () => canManage(({storage:"storage",network:"network",backup:"backup",migrate:"replication",cluster:"cluster",node:"cluster"})[currentPage()] || "vms");
 const JOB_KINDS = { verify: "Boot verification", recovery: "Recovery", synthetic_full: "Synthetic full", backup_copy: "Backup copy", archive: "Archive", backup: "Backup", restore: "Restore", snapshot: "Snapshot", "snapshot-restore": "Restore snapshot", "snapshot-delete": "Delete snapshot", rename: "Rename VM", "to-virtio": "Switch to VirtIO", restart: "Restart to apply changes", sysprep: "Generalize (sysprep)",
-  "ct-ha-restart": "Container HA restart",
+  "ct-ha-restart": "Container HA restart", "ct-migrate": "Migrate container", "ct-migrate-recover": "Recover container migration",
   "container-create": "Create container", "container-start": "Start container", "container-stop": "Stop container",
   "container-kill": "Power off container", "container-restart": "Restart container", "container-resize": "Change container",
   "container-delete": "Delete container", "move-disks": "Move disks", "pool-cache": "Pool cache", "ct-move": "Move container", "container-network": "Container network" };
@@ -531,7 +531,7 @@ function allTasks() {
       step: j.step, percent: j.percent, created: j.created, finished: j.finished, error: j.error, log: j.id, id: j.id, result: j.result,
     })),
     ...state.jobs.map((j) => ({
-      kind: JOB_KINDS[j.kind] || "Backup", title: j.vm, sub: j.kind === "rename" ? j.target : j.kind.startsWith("container") ? `container · ${j.target}` : j.kind.startsWith("snapshot") ? `snapshot ${j.target}` : `${j.kind === "restore" ? "from" : "to"} ${j.target}`,
+      kind: JOB_KINDS[j.kind] || "Backup", title: j.vm, sub: j.kind === "rename" ? j.target : j.kind.startsWith("container") ? `container · ${j.target}` : j.kind.startsWith("ct-") ? `container · ${j.target}` : j.kind.startsWith("snapshot") ? `snapshot ${j.target}` : `${j.kind === "restore" ? "from" : "to"} ${j.target}`,
       state: j.state, step: j.step || "", percent: j.percent ?? null, created: j.created, finished: j.finished, error: j.error, id: j.id, result: j.result,
     })),
     ...state.moves.map((m) => ({
@@ -5559,10 +5559,30 @@ handlers["source-dialog"] = async (f) => {
 // Map the union of source networks, then rebuild each VM's NIC array in NIC order.
 // Replication controls live outside the import-wizard diagnostic test slice.
 // What a running sync is doing, in plain words: amount, speed and time left.
+const replicationPhases = [["prepare", "Preparing CBT"], ["snapshot", "Creating snapshot"], ["changes", "Finding changed areas"], ["copy", "Copying"], ["cleanup", "Cleaning up / saving point"]];
+function replicationPhaseSteps(j) {
+  if (!j.operation || !j.phase) return "";
+  const index = replicationPhases.findIndex(([key]) => key === j.phase);
+  if (index < 0) return "";
+  return `<p>${replicationPhases.map(([key, label], i) => i < index ? `<span>✓ ${label}</span>` : i === index ? `<strong>${label}</strong>` : `<span class="hint">${label}</span>`).join(" → ")}</p>`;
+}
+function replicationPhaseSummary(j) {
+  const labels = {prepare:"prepare", snapshot:"snapshot", changes:"changes", copy:"copy", cleanup:"cleanup"};
+  const times = Object.entries(j.phase_durations || {}).filter(([key]) => labels[key]).map(([key, seconds]) => `${labels[key]} ${Math.round(Number(seconds))}s`);
+  return !j.operation && times.length ? `<p class="hint">Last run: ${times.join(" · ")}</p>` : "";
+}
 function replicationLive(j) {
   if (!j.operation) return j.state === "failed" ? "Failed" : "";
   if (j.operation === "test-failover") return "Preparing an isolated test VM from the last committed replica…";
   if (j.operation === "test-cleanup") return "Removing the isolated test VM…";
+  if (j.phase) {
+    const steps = replicationPhases;
+    const index = steps.findIndex(([key]) => key === j.phase);
+    if (index >= 0) {
+      const seconds = j.phase_started ? Math.max(0, Math.floor((Date.now() - Date.parse(j.phase_started)) / 1000)) : 0;
+      return `${steps[index][1]} · ${seconds}s`;
+    }
+  }
   const verb = j.state === "seeding" ? "Seeding" : j.operation === "sync" ? "Syncing" : j.operation[0].toUpperCase() + j.operation.slice(1);
   if (!j.total_bytes) return `${verb} · preparing the source snapshot…`;
   const gb = (b) => (b / 2 ** 30).toFixed(1);
@@ -5581,7 +5601,7 @@ function renderReplications() {
     const button = (action, label, disabled = false) => `<button class="small operator-only" data-replication-id="${esc(j.id)}" data-replication-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
     const cycles = (j.history || []).filter(h => h.change_tracking).slice().reverse();
     const trackingHistory = cycles.length ? `<details><summary>Sync tracking history</summary>${cycles.map(h => `<p>${esc(when(h.at))} · ${esc(h.change_tracking)}${h.fallback_reason ? ` · ${esc(h.fallback_reason)}` : ""}</p>`).join("")}</details>` : "";
-    return `<article class="mg-panel mg-replica"><h3>${esc(j.name)} <span class="badge ${busy ? "running" : esc(j.state)}">${esc(j.operation || j.state)}</span></h3><p>${esc(j.source)} → ${esc(j.node)} · ${esc(j.change_tracking || j.capability.change_tracking)}</p>${j.fallback_reason ? `<p class="hint">${esc(j.fallback_reason)}</p>` : ""}${trackingHistory}<dl><dt>RPO</dt><dd>${j.rpo_seconds == null ? "Awaiting seed" : `${Math.floor(j.rpo_seconds / 60)}m ${j.rpo_seconds % 60}s`}</dd><dt>Last sync</dt><dd>${j.last_sync ? esc(when(j.last_sync)) : "Never"}</dd><dt>${j.operation ? "Read so far" : "Transferred / changed"}</dt><dd>${j.operation ? (j.total_bytes ? `${(j.done_bytes / 2 ** 30).toFixed(1)} / ${(j.total_bytes / 2 ** 30).toFixed(1)} GB` : "Starting…") : `${(Number(j.bytes_transferred) / 2 ** 30).toFixed(2)} GB / ${Number(j.changed_pct)}%`}</dd><dt>Schedule</dt><dd>${j.schedule.at ? `Daily ${esc(j.schedule.at)}` : `Every ${Number(j.schedule.interval_minutes)} minutes`}</dd></dl><progress max="100" value="${Number(j.percent)}" aria-label="Replication progress"></progress><p role="status" class="${!busy && j.state === "failed" ? "bp-alert" : ""}">${esc(j.operation ? replicationLive(j) : j.error || replicationLive(j))}</p><div class="toolbar">${button("sync", "Sync now", busy || !["new", "idle", "failed"].includes(j.state))}${button("test-failover", "Test failover", busy || !!j.test_vm || !j.last_sync || !["idle", "paused", "failed"].includes(j.state))}${button("test-cleanup", "Clean up test", busy || !j.test_vm)}${button("cutover", "Cutover", busy || !!j.test_vm || !!j.result || !["idle", "failed"].includes(j.state))}${button("pause", j.state === "paused" ? "Resume" : j.stop_requested ? "Stopping…" : "Pause", j.state === "done" || !!j.stop_requested || (busy && j.operation !== "sync"))}${button("delete", "Delete", busy || !!j.test_vm)}</div></article>`;
+    return `<article class="mg-panel mg-replica"><h3>${esc(j.name)} <span class="badge ${busy ? "running" : esc(j.state)}">${esc(j.operation || j.state)}</span></h3><p>${esc(j.source)} → ${esc(j.node)} · ${esc(j.change_tracking || j.capability.change_tracking)}</p>${j.fallback_reason ? `<p class="hint">${esc(j.fallback_reason)}</p>` : ""}${trackingHistory}${replicationPhaseSteps(j)}${replicationPhaseSummary(j)}<dl><dt>RPO</dt><dd>${j.rpo_seconds == null ? "Awaiting seed" : `${Math.floor(j.rpo_seconds / 60)}m ${j.rpo_seconds % 60}s`}</dd><dt>Last sync</dt><dd>${j.last_sync ? esc(when(j.last_sync)) : "Never"}</dd><dt>${j.operation ? "Read so far" : "Transferred / changed"}</dt><dd>${j.operation ? (j.total_bytes ? `${(j.done_bytes / 2 ** 30).toFixed(1)} / ${(j.total_bytes / 2 ** 30).toFixed(1)} GB` : "Starting…") : `${(Number(j.bytes_transferred) / 2 ** 30).toFixed(2)} GB / ${Number(j.changed_pct)}%`}</dd><dt>Schedule</dt><dd>${j.schedule.at ? `Daily ${esc(j.schedule.at)}` : `Every ${Number(j.schedule.interval_minutes)} minutes`}</dd></dl><progress max="100" value="${Number(j.percent)}" aria-label="Replication progress"></progress><p role="status" class="${!busy && j.state === "failed" ? "bp-alert" : ""}">${esc(j.operation ? replicationLive(j) : j.error || replicationLive(j))}</p><div class="toolbar">${button("sync", "Sync now", busy || !["new", "idle", "failed"].includes(j.state))}${button("test-failover", "Test failover", busy || !!j.test_vm || !j.last_sync || !["idle", "paused", "failed"].includes(j.state))}${button("test-cleanup", "Clean up test", busy || !j.test_vm)}${button("cutover", "Cutover", busy || !!j.test_vm || !!j.result || !["idle", "failed"].includes(j.state))}${button("pause", j.state === "paused" ? "Resume" : j.stop_requested ? "Stopping…" : "Pause", j.state === "done" || !!j.stop_requested || (busy && j.operation !== "sync"))}${button("delete", "Delete", busy || !!j.test_vm)}</div></article>`;
   }).join("") : '<p class="hint">No replications yet.</p>';
 }
 // New replication picks its source and VMs inside the wizard; a source already

@@ -20,15 +20,12 @@ from ..hypervisor import InvalidState, PoolNotFound, VMExists
 from ..importer import Source, SourceNotFound, SourceVM
 from ..importer.nics import validate_nics
 from ..importer.resize import ResizeError
+from ..replication.control import CleanupFailed, SyncStopped
 from ..replication.providers import capability
 from ..replication.runtime import ClusterRuntime
 from ..replication.ssh import SourceScratchUnavailable
 from ..replication.store import durable_json
 from .events import publish
-
-
-class SyncStopped(Exception):
-    """The operator paused a running sync."""
 
 
 class ReplicationSourceMissing(ValueError):
@@ -77,6 +74,9 @@ class ReplicationJob:
     done_bytes: int = 0  # read/compared so far in the running sync
     total_bytes: int = 0
     run_started: str | None = None
+    phase: str | None = None
+    phase_started: str | None = None
+    phase_durations: dict = field(default_factory=dict)
     stop_requested: bool = False
     bytes_transferred: int = 0
     changed_pct: float = 0
@@ -324,6 +324,7 @@ class ReplicationManager:
                         if isinstance(
                             exc,
                             (
+                                CleanupFailed,
                                 CBTRequired,
                                 ReplicaMaintenanceRequired,
                                 ReplicationSourceMissing,
@@ -399,6 +400,24 @@ class ReplicationManager:
                 job.percent = round(done * 100 / total, 1) if total else 0
                 job.done_bytes, job.total_bytes = done, total
 
+        def check_stop():
+            if job.stop_requested:
+                raise SyncStopped
+
+        def phase(name, started, durations):
+            with self._lock:
+                for key, elapsed in durations.items():
+                    if key not in job.phase_durations:
+                        logging.getLogger(__name__).info(
+                            "Replication %s phase %s took %.3fs", job.id, key, elapsed
+                        )
+                job.phase, job.phase_started = name, started
+                job.phase_durations = durations
+
+        progress.check_stop = check_stop
+        progress.phase = phase
+        job.phase = job.phase_started = None
+        job.phase_durations = {}
         # The recoverable point precedes the transfer; completion time would
         # understate RPO by the duration of a long seed/sync.
         point_started = self.clock().isoformat()

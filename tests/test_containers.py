@@ -254,3 +254,17 @@ def test_container_network_api():
     one = {"nics": [{"network": "default"}]}
     assert client.put("/api/v1/containers/web/network", json=one).json()["nics"] == []
     assert "container-network" in [j["kind"] for j in client.get("/api/v1/backup/jobs").json()]
+
+
+def test_catalog_hides_curated_releases_the_image_server_dropped():
+    index = "\n".join(
+        [
+            "debian;trixie;amd64;default;1;/x",
+            "alpine;3.23;amd64;default;1;/x",
+        ]
+    )
+    ids = [t["id"] for t in catalog(parse_image_index(index))]
+    assert "debian-13" in ids and "alpine-3.23" in ids
+    assert "alpine-3.20" not in ids and "ubuntu-24.04" not in ids
+    assert "app:nginx" in ids  # its base, Debian 13, is still served
+    assert "alpine-3.20" in {t["id"] for t in catalog()}  # offline: curated list unchanged

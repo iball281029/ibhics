@@ -13,10 +13,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .control import CleanupFailed, PhaseReporter, SyncStopped, noop
 from .providers import ChangeProvider
 
 CHUNK = 4 << 20
@@ -158,7 +160,23 @@ class ReplicaStore:
             disk["path"] = str(replica_path(root, data, disk))
         return data
 
-    def sync(self, provider: ChangeProvider, progress=lambda done, total: None) -> dict:
+    def sync(
+        self,
+        provider: ChangeProvider,
+        progress=lambda done, total: None,
+        check_stop=noop,
+        phase=noop,
+    ) -> dict:
+        self.check_stop = check_stop
+        self.phase = PhaseReporter(phase)
+        provider.check_stop = check_stop
+        provider.phase = self.phase
+        try:
+            return self._locked_sync(provider, progress)
+        finally:
+            self.phase(None)
+
+    def _locked_sync(self, provider, progress):
         with operation_lock(self.disk_roots[0].parent / "replication.lock"):
             return self._sync(provider, progress)
 
@@ -171,13 +189,21 @@ class ReplicaStore:
         transferred = changed = total = done = 0
         try:
             try:
+                self.phase("prepare")
+                self.check_stop()
+                progress(0, 0)
                 provider.prepare(previous.get("token"))
+                self.check_stop()
                 point = provider.begin()
+                self.check_stop()
+                self.phase("changes")
                 if not point.disks or len(point.disks) != len(self.disk_roots):
                     raise ValueError("source disk count differs from replica targets")
                 if len({d.key for d in point.disks}) != len(point.disks):
                     raise ValueError("duplicate source disk identity")
                 ranges = provider.list_changed(previous.get("token")) if previous else None
+                self.check_stop()
+                self.phase("copy")
                 total = sum(d.size for d in point.disks)
                 for index, disk in enumerate(point.disks):
                     if disk.size < 1:
@@ -208,6 +234,8 @@ class ReplicaStore:
                             fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                         with os.fdopen(fd, "r+b") as out:
                             for n, offset in enumerate(range(0, disk.size, self.chunk)):
+                                self.check_stop()
+                                progress(done, total)
                                 length = min(self.chunk, disk.size - offset)
                                 prior = old.get("hashes", [])[n] if compatible else None
                                 untouched = hints is not None and not any(
@@ -265,7 +293,15 @@ class ReplicaStore:
                     )
             finally:
                 # Cleanup is part of success, even if begin or a later disk failed.
-                provider.end()
+                self.phase("cleanup")
+                stopping = isinstance(sys.exception(), SyncStopped)
+                try:
+                    provider.end()
+                except Exception:
+                    if stopping:
+                        raise CleanupFailed from None
+                    raise
+            self.check_stop()
             manifest = {
                 "generation": generation,
                 "token": point.token,
