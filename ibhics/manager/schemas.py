@@ -916,6 +916,7 @@ class AgentPrune(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    provider: Literal["local", "directory"] | None = None
     username: str = Field(max_length=64)
     code: str = Field(default="", max_length=64)
     password: str = Field(max_length=256)
@@ -927,6 +928,8 @@ class PasswordChange(BaseModel):
 
 
 class UserOut(BaseModel):
+    external_username: str = ""
+    source: str = "local"
     name: str
     role: str
     enabled: bool
@@ -941,6 +944,8 @@ class UserOut(BaseModel):
     def from_user(cls, user) -> UserOut:
         return cls(
             name=user.name,
+            source=user.source,
+            external_username=user.external_username,
             role=str(user.role),
             enabled=user.enabled,
             must_change_password=user.must_change_password,

@@ -71,6 +71,9 @@ class User:
     recovery_hashes: list[str] = field(default_factory=list, repr=False)
     require_totp: bool = False  # an admin asked this user to set up 2FA
     permissions: list[str] = field(default_factory=list)
+    source: str = "local"
+    subject: str = ""
+    external_username: str = ""
 
 
 @dataclass
@@ -152,6 +155,7 @@ class Auth:
         self._lock = threading.RLock()
         self.custom_roles: dict[str, list[str]] = {}
         self.require_2fa = False
+        self.external_reauth = None
 
     # Persistence
 
@@ -348,6 +352,8 @@ class Auth:
             if role is not None:
                 self.validate_role(role)
             if password is not None:
+                if user.source != "local":
+                    raise ValueError("Manage external passwords at your identity provider")
                 check_password_rules(password, name)
             if role is not None:
                 user.role = role
@@ -391,23 +397,69 @@ class Auth:
 
     def _keep_an_admin(self, name: str) -> None:
         others = [
-            u for u in self._users.values() if u.role == Role.ADMIN and u.enabled and u.name != name
+            u
+            for u in self._users.values()
+            if u.role == Role.ADMIN and u.enabled and u.name != name and u.source == "local"
         ]
         if not others:
             raise ValueError("the cluster needs at least one enabled admin")
 
     # Sessions
 
-    def login(self, name: str, password: str, code: str = "") -> Session:
+    def login(self, name: str, password: str, code: str = "", identity=None) -> Session:
         now = self._clock()
+        resolved, resolution_error = None, None
+        if identity is not None:
+            # Network I/O must not hold the shared auth lock: local break-glass stays usable.
+            with self._lock:
+                failures = [t for t in self._failures.get(name, []) if now - t < self._lockout]
+                if len(failures) >= self._max_failures:
+                    raise AuthError("too many failed sign-ins; try again in a few minutes")
+            try:
+                resolved = identity[1]()
+            except (AuthError, ValueError) as exc:
+                resolution_error = exc
         with self._lock:
             recent = [t for t in self._failures.get(name, []) if now - t < self._lockout]
             self._failures[name] = recent
             if len(recent) >= self._max_failures:
                 raise AuthError("too many failed sign-ins; try again in a few minutes")
-            user = self._users.get(name)
-            ok = verify_password(password, user.password_hash if user else _DUMMY_HASH)
-            if not (ok and user and user.enabled):
+            try:
+                if identity is not None:
+                    source, _ = identity
+                    if resolution_error is not None:
+                        raise resolution_error
+                    profile = resolved
+                    subject = profile["subject"]
+                    digest = hashlib.sha256(subject.encode()).hexdigest()
+                    external_name = f"{source}:{digest}"
+                    user = self._users.get(external_name)
+                    self.validate_role(profile["role"])
+                    if user is None:
+                        user = User(
+                            name=external_name,
+                            role=profile["role"],
+                            password_hash="",
+                            created=self._stamp(),
+                            source=source,
+                            subject=subject,
+                            external_username=profile["username"],
+                        )
+                        self._users[external_name] = user
+                    elif user.source != source or user.subject != subject:
+                        raise AuthError("external identity conflict")
+                    if user.role != profile["role"]:
+                        self._end_sessions(user.name)
+                    user.role = profile["role"]
+                    self._sync_permissions()
+                    ok = user.enabled
+                else:
+                    user = self._users.get(name)
+                    ok = verify_password(password, user.password_hash if user else _DUMMY_HASH)
+                    ok = ok and user is not None and user.source == "local" and user.enabled
+                if not ok:
+                    raise AuthError("wrong username or password")
+            except (AuthError, ValueError):
                 recent.append(now)
                 if len(recent) == self._max_failures:
                     publish(
@@ -417,7 +469,7 @@ class Auth:
                         f"auth:{name}",
                     )
                 self._forget_old_failures(now)
-                raise AuthError("wrong username or password")
+                raise
             if user.totp_secret and not self._second_factor(user, code):
                 recent.append(now)
                 if len(recent) == self._max_failures:
@@ -431,7 +483,7 @@ class Auth:
             self._failures.pop(name, None)
             user.last_login = self._stamp()
             self._drop_expired_sessions(now)
-            session = Session(secrets.token_urlsafe(32), name, now, now)
+            session = Session(secrets.token_urlsafe(32), user.name, now, now)
             self._sessions[_key(session.token)] = session
             self._save()
             self._save_sessions()
@@ -483,12 +535,31 @@ class Auth:
 
     # Two-factor authentication. No secret is included in UserOut or audit records.
 
-    def _reauth(self, user: User, password: str):
+    def _reauth(self, user: User, password: str, token: str = ""):
         now = self._clock()
         recent = [t for t in self._failures.get(user.name, []) if now - t < self._lockout]
         self._failures[user.name] = recent
         if len(recent) >= self._max_failures:
             raise Forbidden("too many failed attempts; try again in a few minutes")
+        if user.source != "local":
+            verified = False
+            if user.source == "ldap" and self.external_reauth:
+                try:
+                    verified = self.external_reauth(user, password)
+                except (AuthError, ValueError):
+                    pass
+            elif user.source == "sso" and token:
+                session = self._sessions.get(_key(token))
+                verified = bool(
+                    session
+                    and session.user == user.name
+                    and now - session.created <= 300
+                    and not self._expired(session, now)
+                )
+            if not verified:
+                recent.append(now)
+                raise Forbidden("External reauthentication required; sign in again")
+            return recent
         if not verify_password(password, user.password_hash):
             recent.append(now)
             raise Forbidden("current password is wrong")
@@ -506,10 +577,10 @@ class Auth:
                 return True
         return False
 
-    def setup_2fa(self, name: str, password: str) -> dict:
+    def setup_2fa(self, name: str, password: str, token: str = "") -> dict:
         with self._lock:
             user = self.user(name)
-            self._reauth(user, password)
+            self._reauth(user, password, token)
             if user.totp_secret:
                 raise ValueError("2FA is already enabled")
             user.totp_pending = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
@@ -544,10 +615,10 @@ class Auth:
             self._save()
             return codes
 
-    def disable_2fa(self, name: str, password: str, code: str):
+    def disable_2fa(self, name: str, password: str, code: str, token: str = ""):
         with self._lock:
             user = self.user(name)
-            recent = self._reauth(user, password)
+            recent = self._reauth(user, password, token)
             if self.require_2fa or user.require_totp:
                 raise Forbidden("2FA is required by your administrator")
             if not user.totp_secret or not self._second_factor(user, code):

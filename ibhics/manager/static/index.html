@@ -845,6 +845,7 @@
           <button data-tab="support">Support</button>
           <button data-tab="notifications" class="admin-only">Notifications</button>
           <button data-tab="account">My account</button>
+          <button data-tab="signin" class="admin-only">Sign-in</button>
           <button data-tab="users" id="settings-users-tab">Users &amp; permissions</button>
           <button data-tab="approvals">Approvals</button>
           <button data-tab="audit" class="admin-only">Audit log</button>
@@ -933,6 +934,44 @@
             <label>New password <input name="new" type="password" autocomplete="new-password" minlength="8" required></label>
             <label>Confirm new password <input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label>
             <div style="align-self:end"><button class="primary">Change password</button></div>
+          </form>
+        </div>
+        <div class="subpage admin-only" id="tab-signin">
+          <p class="hint">Keep a local administrator account for emergency access. Only mapped groups can sign in; the first matching row determines the role.</p>
+          <form id="directory-config" class="st-panel"><h3>Active Directory / LDAP</h3>
+            <label class="inline"><input type="checkbox" name="enabled"> Enable directory sign-in</label>
+            <div class="st-grid"><label>Directory type<select name="kind"><option value="ad">Active Directory</option><option value="ldap">LDAP</option></select></label>
+            <label>Servers (one URL per line, tried in order)<textarea name="urls" rows="2" placeholder="ldaps://dc.example.com:636"></textarea></label>
+            <label>Base DN<input name="base_dn" placeholder="DC=example,DC=com"></label>
+            <label>Service bind DN<input name="bind_dn" autocomplete="off"></label>
+            <label>Service password<input name="bind_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved secret"></label>
+            <label>User filter<input name="user_filter" placeholder="(uid={username})"></label>
+            <label>Group attribute<input name="group_attr"></label>
+            <label>Trusted CA PEM<textarea name="ca_pem" rows="3" placeholder="System trust store when empty"></textarea><input name="ca_file" type="file" accept=".pem,.crt" aria-label="Upload trusted CA PEM"></label></div>
+            <label class="inline"><input name="nested_groups" type="checkbox"> Include nested AD groups</label>
+            <label class="inline"><input name="insecure" type="checkbox"> Insecure (lab only): permit plaintext ldap:// credentials</label>
+            <div class="table-wrap"><table><thead><tr><th>Group DN</th><th>Role</th><th></th></tr></thead><tbody id="directory-mappings"></tbody></table></div>
+            <button type="button" id="directory-add-mapping">+ Group mapping</button> <button class="primary">Save directory</button>
+            <p id="directory-saved" role="status"></p>
+          </form>
+          <form id="directory-test" class="st-panel"><h3>Test connection</h3><p class="hint">Save configuration first. This verifies a user without creating a user or session.</p>
+            <div class="st-grid"><label>Domain username<input name="username" autocomplete="off" required></label><label>Domain password<input name="password" type="password" autocomplete="off" required></label></div>
+            <button>Test connection</button><div id="directory-test-result" role="status" aria-live="polite"></div>
+          </form>
+          <form id="sso-config" class="st-panel"><h3>Single sign-on (OIDC)</h3>
+            <label class="inline"><input name="enabled" type="checkbox"> Enable single sign-on</label>
+            <div class="st-grid"><label>Button name<input name="name" placeholder="Sign in with Microsoft"></label>
+            <label>Issuer<input name="issuer" type="url" placeholder="https://identity.example.com"></label>
+            <label>Client ID<input name="client_id" autocomplete="off"></label>
+            <label>Client secret<input name="client_secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved secret"></label>
+            <label>Scopes<input name="scopes"></label><label>Role claim<input name="role_claim"></label>
+            <label>Username claim<input name="username_claim"></label>
+            <label>Redirect URI<input id="sso-redirect-uri" readonly></label></div>
+            <button type="button" id="sso-copy-uri">Copy redirect URI</button>
+            <p class="hint">Register this exact HTTPS redirect URI at your provider. RS256 and ES256 signatures are verified. Leave the secret blank to keep the saved value.</p>
+            <div class="table-wrap"><table><thead><tr><th>Claim value</th><th>Role</th><th></th></tr></thead><tbody id="sso-mappings"></tbody></table></div>
+            <button type="button" id="sso-add-mapping">+ Claim mapping</button> <button class="primary">Save SSO</button>
+            <p id="sso-saved" role="status"></p>
           </form>
         </div>
         <div class="subpage" id="tab-users">

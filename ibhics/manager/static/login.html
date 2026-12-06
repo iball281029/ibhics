@@ -73,6 +73,10 @@
     <button>Sign in</button>
   </form>
 
+  <p id="directory-hint" class="hint" hidden>Use your domain account</p>
+  <div id="sso-providers"></div>
+  <form id="sso-code" hidden><label>Authentication code<input name="code" autocomplete="one-time-code" required maxlength="64"></label><button>Continue</button><p id="sso-error" role="alert"></p></form>
+
   <form id="change" hidden>
     <h2>Set a new password</h2>
     <p class="hint">This is your first sign-in. Replace the password you were given.</p>
@@ -97,6 +101,39 @@ const post = async (path, body) => {
   return data;
 };
 let current = "";
+async function renderProviders() {
+  try {
+    const response = await fetch("/api/v1/auth/providers");
+    if (!response.ok) return;
+    const providers = await response.json();
+    document.getElementById("directory-hint").hidden = !providers.directory;
+    const container = document.getElementById("sso-providers");
+    container.replaceChildren();
+    for (const provider of providers.sso || []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = provider.name;
+      button.onclick = () => { location.href = "/api/v1/auth/sso/start"; };
+      container.append(button);
+    }
+  } catch (_) { /* Local sign-in remains available. */ }
+}
+renderProviders();
+if (new URLSearchParams(location.search).get("sso") === "1") {
+  document.getElementById("login").hidden = true;
+  document.getElementById("sso-code").hidden = false;
+}
+document.getElementById("sso-code").addEventListener("submit", async e => {
+  e.preventDefault();
+  const button = e.submitter;
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/v1/auth/sso/complete", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({code:new FormData(e.target).get("code")})});
+    if (!response.ok) { const error = await response.json(); throw new Error(error.detail || "Sign-in failed"); }
+    next();
+  } catch (err) { document.getElementById("sso-error").textContent = err.message; }
+  finally { button.disabled = false; }
+});
 
 document.getElementById("login").addEventListener("submit", async (e) => {
   e.preventDefault();

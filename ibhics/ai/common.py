@@ -6,6 +6,17 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 KNOWLEDGE = {
+    "sign_in": (
+        "Settings > Sign-in configures Active Directory / LDAP and Single sign-on (OIDC). "
+        "Directory uses TLS and an uploaded CA or system trust. Test connection checks "
+        "service bind, user search, password and group to role mapping without signing in. "
+        "Only mapped groups/claims may sign in; first matching mapping wins. AD nested groups "
+        "can be enabled. External roles sync on each login. Local admins remain available "
+        "when a provider fails. OIDC needs an HTTPS callback URI registered at the IdP. "
+        "TOTP and enrollment policies also apply to external users. SSO enrollment needs "
+        "a fresh sign-in (within five minutes); directory enrollment uses the domain password. "
+        "Never request passwords, client secrets or bind passwords in chat. "
+    ),
     "error_help": (
         "When the user shares an error, briefly explain what happened in plain language "
         "and give short numbered recovery steps. If catalog guidance includes Fix it, "

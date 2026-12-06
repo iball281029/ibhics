@@ -100,7 +100,11 @@ def install(api, settings, auth):
     def setup(body: Credentials, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         user = signed_in(request)
-        return auth.setup_2fa(user.name, body.password)
+        from .app import session_token
+
+        return auth.setup_2fa(
+            user.name, body.password, session_token(request.headers, request.cookies)
+        )
 
     @api.post("/auth/2fa/confirm")
     def confirm(body: Credentials, request: Request, response: Response):
@@ -111,7 +115,11 @@ def install(api, settings, auth):
     @api.post("/auth/2fa/disable")
     def disable(body: Credentials, request: Request):
         user = signed_in(request)
-        auth.disable_2fa(user.name, body.password, body.code)
+        from .app import session_token
+
+        auth.disable_2fa(
+            user.name, body.password, body.code, session_token(request.headers, request.cookies)
+        )
         return {"enabled": False}
 
     @api.put("/security/2fa")
