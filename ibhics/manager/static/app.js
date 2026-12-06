@@ -5949,7 +5949,6 @@ const importWiz = wizard("import-dialog", {
     $$("#replication-schedule input").forEach((input) => { input.disabled = !importBatch.replication; });
     $("#import-dialog .wiz-ok").textContent = importBatch.replication ? "Create replication" : files ? "Start import" : "Start migration";
     $("#import-power-hint").textContent = importBatch.replication ? "Source VMs may remain running while snapshots sync." : files ? "These are uploaded VM files: nothing needs to be powered off." : "Power off selected VMs at the source to continue.";
-    $("#import-power-col").textContent = files ? "Source" : "Power";
     $("#import-submit-status").textContent = "";
     importForm.elements.node.innerHTML = computeMembers().filter((m) => m.healthy).map((m) => `<option value="${esc(m.name)}">${esc(nodeOptionText(m.name))}</option>`).join("");
     if (importChosen().length && importChosen().every(vm => vm.staged_nodes?.length > 1)) {
@@ -5979,6 +5978,7 @@ const importWiz = wizard("import-dialog", {
   },
   show(step) {
     if (step === 1) {
+      $("#import-power-col").textContent = importFromFiles() ? "Source" : "Power";
       $("#import-pick-vms").innerHTML = importBatch.vms.map((vm, i) => `<tr><td><input type="checkbox" data-wizard-vm="${i}" ${importBatch.picked.has(vm.ref) ? "checked" : ""} ${importBatch.submitted.size ? "disabled" : ""} aria-label="Select ${esc(vm.name)}"></td><td>${esc(vm.name)}</td><td>${importFromFiles() ? `${esc((vm.ref.split(".").pop() || "").toUpperCase())} file` : `${esc(vm.state || "Unknown")}${vm.state === "running" && !importBatch.replication ? " — power off first" : ""}`}</td><td>${(vm.disks_gb || []).map((g) => g ? `${g} GiB` : "Size detected after conversion").join(", ") || "Size detected after conversion"}</td></tr>`).join("");
     }
     if (step === 2) {

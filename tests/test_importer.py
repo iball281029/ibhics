@@ -1,9 +1,12 @@
 """ibHiCS Migrate: source parsing, virt-v2v invocation, and imports through the API."""
 
 import io
+import ssl
 import subprocess
 import tarfile
+import urllib.error
 from concurrent.futures import Executor, Future
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -137,7 +140,12 @@ def test_parse_ovf_and_ova(tmp_path):
     assert list_vms(Source("o", SourceType.OVA, path=str(tmp_path)))[0].ref == str(ova)
 
 
-def test_list_vmware_vms():
+def test_list_vmware_vms(monkeypatch):
+    def unexpected_http(*args, **kwargs):
+        pytest.fail("custom fetch must not open HTTP connections, including logout")
+
+    monkeypatch.setattr("urllib.request.urlopen", unexpected_http)
+
     class Dom:
         def __init__(self, xml, active):
             self.xml, self.active = xml, active
@@ -178,6 +186,118 @@ def test_list_vmware_vms():
     assert db.disks_gb == [40, 2] and db.guest_os == "Windows Server 2019 (64-bit)"
     assert "dcPath=ha-datacenter&dsName=ds1" in urls[0]
     assert vms[0].disks_gb == [0, 0] and vms[0].guest_os == ""  # files missing: blanks
+
+
+@pytest.mark.parametrize("logout_fails", [False, True])
+@pytest.mark.parametrize("verify_tls", [False, True])
+def test_vmware_inventory_shares_http_session(monkeypatch, logout_fails, verify_tls):
+    class Dom:
+        def __init__(self, name):
+            self.name = name
+
+        def XMLDesc(self, _flags):
+            return ESX_XML.replace("win2019-db", self.name)
+
+        def isActive(self):
+            return True
+
+    class Conn:
+        closed = False
+
+        def listAllDomains(self):
+            return [Dom(f"vm-{i}") for i in range(12)]
+
+        def close(self):
+            self.closed = True
+
+    calls = []
+    contexts = []
+
+    def urlopen(req, *, context, timeout):
+        calls.append(req)
+        contexts.append(context)
+        assert timeout == 10
+        assert context.check_hostname is verify_tls
+        assert context.verify_mode == (ssl.CERT_REQUIRED if verify_tls else ssl.CERT_NONE)
+        headers = Message()
+        if len(calls) == 1:
+            assert req.get_header("Authorization", "").startswith("Basic ")
+            assert req.get_header("Cookie") is None
+            headers.add_header("Set-Cookie", 'vmware_soap_session="test-session"; Path=/; HttpOnly')
+        else:
+            assert req.get_header("Authorization") is None
+            assert req.get_header("Cookie") == 'vmware_soap_session="test-session"'
+        if req.get_method() == "POST":
+            assert req.full_url == f"https://{VMWARE.host}/sdk"
+            assert req.get_header("Range") is None
+            from xml.etree import ElementTree as ET
+
+            envelope = ET.fromstring(req.data)
+            logout = envelope.find(
+                "{http://schemas.xmlsoap.org/soap/envelope/}Body/{urn:vim25}Logout"
+            )
+            session = logout.find("{urn:vim25}_this")
+            assert session.attrib == {"type": "SessionManager"}
+            assert session.text == "ha-sessionmgr"
+            if logout_fails:
+                raise OSError("logout unavailable")
+            body = b""
+        else:
+            assert conn.closed
+            assert req.get_header("Range") == "bytes=0-65535"
+            body = b'guestOS = "ubuntu-64"' if ".vmx?" in req.full_url else b"RW 2097152 VMFS"
+        response = io.BytesIO(body)
+        response.headers = headers
+        return response
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    source = Source.from_dict({**VMWARE.to_dict(), "verify_tls": verify_tls})
+    conn = Conn()
+    vms = list_vms(source, opener=lambda _s: conn)
+    assert len(vms) == 12
+    assert all(vm.disks_gb == [1, 1] and vm.guest_os == "Ubuntu Linux (64-bit)" for vm in vms)
+    assert len(calls) == 37  # two descriptors and one VMX per VM, then one logout
+    assert [req.get_method() for req in calls] == ["GET"] * 36 + ["POST"]
+    assert all(context is contexts[0] for context in contexts)
+
+
+@pytest.mark.parametrize("retry_fails", [False, True])
+def test_vmware_datastore_cookie_reauthenticates_once(monkeypatch, retry_fails):
+    from ibhics.importer.sources import _DatastoreReader, datastore_url
+
+    calls = []
+
+    def urlopen(req, **kwargs):
+        calls.append(req)
+        n = len(calls)
+        if n == 2 or (n == 3 and retry_fails):
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO())
+        response = io.BytesIO(b"descriptor")
+        response.headers = Message()
+        if n in (1, 3):
+            response.headers.add_header("Set-Cookie", f"vmware_soap_session=session-{n}; Path=/")
+        return response
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    reader = _DatastoreReader(VMWARE)
+    url = datastore_url(VMWARE, "[ds1] vm/disk.vmdk")
+    assert reader.read(VMWARE, url, limit=32) == "descriptor"
+    if retry_fails:
+        with pytest.raises(urllib.error.HTTPError):
+            reader.read(VMWARE, url)
+        assert len(calls) == 3
+    else:
+        assert reader.read(VMWARE, url) == "descriptor"
+        assert reader.read(VMWARE, url) == "descriptor"
+        reader.logout()
+        assert calls[3].get_header("Cookie") == "vmware_soap_session=session-3"
+        assert calls[4].get_header("Cookie") == "vmware_soap_session=session-3"
+        assert calls[4].get_method() == "POST"
+    assert calls[0].get_header("Range") == "bytes=0-31"
+    assert calls[1].get_header("Cookie") == "vmware_soap_session=session-1"
+    assert calls[1].get_header("Authorization") is None
+    assert calls[2].get_header("Authorization", "").startswith("Basic ")
+    assert calls[2].get_header("Cookie") is None
 
 
 def test_list_disk_images(tmp_path):
