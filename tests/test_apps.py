@@ -114,3 +114,14 @@ def test_api_create_passes_app_and_hides_env_on_validation_error():
     )
     assert refused.status_code in (400, 409, 422)
     assert "s3cret" not in refused.text
+
+
+def test_nesting_keeps_generated_profile_after_nesting_conf():
+    from ibhics.hypervisor.containers import lxc_config
+
+    s = spec(image="nginx")
+    s.validate()
+    text = lxc_config(s, lambda net: "br0")
+    include = text.index("nesting.conf")
+    assert text.rindex("lxc.apparmor.profile = generated") > include
+    assert "mount options=(rw, rbind)," in text
