@@ -1,16 +1,16 @@
-/* Single floor VLAN hologram. All dependencies are vendored; no network services. */
+/* Stacked VLAN hologram. All dependencies are vendored; no network services. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = s => document.querySelector(s), core = window.NetworkCore;
 const host = $('#nw-three'), motion = matchMedia('(prefers-reduced-motion: reduce)');
 let selectedVM=null, editMode=false, zones=[], zoneNetworks=[], rulePreview=null;
-let hoveredObject=null, lamps=[], scans=[], equipment=[], fitAspect=0, fitPoints=[], editHintDismissed=false;
+let focusedZone=null, zoneGroups=[], hoveredObject=null, lamps=[], scans=[], equipment=[], fitAspect=0, fitPoints=[], editHintDismissed=false;
 const bounds=new THREE.Box3(), unitBox=new THREE.BoxGeometry(1,1,1), unitSphere=new THREE.SphereGeometry(1,12,8), edgeCache=new Map(), materialCache=new Set(), fills=new Map();
 const glowCanvas=document.createElement('canvas');glowCanvas.width=glowCanvas.height=64;
 const ctx=glowCanvas.getContext('2d'), gradient=ctx.createRadialGradient(32,32,0,32,32,32);
 gradient.addColorStop(0,'#ffffffbb');gradient.addColorStop(.25,'#ffffff33');gradient.addColorStop(1,'#ffffff00');ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
 const glowTexture=new THREE.CanvasTexture(glowCanvas);
-let renderer, scene, camera, controls, frame = 0, nodes = [], labels = [], beams = [], particles = [], key = '', prefs = {}, mode = 'layers', drag = null, hover = null;
+let renderer, scene, camera, controls, frame = 0, nodes = [], labels = [], beams = [], particles = [], key = '', prefs = {}, mode = '3d', drag = null, hover = null;
 const ray = new THREE.Raycaster(), pointer = new THREE.Vector2(), plane = new THREE.Plane(), intersection = new THREE.Vector3();
 const overlay = document.createElement('div'); overlay.className = 'nw-labels';
 host.append(overlay);
@@ -64,84 +64,6 @@ function renderTop(data){
   topBoard.replaceChildren(svg,infra,racks,grid);topRefs={svg,uplink,internet,firewall,zones:zoneRefs,cards,data};
   if(selectedVM&&data.vms.some(v=>v.uuid===selectedVM))selectVM(selectedVM);colors();scheduleTopLines();
 }
-// Layers shares selection and zone preferences, but has no WebGL renderer.
-const layerBoard=document.createElement('div');layerBoard.className='nw-layer-board';layerBoard.hidden=true;host.append(layerBoard);
-const layerTools=document.createElement('div');layerTools.className='nw-layer-tools';layerTools.hidden=true;
-const layerSearch=document.createElement('input');layerSearch.type='search';layerSearch.placeholder='Search VMs by name or IP';layerSearch.setAttribute('aria-label','Search VMs by name or IP');
-const layerResult=topText('span','','nw-layer-result');layerResult.setAttribute('role','status');layerResult.setAttribute('aria-live','polite');
-let layerQuery='',layerCards=[],layerMore=new Set();
-layerSearch.oninput=()=>{layerQuery=layerSearch.value;layerMore.clear();renderLayers(window.NetworkUI.getData());};
-layerTools.append(layerSearch);
-for(const [text,collapsed] of [['Expand all',false],['Collapse all',true]]){
-  const button=topText('button',text);button.type='button';button.onclick=()=>{
-    const state=Object.fromEntries(window.NetworkUI.getData().networks.map(n=>[n.name,collapsed]));
-    prefs.layerCollapsed=state;savePrefs();renderLayers(window.NetworkUI.getData());
-  };layerTools.append(button);
-}
-layerTools.append(layerResult);host.append(layerTools);
-function layerCollapsed(name){return prefs.layerCollapsed?.[name]===true;}
-function renderLayers(data){
-  syncEditToolbar();layerBoard.hidden=false;layerTools.hidden=false;layerCards=[];
-  const focused=document.activeElement,focusVM=focused?.getAttribute('data-vm'),focusZone=focused?.getAttribute('data-layer-zone');
-  const sections=[],uplink=document.createElement('section');uplink.className='nw-layer-stage';
-  uplink.append(topText('h3','01 · Internet / Uplink'));
-  const edge=document.createElement('div');edge.className='nw-layer-equipment';edge.append(topDevice('internet','Internet / Uplink','External connectivity'));
-  if(data.rules?.length)edge.append(topDevice('firewall','Cluster firewall',data.rules.length+' rules'));
-  uplink.append(edge);sections.push(uplink);
-  const fabric=document.createElement('section');fabric.className='nw-layer-stage';fabric.append(topText('h3','02 · Cluster fabric'));
-  fabric.append(topText('p','Shared networking across all cluster nodes','nw-layer-secondary'));
-  const equipment=document.createElement('div');equipment.className='nw-layer-equipment';equipment.append(topDevice('switch','Trunk / Virtual switch','Shared cluster resource'));
-  const names=new Set([...(data.nodes||[]).map(n=>n.name),...data.networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)]);
-  for(const name of names){const node=data.nodes?.find(n=>n.name===name);equipment.append(topDevice('node',name,node?(node.online?'Online':'Offline'):'Status unknown'));}
-  fabric.append(equipment);sections.push(fabric);
-  const zones=document.createElement('section');zones.className='nw-layer-stage';zones.append(topText('h3','03 · VLAN zones'));
-  const layout=core.layerLayout(data.networks,data.vms,{stopped:$('#nw-stopped').checked,query:layerQuery}),searching=!!layerQuery.trim();
-  layerResult.textContent=layout.reduce((n,z)=>n+z.matched,0)+' VM connections'+(searching?' found':'');
-  for(const {network,cards,running,stopped,total,matched} of layout){
-    if(searching&&!matched)continue;
-    const zone=document.createElement('section');zone.className='nw-layer-zone';
-    // Match the sorted 3D palette even when input inventory is unordered.
-    const colorIndex=[...data.networks].sort((a,b)=>(a.name==='default'?-1:b.name==='default'?1:(a.vlan||1)-(b.vlan||1))).findIndex(n=>n.name===network.name);
-    zone.style.setProperty('--zone-color',prefs.colors?.[network.name]||palette[colorIndex%palette.length]);
-    const heading=topText('button','','nw-layer-heading');heading.type='button';heading.setAttribute('data-layer-zone',network.name);
-    const open=searching||!layerCollapsed(network.name);heading.setAttribute('aria-expanded',String(open));
-    heading.setAttribute('aria-label',network.name+' · VLAN '+(network.vlan??1)+' · '+running+' running · '+stopped+' stopped');
-    heading.append(topText('span',open?'▾':'▸'),topText('strong',network.name),topText('span','VLAN '+(network.vlan??1)),topText('small',running+' running · '+stopped+' stopped'+(matched!==total?' · '+matched+' shown':'')));
-    heading.onclick=()=>{prefs.layerCollapsed={...prefs.layerCollapsed,[network.name]:open};savePrefs();renderLayers(window.NetworkUI.getData());};zone.append(heading);
-    if(open){
-      const grid=document.createElement('div');grid.className='nw-layer-vms';
-      for(const {vm,ghost,nicIndex} of cards.slice(0,layerMore.has(network.name)?cards.length:12)){
-        const card=topText('button','','nw-layer-vm'+(ghost?' nw-layer-ghost':''));card.type='button';card.setAttribute('data-vm',vm.uuid);card.setAttribute('data-state',vm.state);card.classList.toggle('selected',vm.uuid===selectedVM);card.setAttribute('aria-pressed',String(vm.uuid===selectedVM));
-        const description=[vm.name,vm.state,...(vm.ips||[]),ghost?'NIC '+nicIndex:''].filter(Boolean).join(' · ');card.title=description;card.setAttribute('aria-label',description);
-        const icon=topText('span','');icon.innerHTML=core.deviceIcon(core.detectOS(vm),{stopped:vm.state!=='running'});
-        const copy=topText('span','','nw-layer-copy');copy.append(topText('strong',vm.name));
-        if($('#nw-labels').checked)copy.append(topText('small',vm.ips?.[0]||'No IP','nw-layer-secondary'));
-        if(ghost)copy.append(topText('small','NIC '+nicIndex,'nw-layer-nic'));
-        const stats=data.stats?.[vm.uuid],rx=Number(stats?.net_rx_bps)||0,tx=Number(stats?.net_tx_bps)||0;
-        if($('#nw-traffic').checked&&(rx>0||tx>0)){
-          const rate=n=>n>=1e6?(n/1e6).toFixed(1)+' MB/s':n>=1e3?(n/1e3).toFixed(1)+' KB/s':Math.round(n)+' B/s';
-          copy.append(topText('small','↓ '+rate(rx)+' · ↑ '+rate(tx),'nw-layer-traffic'));
-        }
-        card.append(icon,copy,topText('span','●','nw-layer-status'));
-        card.onclick=()=>{selectVM(vm.uuid);for(const ref of layerCards){const selected=ref.uuid===vm.uuid;ref.el.classList.toggle('selected',selected);ref.el.setAttribute('aria-pressed',String(selected));}};
-        grid.append(card);layerCards.push({uuid:vm.uuid,el:card});
-      }
-      if(!cards.length)grid.append(topText('p',total?'No matching VMs':'No VMs','nw-layer-empty'));
-      zone.append(grid);
-      if(cards.length>12&&!layerMore.has(network.name)){
-        const more=topText('button','Show '+(cards.length-12)+' more','nw-layer-more');more.type='button';more.setAttribute('aria-label','Show '+(cards.length-12)+' more VMs in '+network.name);
-        more.onclick=()=>{layerMore.add(network.name);renderLayers(window.NetworkUI.getData());zoneFocus(network.name);};zone.append(more);
-      }
-    }
-    zones.append(zone);
-  }
-  if(!layout.length||searching&&!layout.some(z=>z.matched))zones.append(topText('p',searching?'No matching VMs':'No VLAN zones','nw-layer-empty'));
-  sections.push(zones);layerBoard.replaceChildren(...sections);
-  if(focusVM)layerCards.find(c=>c.uuid===focusVM)?.el.focus({preventScroll:true});
-  else if(focusZone)zoneFocus(focusZone);
-  if(selectedVM&&data.vms.some(v=>v.uuid===selectedVM))selectVM(selectedVM);colors();
-}
-function zoneFocus(name){for(const button of layerBoard.querySelectorAll('.nw-layer-heading'))if(button.getAttribute('data-layer-zone')===name)button.focus({preventScroll:true});}
 function scheduleTopLines(){if(mode==='top'&&!topFrame)topFrame=requestAnimationFrame(()=>{topFrame=0;drawTopLines();});}
 function drawTopLines(){
   if(mode!=='top'||!topRefs||topBoard.hidden)return;
@@ -277,7 +199,6 @@ function sceneFitPoints(){
   });return points;
 }
 function fit(){
-  if(mode==='layers')return;
   if(mode==='top'){scheduleTopLines();return;}
   if(!camera)return;
   const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
@@ -297,9 +218,19 @@ function fit(){
     camera.position.add(shift);controls.target.add(shift);camera.updateMatrixWorld();camera.left*=scale;camera.right*=scale;camera.top*=scale;camera.bottom*=scale;camera.updateProjectionMatrix();
   }
 }
-function reset(){if(mode==='top'||mode==='layers'){host.scrollTop=0;host.scrollLeft=0;return;}if(!camera)return;const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());camera.up.set(0,1,0);camera.zoom=1;controls.target.copy(center);camera.position.copy(center).add(mode==='top'?new THREE.Vector3(0,100,.001):new THREE.Vector3(58,58,58));controls.enableRotate=mode!=='top';if(mode==='top')camera.up.set(0,0,-1);controls.update();fit();wake();}
+function reset(){
+  focusedZone=null;applyZoneFocus();
+  if(mode==='top'){host.scrollTop=0;host.scrollLeft=0;return;}
+  if(!camera)return;
+  const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
+  const extent=bounds.getSize(new THREE.Vector3()).length();
+  camera.up.set(0,1,0);camera.zoom=1;controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(30,20,64).normalize().multiplyScalar(extent+50));
+  camera.far=Math.max(1000,extent*4+200);controls.enableRotate=true;
+  controls.update();fit();wake();
+}
 function colors() {
-  const box=$('#nw-layer-colors');if(!box || !window.NetworkUI)return;
+  const box=$('#nw-zone-colors');if(!box || !window.NetworkUI)return;
   box.replaceChildren();const title=document.createElement('h3');title.textContent='Zone colors';box.append(title);
   window.NetworkUI.getData().networks.forEach((n,i)=>{const label=document.createElement('label');label.textContent=n.name;const input=document.createElement('input');input.type='color';input.value=prefs.colors?.[n.name] || palette[i%palette.length];input.oninput=()=>{(prefs.colors ||= {})[n.name]=input.value;savePrefs();update();};label.append(input);box.append(label);});
 }
@@ -307,10 +238,9 @@ function update() {
   if(!window.NetworkUI)return;
   ensureChrome();
   if(mode==='3d'&&!ensure())return;
-  const data=window.NetworkUI.getData();if(key!==data.key){key=data.key;prefs=readPrefs(key);layerMore.clear();update.signature='';}
+  const data=window.NetworkUI.getData();if(key!==data.key){key=data.key;prefs=readPrefs(key);update.signature='';}
   if(drag||topDrag)return;
   if(mode==='edit'){syncEditToolbar();return;}
-  if(mode==='layers'){renderLayers(data);return;}
   if(mode==='top'){renderTop(data);return;}
   const shared=new Set([unitBox,unitSphere,...edgeCache.values()]),disposed=new Set();
   scene.traverse(o=>{if(o.geometry&&!shared.has(o.geometry)&&!disposed.has(o.geometry)){o.geometry.dispose();disposed.add(o.geometry);}if(o.material&&!materialCache.has(o.material)){o.material.dispose();}});scene.clear();materialCache.forEach(m=>m.dispose());materialCache.clear();fills.clear();
@@ -318,28 +248,27 @@ function update() {
   const networks=[...data.networks].sort((a,b)=>(a.name==='default'?-1:b.name==='default'?1:(a.vlan||1)-(b.vlan||1)));
   const positions=new Map(), layerMap=new Map(), layers=core.dioramaLayout(networks,data.vms,$('#nw-stopped').checked);
   zones=layers;zoneNetworks=networks;
-  const columns=Math.max(1,Math.ceil(Math.sqrt(networks.length))), split=Math.floor(columns/2);
-  const left=layers.filter((_,i)=>i%columns<split),right=layers.filter((_,i)=>i%columns===split);
-  const serviceX=left.length?(Math.max(...left.map(l=>l.x+l.w/2))+Math.min(...right.map(l=>l.x-l.w/2)))/2:layers.length?layers[0].x-layers[0].w/2-4.5:0;
-  const names=[...new Set([...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)])];
-  const minX=Math.min(serviceX-5,...layers.map(l=>l.x-l.w/2))-2,maxX=Math.max(serviceX+5,...layers.map(l=>l.x+l.w/2))+2;
-  const minZ=Math.min(-7,-2-Math.max(0,names.length-1)*3.4-2,...layers.map(l=>l.z-l.d/2))-2,maxZ=Math.max(5,...layers.map(l=>l.z+l.d/2))+2;
-  if(layers.length){
-    const base=new THREE.Group();base.position.set((minX+maxX)/2,0,(minZ+maxZ)/2);scene.add(base);
-    modelPart(base,roundedPlate(maxX-minX,maxZ-minZ),'#46dfff',0,0,0,1,1,1,.18);
-    bounds.set(new THREE.Vector3(minX,-.7,minZ),new THREE.Vector3(maxX,6,maxZ));
-  }
+  const serviceX=-Math.max(18,...layers.map(l=>l.w))/2-8;
+  const names=[...new Set([...(data.nodes||[]).map(n=>n.name),...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)])];
+  const topY=Math.max(0,...layers.map(l=>l.y));
   const trunk=new THREE.Vector3(serviceX,.79,1.5);
-  const switchGroup=new THREE.Group();scene.add(switchGroup);switchModel(switchGroup,'#3ef0ff',serviceX,1.5);addLabel('Trunk switch',trunk,'equipment',null,switchGroup);
-  names.forEach((name,j)=>{const z=-2-j*3.4;const rackGroup=new THREE.Group();scene.add(rackGroup);rack(rackGroup,'#3ef0ff',serviceX,z);addLabel('Node: '+name,new THREE.Vector3(serviceX,3.7,z),'equipment',null,rackGroup);cable(new THREE.Vector3(serviceX,.79,z),trunk,'#3ef0ff');bounds.expandByPoint(new THREE.Vector3(serviceX,4,z-2));});
+  const fabric=new THREE.Group();scene.add(fabric);
+  const switchGroup=new THREE.Group();fabric.add(switchGroup);
+  switchModel(switchGroup,'#3ef0ff',serviceX,1.5);addLabel('Trunk switch',trunk,'equipment',null,switchGroup);
+  names.forEach((name,j)=>{const z=-2-j*3.4,rackGroup=new THREE.Group();fabric.add(rackGroup);rack(rackGroup,'#3ef0ff',serviceX,z);addLabel('Node: '+name,new THREE.Vector3(serviceX,3.7,z),'equipment',null,rackGroup);});
+  cable(trunk,new THREE.Vector3(serviceX,topY+7,1.5),'#3ef0ff');
+  zoneGroups=[];
   layers.forEach((layer,i)=>{
-    const net=networks[i],color=prefs.colors?.[net.name]||palette[i%palette.length],origin=new THREE.Vector3(layer.x,0,layer.z),group=new THREE.Group();group.position.copy(origin);scene.add(group);layerMap.set(net.name,origin);
-    // Flat translucent zone with a rounded luminous outline on the shared slab.
+    const net=networks[i],color=prefs.colors?.[net.name]||palette[i%palette.length],origin=new THREE.Vector3(layer.x,layer.y,layer.z),group=new THREE.Group();group.position.copy(origin);scene.add(group);layerMap.set(net.name,origin);
+    // Each zone owns its floor, models, and local access cables.
     const shape=roundedPlate(layer.w,layer.d);modelPart(group,shape,color,0,.72,0,1,.015,1,.10);
     const outline=new THREE.EdgesGeometry(shape),rim=new THREE.LineSegments(outline,new THREE.LineBasicMaterial({color,transparent:true,opacity:.85}));rim.scale.y=.015;rim.position.y=.72;group.add(rim);
     const grid=new THREE.GridHelper(1,12,color,color);grid.scale.set(layer.w,1,layer.d);grid.position.y=.74;grid.material.transparent=true;grid.material.opacity=.10;group.add(grid);
-    addLabel(net.name+' · VLAN '+(net.vlan||1),origin.clone().add(new THREE.Vector3(-layer.w/2+2,.8,-layer.d/2+1)),'vlan');labels.at(-1).zone=layer;
-    if(!layer.slots.length)addLabel(data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs',origin.clone().setY(.8),'empty');
+    addLabel(net.name+' · VLAN '+(net.vlan||1)+' · '+layer.slots.length+' VMs',origin.clone().add(new THREE.Vector3(-layer.w/2+2,.8,-layer.d/2+1)),'vlan');labels.at(-1).zone=layer;labels.at(-1).el.onclick=()=>focusZone(net.name);labels.at(-1).el.setAttribute('aria-pressed',String(focusedZone===net.name));
+    if(!layer.slots.length)addLabel(data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs',origin.clone().add(new THREE.Vector3(0,.8,0)),'empty');
+    const junction=origin.clone().add(new THREE.Vector3(-layer.w/2+1,.81,0));
+    cable(new THREE.Vector3(serviceX,layer.y+.81,1.5),junction,color);
+    const owned=[group,beams.at(-1).line];
     layer.slots.forEach(slot=>{
       const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(prefs.positions?.[locationKey]||slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost);
       model.userData={vm,net:net.name,locationKey,layer,origin,ghost:slot.ghost};nodes.push(model);if(!slot.ghost)positions.set(vm.uuid,[position]);
@@ -347,29 +276,31 @@ function update() {
       const name=Array.from(vm.name),short=name.length>24?name.slice(0,23).join('')+'…':vm.name;
       addLabel(slot.ghost?(name.length>12?name.slice(0,11).join('')+'…':vm.name)+' ↗':short+' · '+(vm.ips?.[0]||'No IP'),position,slot.ghost?'ghost':'vm',vm.uuid,model);
       if(pending)labels.at(-1).el.classList.add('pending');
-      cable(position.clone().setY(.81),trunk,color,vm,pending);
-      if(slot.ghost){
-        const primary=layers[networks.findIndex(n=>n.name===vm.nics[0]?.network)],primarySlot=primary?.slots.find(s=>s.uuid===vm.uuid);
-        if(primarySlot){const local=core.clampSlot(prefs.positions?.[vm.uuid+':'+vm.nics[0].network]||primarySlot,primary);cable(new THREE.Vector3(primary.x+local.x,.81,primary.z+local.z),position.clone().setY(.81),color,vm,pending);}
-      }
+      const beamStart=beams.length,particleStart=particles.length;
+      cable(position.clone().setY(layer.y+.81),junction,color,vm,pending);
+      owned.push(model,...beams.slice(beamStart).map(b=>b.line),...particles.slice(particleStart).map(p=>p.mesh));
     });
+    zoneGroups.push({name:net.name,objects:owned});
   });
   if(layers.length){
     const shield=new THREE.Shape();shield.moveTo(-.65,.65);shield.lineTo(0,.9);shield.lineTo(.65,.65);shield.lineTo(.55,-.2);shield.quadraticCurveTo(.3,-.65,0,-.9);shield.quadraticCurveTo(-.3,-.65,-.55,-.2);shield.closePath();
     const shieldGroup=new THREE.Group();scene.add(shieldGroup);
     const mesh=modelPart(shieldGroup,new THREE.ExtrudeGeometry(shield,{depth:.12,bevelEnabled:false}),'#b49bff',serviceX,4,1.5);mesh.rotation.y=Math.PI/4;equipment.push(mesh);const badge=deviceDecal(shieldGroup,'firewall',serviceX,4,1.62,1.5);badge.rotation.y=Math.PI/4;
     addLabel('Firewall · '+data.rules.length,new THREE.Vector3(serviceX,5.2,1.5),'shield',null,shieldGroup);
-    const external=new THREE.Vector3(serviceX,5,minZ+1);
+    const external=new THREE.Vector3(serviceX,topY+7,1.5);
     const globeGroup=new THREE.Group();scene.add(globeGroup);
     const globe=modelPart(globeGroup,unitSphere,'#70dfff',external.x,external.y,external.z,1.3,1.3,1.3,.18);globe.userData.endpoint='any';equipment.push(globe);deviceDecal(globeGroup,'internet',external.x,external.y,external.z+1.32,1.9);globe.add(new THREE.LineSegments(new THREE.WireframeGeometry(unitSphere),new THREE.LineBasicMaterial({color:'#70dfff',transparent:true,opacity:.4})));halo(scene,'#45e5ff',external.x,external.y,external.z,6);
     addLabel('Internet',external,'external',null,globeGroup);bounds.expandByPoint(external.clone().addScalar(2));
-    cable(trunk,external,'#70dfff');
+
     if($('#nw-lines').checked){const ends=end=>{if(end==='any')return [external];if(layerMap.has(end))return [layerMap.get(end).clone().add(new THREE.Vector3(0,2,0))];return data.vms.filter(v=>core.matches(end,{vm:v,ips:v.ips||[],networks:v.nics.map(n=>n.network)},data.groups.members)).flatMap(v=>positions.get(v.uuid)?.slice(0,1)||[]);};
       for(const rule of data.rules)for(const a of ends(rule.src))for(const b of ends(rule.dst)){if(a.distanceTo(b)<.1)continue;const from=a.clone().add(new THREE.Vector3(0,1.5,0)),to=b.clone().add(new THREE.Vector3(0,1.5,0)),mid=from.clone().lerp(to,.5);mid.y+=3;const curve=new THREE.QuadraticBezierCurve3(from,mid,to);tube(curve,rule.action==='allow'?'#6dffb3':'#ff6b7a',rule.enabled===false?.16:.6,.035);beams.push({curve,rule:true});}
     }
+    bounds.setFromObject(scene);
     const dust=new Float32Array(72*3);for(let i=0;i<72;i++){dust[i*3]=bounds.min.x+(Math.sin(i*127.1)*.5+.5)*(bounds.max.x-bounds.min.x);dust[i*3+1]=2+(i%11)*.7;dust[i*3+2]=bounds.min.z+(Math.cos(i*311.7)*.5+.5)*(bounds.max.z-bounds.min.z);}
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(dust,3));scene.add(new THREE.Points(geometry,new THREE.PointsMaterial({map:glowTexture,color:'#8bdfff',size:.18,transparent:true,opacity:.35,depthWrite:false,blending:THREE.AdditiveBlending})));
   }
+  bounds.setFromObject(scene);
+  applyZoneFocus();
   syncEditToolbar();if(selectedVM&&data.vms.some(v=>v.uuid===selectedVM))selectVM(selectedVM);colors();const signature=JSON.stringify(layers.map(l=>[l.x,l.y,l.z,l.w,l.d]));if(signature!==update.signature){update.signature=signature;reset();}wake();
 }
 function project(p,w,h){const v=p.clone().project(camera);return {x:(v.x+1)*w/2,y:(1-v.y)*h/2,visible:v.z>-1&&v.z<1};}
@@ -388,7 +319,7 @@ function layout(w,h) {
   const points=[];
   for(const l of labels){
     l.el.hidden=true;
-    if(!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
+    if(!l.zone&&!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
     let anchor=project(l.position,w,h),depth=-l.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
     if(l.owner){
       const box=models.find(m=>m.l===l).box;
@@ -396,7 +327,7 @@ function layout(w,h) {
       depth=-new THREE.Box3().setFromObject(l.owner).getCenter(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse).z;
     }else if(l.zone){
       const z=l.zone,corners=[];
-      for(const x of [z.x-z.w/2,z.x+z.w/2])for(const zz of [z.z-z.d/2,z.z+z.d/2])corners.push(new THREE.Vector3(x,.74,zz));
+      for(const x of [z.x-z.w/2,z.x+z.w/2])for(const zz of [z.z-z.d/2,z.z+z.d/2])corners.push(new THREE.Vector3(x,z.y+.74,zz));
       corners.sort((a,b)=>a.distanceToSquared(camera.position)-b.distanceToSquared(camera.position));anchor=project(corners[0],w,h);depth=-corners[0].clone().applyMatrix4(camera.matrixWorldInverse).z;
     }
     l.anchor=anchor;if(!anchor.visible)continue;
@@ -407,15 +338,15 @@ function layout(w,h) {
   }
   for(const p of points){
     const {l,box}=p;
-    const dim=!p.active&&(points.some(q=>q!==p&&core.overlaps(box,q.box)&&(q.active||q.depth<p.depth||q.depth===p.depth&&points.indexOf(q)<points.indexOf(p)))||models.some(m=>m.l!==l&&core.overlaps(box,m.box)));
-    l.el.hidden=false;l.height=box.h;l.el.classList.toggle('nw-label-dim',dim);l.el.classList.toggle('nw-label-active',p.active);
-    l.el.style.opacity=dim?'.25':'1';l.el.style.zIndex=p.active?'10000':String(1+points.filter(q=>q.depth>p.depth).length);
+    const dim=!l.zone&&!p.active&&(points.some(q=>q!==p&&core.overlaps(box,q.box)&&(q.active||q.depth<p.depth||q.depth===p.depth&&points.indexOf(q)<points.indexOf(p)))||models.some(m=>m.l!==l&&core.overlaps(box,m.box)));
+    l.el.hidden=dim&&!!l.uuid;l.height=box.h;l.el.classList.toggle('nw-label-dim',dim);l.el.classList.toggle('nw-label-active',p.active);
+    l.el.style.opacity=focusedZone&&l.owner?.userData.net&&l.owner.userData.net!==focusedZone?'.15':dim?'.25':'1';l.el.style.zIndex=p.active?'10000':String(1+points.filter(q=>q.depth>p.depth).length);
     l.el.style.width=`${box.w}px`;l.el.style.height=`${box.h}px`;l.el.style.left=`${box.x}px`;l.el.style.top=`${box.y}px`;
     if(l.kind==='vm')l.el.children[1].hidden=dim;
   }
 }
 function draw(time=0) {
-  frame=0;if(mode==='layers')return;if(mode==='top'){drawTopLines();return;}if(!active())return;
+  frame=0;if(mode==='top'){drawTopLines();return;}if(!active())return;
   const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
   if(renderer.domElement.width!==Math.round(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.round(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);
   if(Math.abs(fitAspect-w/h)>.001)fit();
@@ -423,14 +354,14 @@ function draw(time=0) {
   renderer.render(scene,camera);layout(w,h);
   if(!motion.matches&&$('#nw-traffic').checked&&particles.length)frame=requestAnimationFrame(draw);
 }
-function wake(){if(mode==='layers'){if(frame){cancelAnimationFrame(frame);frame=0;}return;}if(mode==='top'){scheduleTopLines();return;}if(active()&&!frame)frame=requestAnimationFrame(draw);else if(!active()&&frame){cancelAnimationFrame(frame);frame=0;}}
+function wake(){if(mode==='top'){scheduleTopLines();return;}if(active()&&!frame)frame=requestAnimationFrame(draw);else if(!active()&&frame){cancelAnimationFrame(frame);frame=0;}}
 function pick(event){const r=renderer.domElement.getBoundingClientRect();pointer.set((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1);ray.setFromCamera(pointer,camera);let hit=ray.intersectObjects(nodes,true).find(h=>h.object.isMesh);if(!hit)return;let node=hit.object;while(node&&!node.userData.vm)node=node.parent;return node;}
 function editToolbar(){
   const bar=document.createElement('div');bar.className='nw-edit-tools';
   for(const [id,text,fn] of [['nw-3d-edit','Edit 3D',()=>{if(editMode){if(window.NetworkUI.getData().pending?.length&&!window.confirm('Discard staged NIC changes and exit Edit?'))return;window.NetworkUI.discardEdit?.();}else window.NetworkUI.beginEdit?.();editMode=!!window.NetworkUI.getData().editing;editHintDismissed=false;update();}],['nw-3d-save','Save',async()=>{const saving=window.NetworkUI.saveEdit?.();update();await saving;editMode=!!window.NetworkUI.getData().editing;update();}],['nw-3d-discard','Discard',()=>{window.NetworkUI.discardEdit?.();editMode=false;update();}]]){const b=document.createElement('button');b.id=id;b.textContent=text;b.onclick=fn;bar.append(b);}
   const status=document.createElement('span');status.id='nw-3d-status';status.setAttribute('role','status');bar.append(status);host.append(bar);
   sceneGuide();
-  $('#nw-view-3d').textContent='3D zones';const heading=$('#nw-vm-panel').querySelector('h3');if(heading)heading.textContent='VLAN zones';
+  $('#nw-view-3d').textContent='3D layers';const heading=$('#nw-vm-panel').querySelector('h3');if(heading)heading.textContent='VLAN zones';
   host.querySelector('.nw-scene-hint').textContent='Click a VM for details · Drag empty space to orbit · Scroll to zoom';
 }
 function syncEditToolbar(){const data=window.NetworkUI.getData();editMode=!!data.editing;host.classList.toggle('nw-editing',editMode);if(renderer)renderer.domElement.style.cursor='';host.querySelector('.nw-edit-guide').hidden=!editMode||editHintDismissed;$('#nw-3d-status').textContent=data.editError||(editMode?`${data.pending?.length||0} VM changes pending`: '');$('#nw-3d-edit').textContent=editMode?'Exit Edit':'Edit 3D';$('#nw-3d-edit').setAttribute('aria-pressed',String(editMode));$('#nw-3d-edit').disabled=data.canEdit===false||!!data.saving;for(const id of ['nw-3d-save','nw-3d-discard']){$('#'+id).hidden=!editMode;$('#'+id).disabled=!!data.saving;}}
@@ -444,9 +375,41 @@ function sceneGuide(){
   legendToggle.onclick=()=>{const open=legend.classList.toggle('folded')===false;legendToggle.textContent=open?'Legend ▾':'Legend ▸';legendToggle.setAttribute('aria-expanded',String(open));wake();};legend.append(legendToggle);
   for(const [symbol,text,kind] of [['▧','Zone color = VLAN','zone'],['━ •','Pipe + moving light = traffic','traffic'],['▣','Green screen = running · gray = stopped','state'],['━ ━','Green / red = firewall allow / block','rules'],['◎','Globe = external network','external']]){const row=document.createElement('div'),icon=document.createElement('span');icon.className='nw-key-'+kind;icon.textContent=symbol;row.append(icon,document.createTextNode(text));legend.append(row);}const devices=document.createElement('div');devices.className='nw-device-legend-wrap';devices.innerHTML=core.deviceLegend();legend.append(devices);host.append(legend);
   const toolbar=$('.nw-view-tools');
-  for(const [title,ids] of [['View',['nw-view-layers','nw-view-3d','nw-view-top','nw-view-edit','nw-reset']],['Show',['nw-labels','nw-traffic','nw-lines','nw-stopped']]]){const group=document.createElement('div');group.className='nw-tool-group';group.setAttribute('role','group');group.setAttribute('aria-label',title);const name=document.createElement('span');name.className='nw-tool-title';name.textContent=title;group.append(name);for(const id of ids){const el=$('#'+id);group.append(el.closest('label')||el);}toolbar.append(group);}
+  for(const [title,ids] of [['View',['nw-view-3d','nw-view-top','nw-view-edit','nw-reset']],['Show',['nw-labels','nw-traffic','nw-lines','nw-stopped']]]){const group=document.createElement('div');group.className='nw-tool-group';group.setAttribute('role','group');group.setAttribute('aria-label',title);const name=document.createElement('span');name.className='nw-tool-title';name.textContent=title;group.append(name);for(const id of ids){const el=$('#'+id);group.append(el.closest('label')||el);}toolbar.append(group);}
 }
-function floorPoint(e){pick(e);plane.set(new THREE.Vector3(0,1,0),-.76);return ray.ray.intersectPlane(plane,intersection);}
+// Ray-test every floor at its own height, choosing the visible front hit.
+function floorPoint(e, fallback=false){
+  pick(e);const candidates=[];
+  zones.forEach((z,i)=>{
+    plane.set(new THREE.Vector3(0,1,0),-(z.y+.76));
+    const p=ray.ray.intersectPlane(plane,new THREE.Vector3());
+    if(p&&core.zoneAt([z],p)===0)candidates.push({p,i,d:p.distanceToSquared(ray.ray.origin)});
+  });
+  candidates.sort((a,b)=>a.d-b.d);
+  if(candidates.length)return intersection.copy(candidates[0].p);
+  if(fallback&&drag){plane.set(new THREE.Vector3(0,1,0),-(drag.node.userData.layer.y+.76));return ray.ray.intersectPlane(plane,intersection);}
+  return null;
+}
+function applyZoneFocus(){
+  for(const l of labels)if(l.zone)l.el.setAttribute('aria-pressed',String(zoneNetworks[zones.indexOf(l.zone)]?.name===focusedZone));
+  for(const zone of zoneGroups)for(const object of zone.objects)object.traverse(o=>{
+    if(!o.material)return;
+    if(o.userData.focusOpacity===undefined){
+      // Cached fill materials are shared across zones; isolate them once.
+      if(materialCache.has(o.material))o.material=o.material.clone();
+      o.userData.focusOpacity=o.material.opacity;o.userData.focusDepth=o.material.depthWrite;
+    }
+    const dim=focusedZone&&zone.name!==focusedZone;
+    o.material.opacity=o.userData.focusOpacity*(dim?.12:1);o.material.transparent=true;o.material.depthWrite=dim?false:o.userData.focusDepth;
+  });
+}
+function focusZone(name){
+  if(focusedZone===name){reset();return;}
+  const i=zoneNetworks.findIndex(n=>n.name===name);if(i<0)return;
+  focusedZone=name;applyZoneFocus();
+  const target=new THREE.Vector3(zones[i].x,zones[i].y+1,zones[i].z),delta=target.clone().sub(controls.target);
+  camera.position.add(delta);controls.target.copy(target);controls.update();wake();
+}
 function targetAt(e){
   const node=pick(e);if(node)return `vm:${node.userData.vm.name}`;
   if(ray.intersectObjects(equipment,true).some(h=>h.object.userData.endpoint==='any'))return 'any';
@@ -456,10 +419,10 @@ function down(e){if(e.button!==0)return;const node=pick(e);if(!node)return;e.sto
 function move(e){if(!drag){const node=pick(e),next=node?.userData.vm.uuid || null;const hit=ray.intersectObjects(equipment,true)[0]?.object;const object=node||labels.find(l=>l.owner&&hit&&l.owner.getObjectById(hit.id))?.owner||null;if(object!==hoveredObject){hoveredObject=object;wake();}renderer.domElement.style.cursor=node&&editMode?'grab':'';if(next!==hover){hover=next;wake();}return;}
   if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5 && !drag.moved)return;
   drag.moved=true;
-  if(floorPoint(e)){
+  if(floorPoint(e,true)){
     const n=drag.node;
     if(drag.rule){if(rulePreview){scene.remove(rulePreview);rulePreview.geometry.dispose();rulePreview.material.dispose();}const g=new THREE.BufferGeometry().setFromPoints([n.position,intersection.clone()]);rulePreview=new THREE.Line(g,new THREE.LineDashedMaterial({color:'#ffcb66',dashSize:.3,gapSize:.2}));rulePreview.computeLineDistances();scene.add(rulePreview);}
-    else {n.position.x=intersection.x;n.position.z=intersection.z;}
+    else n.position.copy(intersection);
     wake();
   }
 }
@@ -483,24 +446,23 @@ function up(e){if(!drag)return;const {node,moved,rule}=drag;
   update();wake();
 }
 rendererClickSetup();
-function rendererClickSetup(){document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drag){finishDrag(false);update();wake();}});host.addEventListener('click',e=>{if(!editMode&&renderer&&e.target===renderer.domElement){const node=pick(e);if(node)selectVM(node.userData.vm.uuid);}});}
+function rendererClickSetup(){document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drag){finishDrag(false);update();wake();}});host.addEventListener('click',e=>{if(!editMode&&renderer&&e.target===renderer.domElement){const node=pick(e);if(node)selectVM(node.userData.vm.uuid);else if(floorPoint(e)){const i=core.zoneAt(zones,intersection);if(i>=0)focusZone(zoneNetworks[i].name);}}});}
 function setView(next){
-  if(!['layers','3d','top','edit'].includes(next))next='layers';
+  if(!['3d','top','edit'].includes(next))next='3d';
   if(drag)finishDrag(false);if(ntopoEditing()&&!editMode)return;
   mode=next;try{localStorage.setItem('nw-topology-view',next);}catch{/* Session view still works. */}
-  host.classList.toggle('nw-mode-top',next==='top');host.classList.toggle('nw-mode-layers',next==='layers');
+  host.classList.toggle('nw-mode-top',next==='top');
   $('#nw-legacy').hidden=next!=='edit';$('#nw-three-wrap').hidden=next==='edit';
-  for(const [id,view] of [['nw-view-layers','layers'],['nw-view-3d','3d'],['nw-view-top','top'],['nw-view-edit','edit']])$('#'+id).setAttribute('aria-pressed',String(next===view));
-  host.setAttribute('data-view',next);topBoard.hidden=next!=='top';layerBoard.hidden=next!=='layers';layerTools.hidden=next!=='layers';
+  for(const [id,view] of [['nw-view-3d','3d'],['nw-view-top','top'],['nw-view-edit','edit']])$('#'+id).setAttribute('aria-pressed',String(next===view));
+  host.setAttribute('data-view',next);topBoard.hidden=next!=='top';
   if(next!=='edit'){update();reset();}else window.drawTopology?.();wake();
 }
 function ntopoEditing(){if(!editMode&&$('#topo-edit-tools').hidden===false){window.alert('Save or cancel the topology draft before switching views.');return true;}return false;}
-$('#nw-view-layers').onclick=()=>setView('layers');
 $('#nw-view-3d').onclick=()=>setView('3d');$('#nw-view-top').onclick=()=>setView('top');$('#nw-view-edit').onclick=()=>setView('edit');$('#nw-reset').onclick=reset;
 for(const id of ['nw-labels','nw-traffic','nw-lines','nw-stopped'])$('#'+id).onchange=()=>{update();fit();wake();};
 new MutationObserver(wake).observe($('#page-network'),{attributes:true,attributeFilter:['class']});
 new MutationObserver(wake).observe($('#tab-net-topology'),{attributes:true,attributeFilter:['class']});
 document.addEventListener('visibilitychange',wake);motion.addEventListener('change',wake);
 window.Network3D={update,colors,dragging:()=>Boolean(drag||topDrag)};
-let initialView='layers';try{initialView=localStorage.getItem('nw-topology-view')||'layers';}catch{/* Layers is the storage-free default. */}
+let initialView='3d';try{initialView=localStorage.getItem('nw-topology-view')||'3d';}catch{/* 3D is the storage-free default. */}
 setView(initialView);
