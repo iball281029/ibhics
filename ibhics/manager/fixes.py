@@ -92,6 +92,18 @@ RULES = (
         "Samba unavailable on n2; run: apt install samba",
     ),
     Rule(
+        "share_cluster_local",
+        "file shares live on Virtual Storage",
+        "ในคลัสเตอร์ File share ต้องอยู่บน Virtual Storage",
+        "pool ของ node เดียวจะหายไปพร้อม node นั้น จึงใช้ได้เฉพาะระบบ node เดียว",
+        (
+            "เลือก Storage เป็น Virtual Storage · cluster",
+            "ถ้ายังไม่มี ให้สร้างที่ Storage > Virtual Storage ก่อน",
+        ),
+        "#storage",
+        "in a cluster, file shares live on Virtual Storage; choose virtualstorage",
+    ),
+    Rule(
         "pci_passthrough",
         "PCI passthrough|VM uses a passthrough device|no matching ready passthrough",
         "อุปกรณ์ GPU / PCI ยังใช้งานไม่ได้",
