@@ -20,6 +20,21 @@ class Rule:
 
 RULES = (
     Rule(
+        "pci_passthrough",
+        "PCI passthrough|VM uses a passthrough device|no matching ready passthrough",
+        "อุปกรณ์ GPU / PCI ยังใช้งานไม่ได้",
+        "อุปกรณ์ผูกกับ host, ถูกใช้งาน หรือ IOMMU ยังไม่พร้อม",
+        (
+            "ตรวจ GPU & PCI ในหน้า Node และ VM Hardware ห้ามส่งจอ console หรืออุปกรณ์ host ให้ VM",
+            "หากต้องเปิด IOMMU: เปิด VT-d/AMD-Vi ใน BIOS เพิ่ม intel_iommu=on iommu=pt "
+            "(AMD ใช้ amd_iommu=on) ใน /etc/default/grub แล้ว update-grub และ reboot ช่วงบำรุงรักษา",
+            "Live migration และ Auto balance ต้องถอดอุปกรณ์ก่อน; "
+            "HA ต้องมีอุปกรณ์และ vGPU profile ที่ตรงกันและพร้อมบน node อื่น",
+        ),
+        "#cluster",
+        "PCI passthrough 0000:01:00.0: needs_iommu",
+    ),
+    Rule(
         "maintenance",
         "node (?P<node>[\\w.-]+) is in maintenance mode",
         "Node อยู่ในโหมดบำรุงรักษา",

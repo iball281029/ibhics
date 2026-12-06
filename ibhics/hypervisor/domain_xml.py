@@ -5,6 +5,7 @@ Kept free of the libvirt bindings so it can be unit tested on any machine.
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 
 from .base import ADVANCED_FIELDS, DiskSpec, Firmware, NicSpec, VMSpec
@@ -421,10 +422,32 @@ def apply_hardware_xml(
             type="tablet" if spec.mouse == "tablet" else "mouse",
             bus="usb" if spec.mouse == "tablet" else "ps2",
         )
-    if "ballooning" in fields:
+    if "hostdevs" in fields:
+        apply_hostdevs_xml(root, spec)
+    if "kvm_hidden" in fields:
+        features = root.find("features")
+        kvm = features.find("kvm")
+        if kvm is not None:
+            features.remove(kvm)
+        hyperv = features.find("hyperv")
+        if hyperv is not None:
+            for el in hyperv.findall("vendor_id"):
+                hyperv.remove(el)
+        if spec.kvm_hidden:
+            ET.SubElement(ET.SubElement(features, "kvm"), "hidden", state="on")
+            if hyperv is None:
+                hyperv = ET.SubElement(features, "hyperv")
+            ET.SubElement(hyperv, "vendor_id", state="on", value="ibhicsgpu123")
+    if "ballooning" in fields or "hostdevs" in fields:
         for el in devices.findall("memballoon"):
             devices.remove(el)
-        ET.SubElement(devices, "memballoon", model="virtio" if spec.ballooning else "none")
+        ET.SubElement(
+            devices,
+            "memballoon",
+            model="virtio"
+            if spec.ballooning and not any(d["kind"] == "pci" for d in spec.hostdevs)
+            else "none",
+        )
     if "serial_port" in fields:
         if not spec.serial_port:
             for tag in ("serial", "console"):
@@ -453,3 +476,79 @@ def apply_hardware_xml(
                 devices, "tpm", model="tpm-crb" if spec.machine_type == "q35" else "tpm-tis"
             )
             ET.SubElement(tpm, "backend", type="emulator", version="2.0")
+
+
+def apply_hostdevs_xml(root: ET.Element, spec: VMSpec) -> None:
+    devices = root.find("devices")
+    for el in devices.findall("hostdev"):
+        devices.remove(el)
+    meta = root.find(f"metadata/{{{META_NS}}}vm")
+    if meta is not None:
+        for el in meta.findall(f"{{{META_NS}}}hostdevs"):
+            meta.remove(el)
+    for mem in root.findall("memoryBacking/locked"):
+        root.find("memoryBacking").remove(mem)
+    if not spec.hostdevs:
+        return
+    ET.SubElement(vm_meta(root), f"{{{META_NS}}}hostdevs").text = json.dumps(spec.hostdevs)
+    if any(d["kind"] == "pci" for d in spec.hostdevs):
+        backing = root.find("memoryBacking")
+        if backing is None:
+            backing = ET.SubElement(root, "memoryBacking")
+        ET.SubElement(backing, "locked")
+    for d in spec.hostdevs:
+        if d["kind"] == "mdev":
+            el = ET.SubElement(devices, "hostdev", mode="subsystem", type="mdev", model="vfio-pci")
+            ET.SubElement(ET.SubElement(el, "source"), "address", uuid=d["mdev_uuid"])
+        else:
+            el = ET.SubElement(devices, "hostdev", mode="subsystem", type="pci", managed="yes")
+            domain, bus, slot = d["address"].split(":")
+            slot, function = slot.split(".")
+            ET.SubElement(
+                ET.SubElement(el, "source"),
+                "address",
+                domain="0x" + domain,
+                bus="0x" + bus,
+                slot="0x" + slot,
+                function="0x" + function,
+            )
+            if d.get("rom_bar") is not None:
+                ET.SubElement(el, "rom", bar="on" if d["rom_bar"] else "off")
+
+
+def hostdevs_from_xml(root: ET.Element) -> list[dict]:
+    saved = root.findtext(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}hostdevs")
+    out = []
+    for el in root.findall("devices/hostdev[@type='pci']"):
+        a = el.find("source/address")
+        if a is not None:
+            out.append(
+                dict(
+                    kind="pci",
+                    address=(
+                        f"{int(a.get('domain', '0'), 0):04x}:{int(a.get('bus'), 0):02x}:"
+                        f"{int(a.get('slot'), 0):02x}.{int(a.get('function'), 0):x}"
+                    ),
+                )
+            )
+    if saved:
+        from .base import InvalidState
+        from .pci import validate_hostdevs
+
+        configured = json.loads(saved)
+        validate_hostdevs(configured)
+        actual_pci = {d["address"] for d in out}
+        actual_mdev = {
+            el.get("uuid") for el in root.findall("devices/hostdev[@type='mdev']/source/address")
+        }
+        if actual_pci != {
+            d["address"] for d in configured if d["kind"] == "pci"
+        } or actual_mdev != {d["mdev_uuid"] for d in configured if d["kind"] == "mdev"}:
+            raise InvalidState("PCI passthrough metadata does not match the domain devices")
+        return configured
+    # Unmanaged mdevs need parent/profile information before they can be managed safely.
+    if root.find("devices/hostdev[@type='mdev']") is not None:
+        from .base import InvalidState
+
+        raise InvalidState("PCI passthrough mdev definition lacks managed parent/profile metadata")
+    return out

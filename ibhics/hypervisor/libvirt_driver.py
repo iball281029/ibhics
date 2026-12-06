@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape, quoteattr
 from xml.sax.saxutils import escape as xml_escape
 
-from . import customize, edge, hybrid, terminal, vmstats
+from . import customize, edge, hybrid, pci, terminal, vmstats
 from .base import (
     ADVANCED_FIELDS,
     VIDEO_MODELS,
@@ -68,6 +68,7 @@ from .domain_xml import (
     disk_error_protected,
     disk_iothread_ids,
     file_name,
+    hostdevs_from_xml,
     hotplug_ready,
     make_hotplug_ready,
     nic_element,
@@ -222,6 +223,16 @@ class LibvirtDriver(HypervisorDriver):
 
         return status()
 
+    def pci_inventory(self) -> dict:
+        return pci.inventory(vms=self.list_vms())
+
+    def _prepare_hostdevs(self, spec: VMSpec, own_uuid="") -> None:
+        if spec.hostdevs:
+            spec.validate()
+            catalog = self.pci_inventory()
+            spec.hostdevs = pci.expanded(spec.hostdevs, catalog)
+            pci.check(spec.hostdevs, catalog, own_uuid)
+
     def hardware_capabilities(self) -> dict:
         import json
 
@@ -256,9 +267,11 @@ class LibvirtDriver(HypervisorDriver):
             caps["keymaps"].append("th")
         return caps
 
+    @pci.serialized
     def create_vm(self, spec: VMSpec) -> VMInfo:
         spec.validate()
         self.validate_hardware(spec)
+        self._prepare_hostdevs(spec)
         spec.linked_to = ""  # new disks are never overlays; only clone_vm makes those
         try:
             self._conn.lookupByName(spec.name)
@@ -302,12 +315,15 @@ class LibvirtDriver(HypervisorDriver):
             self._conn.defineXML(ET.tostring(root, encoding="unicode"))
         return self._info(self._lookup(uuid))
 
+    @pci.serialized
     def update_vm(self, uuid: str, edit: VMEdit) -> VMInfo:
         dom = self._lookup(uuid)
         current = self._info(dom)
         new = edit.apply_to(current.spec)
         running = dom.isActive()
         self.validate_hardware(new, current.spec)
+        if edit.hostdevs is not None:
+            self._prepare_hostdevs(new, uuid)
         advanced_changed = any(getattr(new, k) != getattr(current.spec, k) for k in ADVANCED_FIELDS)
         if running and (
             advanced_changed or (new.cpu_sockets is not None and new.vcpus != current.spec.vcpus)
@@ -429,6 +445,12 @@ class LibvirtDriver(HypervisorDriver):
                 vol.delete(0)
             raise
 
+        if edit.hostdevs is not None:
+            retained = {d.get("mdev_uuid") for d in new.hostdevs}
+            # Ownership comes from the original definition, never client supplied fields.
+            for el in root.findall(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}mdev-owned"):
+                if el.get("uuid") not in retained:
+                    pci.remove_mdevs([Path("/sys/bus/mdev/devices") / el.get("uuid")])
         for vol, dev, size in resize:
             if running:
                 dom.blockResize(dev, size, libvirt.VIR_DOMAIN_BLOCK_RESIZE_BYTES)
@@ -542,6 +564,7 @@ class LibvirtDriver(HypervisorDriver):
             devices.append(el)
             attach.append(el)
 
+    @pci.serialized
     def start_vm(self, uuid: str) -> VMInfo:
         dom = self._lookup(uuid)
         if dom.isActive():
@@ -561,19 +584,40 @@ class LibvirtDriver(HypervisorDriver):
             )
         if recycled_at(root):
             raise InvalidState("this VM is in the recycle bin: restore it first")
-        self._nvram_qcow2(dom)
-        self._add_tablet(dom)
-        self._enforce_disk_error_policy(dom)
-        previous = self._normalize_disk_io(dom)
+        spec = None
+        if (
+            root.find("devices/hostdev") is not None
+            or root.find(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}hostdevs") is not None
+        ):
+            spec = _spec_from_xml(ET.tostring(root, encoding="unicode"))
+            self._prepare_hostdevs(spec, uuid)
+        owned = [
+            el.get("uuid")
+            for el in root.findall(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}mdev-owned")
+        ]
+        created_mdevs = pci.create_mdevs(spec.hostdevs if spec else [], owned=owned)
         try:
-            dom.create()
-        except libvirt.libvirtError:
-            if previous is None:
-                raise
-            # The tuned definition did not start: put the old one back and start that.
-            log.warning("start with tuned disk I/O failed; restoring the previous definition")
-            dom = self._conn.defineXML(previous)
-            dom.create()
+            if spec and spec.hostdevs:
+                apply_hardware_xml(root, spec, ("hostdevs",))
+                for path in created_mdevs:
+                    ET.SubElement(vm_meta(root), f"{{{META_NS}}}mdev-owned", uuid=path.name)
+                dom = self._conn.defineXML(ET.tostring(root, encoding="unicode"))
+            self._nvram_qcow2(dom)
+            self._add_tablet(dom)
+            self._enforce_disk_error_policy(dom)
+            previous = self._normalize_disk_io(dom)
+            try:
+                dom.create()
+            except libvirt.libvirtError:
+                if previous is None:
+                    raise
+                # The tuned definition did not start: put the old one back and start that.
+                log.warning("start with tuned disk I/O failed; restoring the previous definition")
+                dom = self._conn.defineXML(previous)
+                dom.create()
+        except Exception:
+            pci.remove_mdevs(created_mdevs)
+            raise
         return self._info(dom)
 
     def _enforce_disk_error_policy(self, dom) -> None:
@@ -638,12 +682,14 @@ class LibvirtDriver(HypervisorDriver):
             dom.reboot(0)
         return self._info(dom)
 
+    @pci.serialized
     def delete_vm(self, uuid: str) -> None:
         dom = self._lookup(uuid)
         if dom.isActive():
             raise InvalidState("stop the VM before deleting it")
         self._refuse_if_linked(uuid, "deleting the template")
         root = ET.fromstring(dom.XMLDesc(0))
+        self._remove_managed_mdevs(root)
         seed = Path(self.seed_dir) / f"{file_name(dom.name())}-seed.iso"
         seed.unlink(missing_ok=True)
         for disk in root.findall("./devices/disk[@device='disk']"):
@@ -1799,11 +1845,28 @@ class LibvirtDriver(HypervisorDriver):
             raise VMExists(f"VM {root.findtext('name')!r} is already defined here")
         return self._info(self._conn.defineXML(ET.tostring(root, encoding="unicode")))
 
+    def _remove_managed_mdevs(self, root) -> None:
+        owned = {
+            el.get("uuid")
+            for el in root.findall(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}mdev-owned")
+        }
+        devices = hostdevs_from_xml(root)
+        pci.validate_hostdevs(devices)
+        pci.remove_mdevs(
+            [
+                Path("/sys/bus/mdev/devices") / d["mdev_uuid"]
+                for d in devices
+                if d["kind"] == "mdev" and d["mdev_uuid"] in owned
+            ]
+        )
+
+    @pci.serialized
     def forget_vm(self, uuid: str) -> None:
         dom = self._lookup(uuid)
         files = self._local_files_of(ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)))
         if dom.isActive():
             dom.destroy()
+        self._remove_managed_mdevs(ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)))
         dom.undefineFlags(
             libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
             | libvirt.VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
@@ -2412,6 +2475,8 @@ def _spec_from_xml(xml: str) -> VMSpec:
     uefi = os_el is not None and (os_el.get("firmware") == "efi" or os_el.find("nvram") is not None)
     firmware = Firmware.UEFI if uefi else Firmware.BIOS
     return VMSpec(
+        hostdevs=hostdevs_from_xml(root),
+        kvm_hidden=root.find("features/kvm/hidden[@state='on']") is not None,
         name=root.findtext(f"metadata/{{{NAME_NS}}}name") or root.findtext("name", ""),
         video=_video_of(root),
         secure_boot=root.find("os/firmware/feature[@name='secure-boot'][@enabled='yes']")

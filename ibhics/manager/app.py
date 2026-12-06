@@ -1101,6 +1101,36 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @api.get("/nodes/{name}/pci")
+    def node_pci(name: str) -> dict:
+        return cluster.member(name).driver.pci_inventory()
+
+    @api.get("/gpu-overview")
+    def gpu_overview() -> dict:
+        nodes, errors = [], []
+        for member in cluster.compute_members():
+            try:
+                catalog = member.driver.pci_inventory()
+                nodes.append(
+                    {
+                        "node": member.name,
+                        **catalog,
+                        "devices": [d for d in catalog["devices"] if d["kind"] == "gpu"],
+                    }
+                )
+            except Exception as exc:
+                errors.append({"node": member.name, "error": str(exc)})
+        return {"nodes": nodes, "errors": errors}
+
+    def check_hostdev_permission(request: Request) -> None:
+        user = getattr(request.state, "user", None)
+        if auth is not None and (
+            user is None or (user.role != Role.ADMIN and "cluster" not in auth.permissions(user))
+        ):
+            raise Forbidden(
+                "attaching host devices requires admin or cluster permission and VM edit permission"
+            )
+
     @api.get("/nodes/{name}/hardware-capabilities")
     def hardware_capabilities(name: str) -> dict:
         return cluster.member(name).driver.hardware_capabilities()
@@ -1516,8 +1546,12 @@ def create_app(
         return [VMOut.from_info(vm, member.name) for member, vm in cluster.all_vms()]
 
     @api.post("/vms", response_model=VMOut, status_code=status.HTTP_201_CREATED)
-    def create_vm(body: VMCreate) -> VMOut:
+    def create_vm(body: VMCreate, request: Request) -> VMOut:
         cluster.require_quorum()
+        if body.hostdevs:
+            check_hostdev_permission(request)
+            if not body.node:
+                raise ValueError("Select a node before attaching GPU or PCI devices")
         for _, vm in cluster.all_vms():
             if vm.spec.name == body.name:
                 where = " (in the recycle bin)" if vm.spec.recycled else ""
@@ -1607,10 +1641,12 @@ def create_app(
         return VMOut.from_info(member.driver.insert_cdrom(uuid, body.iso), member.name)
 
     @api.patch("/vms/{uuid}", response_model=VMOut)
-    def update_vm(uuid: str, body: VMEditIn) -> VMOut:
+    def update_vm(uuid: str, body: VMEditIn, request: Request) -> VMOut:
         """Change CPU, memory, disks, NICs, boot order and options."""
         cluster.require_quorum()
         member, _ = cluster.find_vm(uuid)
+        if body.hostdevs is not None:
+            check_hostdev_permission(request)
         edit = body.to_edit()
         if edit.nics:
             # A NIC on a switch this node lacks fails deep in libvirt; say so plainly.

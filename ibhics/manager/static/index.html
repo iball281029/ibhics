@@ -477,6 +477,7 @@
         <div class="subpage active" id="tab-node-summary">
           <div class="cards">
             <div class="card"><h3>Hardware</h3><dl class="kv" id="node-hw"></dl></div>
+            <div class="card"><h3>GPU &amp; PCI</h3><div id="node-pci">Loading…</div></div>
             <div class="card"><h3>System</h3><dl class="kv" id="node-sys"></dl></div>
           </div>
           <div class="card wide" id="node-health"><h3>Device health</h3>
@@ -1007,6 +1008,7 @@
             <div class="hw-head"><svg><use href="#i-nic"/></svg><b>Network</b></div>
             <select name="network" class="net-list"><option value="default">default</option></select>
           </div>
+          <section class="wide pci-picker"></section>
           <details class="wide"><summary>Console and advanced hardware</summary><div class="form-grid"><label>CPU mode <select name="cpu_mode"><option value="default">Default (host-model)</option><option value="host-passthrough">Use CPU from host</option></select></label>
 <label>Mouse <select name="mouse"><option value="tablet">USB tablet</option><option value="ps2">PS/2 mouse</option></select></label>
 <label>Console keyboard <select name="keymap"><option value="default">default</option><option value="en-us">en-us</option><option value="en-gb">en-gb</option><option value="de">de</option><option value="fr">fr</option><option value="es">es</option><option value="it">it</option><option value="ja">ja</option><option value="th" disabled>th (requires node keymap)</option></select></label>
@@ -1015,6 +1017,7 @@
 <label class="check"><input type="checkbox" name="ballooning" checked> Memory ballooning</label>
 <label class="check"><input type="checkbox" name="serial_port" checked> Serial console (PTY)</label>
 <label class="check"><input type="checkbox" name="usb_controller"> USB 3 controller</label>
+<label class="check"><input type="checkbox" name="kvm_hidden"> Hide KVM / vendor ID (NVIDIA consumer)</label>
 <label class="check"><input type="checkbox" name="tpm" disabled> TPM 2.0</label><span class="hint hw-cap-hint">Select a node to check swtpm and firmware support.</span>
 <p class="hint wide">CPU mode, console and advanced hardware changes require a stopped VM. Host CPU mode requires compatible destination CPUs for migration.</p>
 <label class="check"><input type="checkbox" name="secure_boot" disabled> Secure Boot (UEFI / Q35)</label>
@@ -1078,6 +1081,7 @@
     </div>
     <div class="tabs" id="edit-tabs"><button type="button" data-tab="edit-hw" class="active">Hardware</button><button type="button" data-tab="edit-opts">Options</button></div>
     <div class="subpage active" id="tab-edit-hw">
+      <section class="pci-picker"></section>
       <div class="hw-edit">
         <div class="hw-list">
           <ul id="edit-items"></ul>
@@ -1102,6 +1106,7 @@
 <label class="check"><input type="checkbox" name="ballooning" checked> Memory ballooning</label>
 <label class="check"><input type="checkbox" name="serial_port" checked> Serial console (PTY)</label>
 <label class="check"><input type="checkbox" name="usb_controller"> USB 3 controller</label>
+<label class="check"><input type="checkbox" name="kvm_hidden"> Hide KVM / vendor ID (NVIDIA consumer)</label>
 <label class="check"><input type="checkbox" name="tpm" disabled> TPM 2.0</label><span class="hint hw-cap-hint">Select a node to check swtpm and firmware support.</span>
 <p class="hint wide">CPU mode, console and advanced hardware changes require a stopped VM. Host CPU mode requires compatible destination CPUs for migration.</p></div></details>
       </div>
