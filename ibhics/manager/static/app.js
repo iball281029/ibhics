@@ -1943,7 +1943,7 @@ handlers["deploy-dialog"] = async (f, ctx) => {
 
 // ---------- edit VM ----------
 // A list of the VM's parts on the left, the selected part's settings on the right.
-const VM_ADVANCED_DEFAULTS = { cpu_mode: "default", mouse: "tablet", keymap: "default", boot_menu_seconds: 0, restart_on_crash: true, ballooning: true, serial_port: true, usb_controller: false, tpm: false };
+const VM_ADVANCED_DEFAULTS = { cpu_mode: "default", mouse: "tablet", keymap: "default", boot_menu_seconds: 0, restart_on_crash: true, ballooning: true, serial_port: true, usb_controller: false, tpm: false, kvm_hidden: false };
 function hardwareFormValues(f) {
   return Object.fromEntries(Object.entries(VM_ADVANCED_DEFAULTS).map(([key, value]) => [key,
     typeof value === "boolean" ? f.get(key) === "on" : typeof value === "number" ? Number(f.get(key)) : f.get(key) || value]));
@@ -1976,6 +1976,8 @@ async function openEdit(uuid) {
     else input.value = vm[key] ?? fallback;
   }
   $("#edit-machine").textContent = vm.machine_type || "q35";
+  $("#edit-form").pciSelection = structuredClone(vm.hostdevs || []);
+  $("#edit-form").pciChanged = false;
   await updateHardwareCapabilities($("#edit-form"), vm.node);
   $("#edit-title").textContent = `Edit virtual machine (${vm.name})`;
   $("#edit-firmware").textContent = (vm.firmware === "uefi" ? "UEFI" : "BIOS") + (vm.secure_boot ? " · Secure Boot" : "");
@@ -2102,6 +2104,7 @@ handlers["edit-dialog"] = async (f, { uuid }) => {
     vcpus: e.vcpus, memory_mb: e.memory_mb, boot: e.boot.length ? e.boot : ["hd"],
     autostart: f.get("autostart") === "on", video: e.video,
     ...hardwareFormValues(f),
+    ...($("#edit-form").pciChanged ? { hostdevs: $("#edit-form").pciSelection } : {}),
     ...($("#edit-form").elements.tpm.disabled ? { tpm: e.vm.tpm || false } : {}),
     ...(e.topologyChanged ? { cpu_sockets: e.cpu_sockets, cpu_cores: e.cpu_cores } : {}),
     disks: e.disks.map((d) => (d.index == null ? { size_gb: d.size_gb, pool: d.pool } : { index: d.index, size_gb: d.size_gb })),
@@ -2126,6 +2129,8 @@ const vmWiz = wizard("vm-dialog", {
     f.elements.memory_gb.value = 4;
     f.elements.disk_gb.value = 60;
     vmWizOs(f);
+    f.pciSelection = [];
+    f.pciChanged = false;
     updateHardwareCapabilities(f, f.elements.node.value);
     syncPresets(f);
   },
@@ -2211,6 +2216,7 @@ handlers["vm-dialog"] = async (f) => {
   const { legacy, nic } = osProfile(f.get("os_family"), (f.get("os_type") || "").toLowerCase());
   const body = {
     name: f.get("name"),
+    hostdevs: form.pciSelection || [],
     vcpus: Number(f.get("cpu_sockets")) * Number(f.get("cpu_cores")),
     cpu_sockets: Number(f.get("cpu_sockets")), cpu_cores: Number(f.get("cpu_cores")),
     ...hardwareFormValues(f),
@@ -2249,12 +2255,65 @@ $("#vm-form").addEventListener("change", () => {
   f.vcpus.value = Number(f.cpu_sockets.value) * Number(f.cpu_cores.value);
 });
 
+// PCI inventory is advisory; start repeats the safety checks on the owning node.
+function pciDeviceCard(d) {
+  const color = d.eligibility === "ready" ? "online" : d.eligibility === "attached" ? "warning" : "offline";
+  return `<b>${esc(d.name || d.address)}</b> <span class="badge ${color}">${esc(d.eligibility)}</span><p>${esc(d.reason || d.eligibility)}</p><small>${esc(d.address)} · ${esc(d.vendor)}:${esc(d.device)} · ${esc(d.driver || "No driver")} · IOMMU ${esc(d.iommu_group ?? "—")} (${esc((d.group_members || []).join(", "))}) · NUMA ${esc(d.numa_node)} · SR-IOV ${esc(d.sriov_numvfs || 0)}/${esc(d.sriov_totalvfs || 0)}</small>${(d.attached || []).length ? `<p>VM: ${d.attached.map(a => esc(a.name)).join(", ")}</p>` : ""}`;
+}
+async function loadPciPicker(form, node) {
+  const box = $(".pci-picker", form);
+  if (!box) return;
+  const request = (form.pciRequest || 0) + 1;
+  form.pciRequest = request;
+  if (form.pciNode !== node && form.id !== "edit-form") form.pciSelection = [];
+  form.pciNode = node;
+  box.innerHTML = "<h4>GPU &amp; PCI devices</h4><p>Select a node first / เลือก node ก่อนค่ะ</p>";
+  if (!node) return;
+  try {
+    const data = await api(`/nodes/${encodeURIComponent(node)}/pci`);
+    if (form.pciRequest !== request) return;
+    const editable = canManage("vms") && canManage("cluster") && (form.id !== "edit-form" || editing.vm.state === "stopped");
+    box.innerHTML = `<h4>GPU &amp; PCI devices</h4><p>อุปกรณ์ผูกกับ ${esc(node)} · ต้องปิด VM ก่อนแก้ · ใช้ live migration / Auto balance ไม่ได้ · GPU แนะนำ Q35 + UEFI · PCI จะปิด ballooning และ lock memory</p>${data.devices.map(d => {
+      const selected = (form.pciSelection || []).find(h => h.address === d.address);
+      const own = form.id === "edit-form" && (d.attached || []).every(a => a.uuid === editing.vm.uuid);
+      const ready = d.eligibility === "ready" || (d.eligibility === "attached" && own);
+      const mdevAvailable = ["ready", "attached"].includes(d.eligibility) && !(d.attached || []).some(a => a.kind === "pci" && (!own));
+      return `<article class="card">${pciDeviceCard(d)}<label>Attach <select data-pci-address="${esc(d.address)}" ${editable ? "" : "disabled"}><option value="">None</option><option value="pci" ${ready ? "" : "disabled"} ${selected?.kind === "pci" ? "selected" : ""}>PCI (all functions in this slot)</option>${(d.mdev_types || []).map(p => `<option value="${esc(p.id)}" ${mdevAvailable && (p.available_instances > 0 || selected?.mdev_type === p.id) ? "" : "disabled"} ${selected?.mdev_type === p.id ? "selected" : ""}>vGPU: ${esc(p.name)} · ${esc(p.available_instances)} left · ${esc(p.description)}</option>`).join("")}</select></label><label>ROM BAR <select data-pci-rom="${esc(d.address)}" ${editable ? "" : "disabled"}><option value="">Default</option><option value="on" ${selected?.rom_bar === true ? "selected" : ""}>On</option><option value="off" ${selected?.rom_bar === false ? "selected" : ""}>Off</option></select></label></article>`;
+    }).join("") || "<p>ไม่พบอุปกรณ์ PCI</p>"}<details><summary>วิธีเปิด IOMMU / แก้ไข</summary><p>${esc(data.guidance)}</p><p>ห้ามส่งจอ console, NIC หรือ storage ที่ host ใช้งานให้ VM</p></details>`;
+    box.onchange = event => {
+      const address = event.target.dataset.pciAddress || event.target.dataset.pciRom;
+      if (!address || !editable) return;
+      if (event.target.dataset.pciRom) {
+        form.pciSelection = (form.pciSelection || []).map(h => h.address !== address ? h : { ...h, rom_bar: event.target.value === "" ? undefined : event.target.value === "on" });
+      } else {
+        const value = event.target.value;
+        // Multifunction PCI entries are expanded by the node; removing the slot removes its audio too.
+        form.pciSelection = (form.pciSelection || []).filter(h => h.address.split(".")[0] !== address.split(".")[0]);
+        if (value) form.pciSelection.push(value === "pci" ? { address, kind: "pci", multifunction: true } : { address, kind: "mdev", mdev_type: value });
+      }
+      form.pciChanged = true;
+    };
+  } catch (err) {
+    if (form.pciRequest === request) box.textContent = `GPU & PCI inventory unavailable: ${err.message}`;
+  }
+}
+async function loadNodePci(name) {
+  try {
+    const data = await api(`/nodes/${encodeURIComponent(name)}/pci`);
+    if (nodeFromHash() !== name) return;
+    $("#node-pci").innerHTML = data.devices.map(d => `<article>${pciDeviceCard(d)}${(d.mdev_types || []).map(p => `<p>vGPU ${esc(p.name)}: ${esc(p.available_instances)} left</p>`).join("")}</article>`).join("") || "No PCI devices found";
+  } catch (err) {
+    if (nodeFromHash() === name) $("#node-pci").textContent = `GPU & PCI unavailable: ${err.message}`;
+  }
+}
+
 async function updateHardwareCapabilities(form, node) {
   const request = (form.hardwareCapsRequest || 0) + 1;
   form.hardwareCapsRequest = request;
   let caps = {};
   if (node) { try { caps = await api(`/nodes/${encodeURIComponent(node)}/hardware-capabilities`); } catch (_) {} }
   if (form.hardwareCapsRequest !== request) return;
+  void loadPciPicker(form, node);
   for (const key of ["tpm", "secure_boot"]) {
     const input = form.elements[key];
     if (!input) continue;
@@ -3962,7 +4021,7 @@ async function renderNodeDetail(auto = false) {
   const name = nodeFromHash();
   const m = state.cluster.members.find((x) => x.name === name);
   $("#node-crumb").textContent = nodeLabel(name);
-  const clear = () => ["#node-stats", "#node-hw", "#node-sys", "#node-ports", "#node-pools", "#node-vms", "#node-ifaces", "#node-net-banner", "#node-health-content"].forEach((id) => { $(id).innerHTML = ""; });
+  const clear = () => ["#node-stats", "#node-hw", "#node-pci", "#node-sys", "#node-ports", "#node-pools", "#node-vms", "#node-ifaces", "#node-net-banner", "#node-health-content"].forEach((id) => { $(id).innerHTML = ""; });
   if (!m || m.role !== "compute") {
     $("#node-title").textContent = m ? name : "Node not found";
     $("#node-subtitle").textContent = m ? "A witness only votes for quorum; it has no host details to show." : "It may have been removed from the cluster.";
@@ -3976,6 +4035,7 @@ async function renderNodeDetail(auto = false) {
   ]);
   Object.assign(node, { name, summary, nics, net, netState });
   void loadNodeHardware(name, fresh);
+  void loadNodePci(name);
   if (fresh) {
     const [settings, timezones] = await Promise.all([api(`${base}/settings`), api(`${base}/timezones`)]);
     Object.assign(node, { settings, timezones, moved: "" });

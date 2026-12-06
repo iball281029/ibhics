@@ -93,9 +93,48 @@ class FakeDriver(HypervisorDriver):
         with self._lock:
             return copy.deepcopy(self._get(uuid))
 
+    def pci_inventory(self) -> dict:
+        # Fake inventory is explicitly injected; never inspect the developer host.
+        import copy
+
+        catalog = copy.deepcopy(
+            getattr(
+                self,
+                "pci_catalog",
+                {"devices": [], "iommu": False, "guidance": "Fake PCI inventory"},
+            )
+        )
+        for row in catalog["devices"]:
+            row["attached"] = [
+                dict(
+                    uuid=v.uuid,
+                    name=v.spec.name,
+                    state=str(v.state),
+                    kind=d["kind"],
+                    mdev_uuid=d.get("mdev_uuid"),
+                    mdev_type=d.get("mdev_type"),
+                    exists=v.state != VMState.STOPPED,
+                )
+                for v in self._vms.values()
+                for d in v.spec.hostdevs
+                if d["address"] == row["address"]
+            ]
+            if row["attached"] and row["eligibility"] == "ready":
+                row["eligibility"] = "attached"
+        return catalog
+
+    def _prepare_hostdevs(self, spec, own_uuid=""):
+        from .pci import check, expanded
+
+        if spec.hostdevs:
+            catalog = self.pci_inventory()
+            spec.hostdevs = expanded(spec.hostdevs, catalog)
+            check(spec.hostdevs, catalog, own_uuid)
+
     def create_vm(self, spec: VMSpec) -> VMInfo:
         spec.validate()
         self.validate_hardware(spec)
+        self._prepare_hostdevs(spec)
         with self._lock:
             if any(vm.spec.name == spec.name for vm in self._vms.values()):
                 raise VMExists(f"VM named {spec.name!r} already exists")
@@ -124,6 +163,8 @@ class FakeDriver(HypervisorDriver):
             vm = self._get(uuid)
             new = edit.apply_to(vm.spec)
             self.validate_hardware(new, vm.spec)
+            if edit.hostdevs is not None:
+                self._prepare_hostdevs(new, uuid)
             running = vm.state == VMState.RUNNING
             if running and (
                 any(getattr(new, k) != getattr(vm.spec, k) for k in ADVANCED_FIELDS)
@@ -207,6 +248,7 @@ class FakeDriver(HypervisorDriver):
                 )
             if vm.spec.recycled:
                 raise InvalidState("this VM is in the recycle bin: restore it first")
+            self._prepare_hostdevs(vm.spec, uuid)
             vm.state = VMState.RUNNING
             return copy.deepcopy(vm)
 

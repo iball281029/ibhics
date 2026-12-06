@@ -6,6 +6,18 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 KNOWLEDGE = {
+    "gpu_pci": (
+        "GPU & PCI devices in VM Hardware requires selecting a node and admin/cluster "
+        "plus VM edit permission. PCI passthrough pins the VM to that node and prevents "
+        "live migration and automatic balancing. HA can restart only with a ready matching "
+        "vendor:device (and same vGPU profile) on another node. Check /gpu-overview and "
+        "/nodes/{name}/pci. Never pass through the host console/BMC, host NIC or storage, "
+        "unbind their drivers, or suggest ACS override. IOMMU needs firmware VT-d/AMD-Vi "
+        "and verified kernel support; edit GRUB manually during maintenance. GPU recommends "
+        "Q35 + UEFI; optional hidden KVM helps NVIDIA consumer guests. PCI locks memory "
+        "and disables ballooning. vGPU needs vendor drivers/licensing and an available "
+        "mdev profile; instance is created on start and removed on undefine. "
+    ),
     "error_help": (
         "When the user shares an error, briefly explain what happened in plain language "
         "and give short numbered recovery steps. If catalog guidance includes Fix it, "

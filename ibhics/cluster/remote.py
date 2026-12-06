@@ -115,6 +115,9 @@ class RemoteDriver(HypervisorDriver):
             return super().cache_guard_status()
         return self._ok(response).json()
 
+    def pci_inventory(self) -> dict:
+        return self._ok(self._client.request("GET", "/pci")).json()
+
     def hardware_capabilities(self) -> dict:
         response = self._client.request("GET", "/hardware-capabilities")
         if response.status_code == 404:

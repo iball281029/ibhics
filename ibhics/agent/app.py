@@ -320,6 +320,10 @@ def create_agent_app(
                     error = "Storage controller status is unavailable"
             return {"created": created, "resource": resource, "error": error}
 
+        @api.get("/pci")
+        def pci_inventory() -> dict:
+            return driver.pci_inventory()
+
         @api.get("/hardware-capabilities")
         def hardware_capabilities() -> dict:
             return driver.hardware_capabilities()

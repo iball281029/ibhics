@@ -124,11 +124,27 @@ class HighAvailability:
                 record["running"] = vm.state in (VMState.RUNNING, VMState.PAUSED)
                 if now - self._refreshed.get(vm.uuid, -1e9) >= REFRESH_S:
                     try:
-                        record["definition"] = member.driver.vm_definition(vm.uuid)
+                        if vm.spec.hostdevs:
+                            rows = {
+                                d["address"]: d for d in member.driver.pci_inventory()["devices"]
+                            }
+                            hostdevs = [
+                                {
+                                    "config": dict(d),
+                                    "vendor": rows[d["address"]]["vendor"],
+                                    "device": rows[d["address"]]["device"],
+                                }
+                                for d in vm.spec.hostdevs
+                            ]
+                        else:
+                            hostdevs = []
+                        definition = member.driver.vm_definition(vm.uuid)
                         files = member.driver.migration_files(vm.uuid)
-                        record["files"] = {
-                            p: base64.b64encode(d).decode() for p, d in files.items()
-                        }
+                        record.update(
+                            hostdevs=hostdevs,
+                            definition=definition,
+                            files={p: base64.b64encode(d).decode() for p, d in files.items()},
+                        )
                         self._refreshed[vm.uuid] = now
                     except Exception as exc:
                         self._event("refresh", vm.spec.name, member.name, str(exc))
@@ -170,6 +186,19 @@ class HighAvailability:
     def _restart_one(self, uuid: str, record: dict, failed: Member) -> None:
         name = record.get("name", uuid)
         definition = record["definition"]
+        if not record.get("hostdevs"):
+            from .pci_ha import has_hostdevs
+
+            if has_hostdevs(definition):
+                self._retry[uuid] = self._clock() + RETRY_S
+                self._event(
+                    "restart",
+                    name,
+                    failed.name,
+                    "no matching ready passthrough identity cached; "
+                    "refresh the source definition before enabling HA",
+                )
+                return
         files = {p: base64.b64decode(d) for p, d in record.get("files", {}).items()}
         memory = _memory_mb(definition)
         targets = sorted(
@@ -186,6 +215,31 @@ class HighAvailability:
             if _free(m) >= memory and (self.avoid is None or not self.avoid(uuid, m.name))
         ]
         target = preferred[0] if preferred else targets[0]
+        if record.get("hostdevs"):
+            from .pci_ha import remap_definition
+
+            matched = False
+            reasons = []
+            for candidate in preferred + [
+                m for m in targets if m not in preferred and _free(m) >= memory
+            ]:
+                try:
+                    definition = remap_definition(
+                        record["definition"], record["hostdevs"], candidate.driver.pci_inventory()
+                    )
+                    target, matched = candidate, True
+                    break
+                except Exception as exc:
+                    reasons.append(f"{candidate.name}: {exc}")
+            if not matched:
+                self._retry[uuid] = self._clock() + RETRY_S
+                self._event(
+                    "restart",
+                    name,
+                    failed.name,
+                    "no matching ready passthrough device; " + "; ".join(reasons),
+                )
+                return
         staged, defined = [], False
         try:
             staged = target.driver.stage_migration_files(files) if files else []

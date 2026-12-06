@@ -143,6 +143,11 @@ class MigrationManager:
 
     def _check(self, source: Member, vm: VMInfo, target: Member, copy_storage: bool | None) -> bool:
         """Raise if `target` cannot take the VM; return whether its disks must be copied."""
+        if vm.spec.hostdevs:
+            raise InvalidState(
+                f"VM uses a passthrough device on {source.name}; it cannot move live. "
+                "Remove the device or power off and move"
+            )
         name = target.name
         src_pools = {p.name: p for p in source.driver.list_pools()}
         dst_pools = {p.name: p for p in target.driver.list_pools()}
