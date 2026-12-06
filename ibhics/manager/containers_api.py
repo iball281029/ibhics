@@ -22,6 +22,14 @@ from ..hypervisor.containers import (
 from .schemas import JobOut
 
 
+class AppIn(BaseModel):
+    image: str = Field(default="", max_length=255)
+    ports: list[int] = Field(default_factory=list, max_length=10)
+    env: dict[str, str] = Field(default_factory=dict)
+    data_path: str = Field(default="", max_length=201)
+    compose: str = Field(default="", max_length=65536)
+
+
 class ContainerIn(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     template: str = "debian-13"
@@ -41,6 +49,7 @@ class ContainerIn(BaseModel):
     nesting: bool = False
     autostart: bool = False
     description: str = ""
+    app: AppIn | None = None
 
 
 class ContainerUpdate(BaseModel):
@@ -287,7 +296,10 @@ def install(api, cluster, backups, ha=None) -> None:
     @api.post("/containers", status_code=status.HTTP_202_ACCEPTED)
     def ct_create(body: ContainerIn) -> dict:
         cluster.require_quorum()
-        spec = ContainerSpec(**body.model_dump(exclude={"node"}))
+        data = body.model_dump(exclude={"node"})
+        # Only what the user set: an image app keeps no empty Compose field and back.
+        data["app"] = {k: v for k, v in (data["app"] or {}).items() if v}
+        spec = ContainerSpec(**data)
         spec.validate()
         names = {c.spec.name for _, c in everywhere()}
         names |= {vm.spec.name for _, vm in cluster.all_vms()}
