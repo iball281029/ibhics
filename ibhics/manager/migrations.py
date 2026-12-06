@@ -45,6 +45,7 @@ class Migration:
     # on the new node.
     disk_pools: dict[int, str] | None = None
     cancel_requested: bool = False
+    reason: str | None = None
 
 
 @dataclass
@@ -185,6 +186,7 @@ class MigrationManager:
         copy_storage: bool | None = None,
         bandwidth_mib: int | None = None,
         disk_pools: dict[int, str] | None = None,
+        reason: str | None = None,
     ) -> Migration:
         plan = self.plan(uuid, node, copy_storage)
         if disk_pools:
@@ -205,6 +207,7 @@ class MigrationManager:
                 raise InvalidState(f"VM {plan.vm.spec.name!r} is already being migrated")
             self._moving.add(uuid)
             job = self._new(plan.vm, plan.source.name, plan.target.name, plan.copy_storage)
+            job.reason = reason
             job.disk_pools = dict(disk_pools) if disk_pools else None
         self._executor.submit(self._run, job, plan, bandwidth_mib)
         return job

@@ -52,6 +52,7 @@ from ..storage_software import software_status
 from . import datastore
 from .auth import Auth, AuthError, Forbidden, Role, User
 from .backups import BackupManager, Policy
+from .balancer import LoadBalancer
 from .cluster_storage import group_pools, storage_identity
 from .deploys import Deploy, DeployManager, DeployPlacementError
 from .edge import EdgeManager
@@ -319,6 +320,14 @@ def create_app(
         tasks=backups,
     )
     migrations = migrations or MigrationManager(cluster, busy=backing_up)
+    balancer = LoadBalancer(
+        cluster,
+        migrations,
+        ha=ha,
+        state_path=ha._path.with_name("balance.json")
+        if ha is not None and getattr(ha, "_path", None)
+        else None,
+    )
 
     def deployed(job: Deploy, vm: VMInfo) -> None:
         group = groups.members().get(job.source_uuid)  # beside its template in the tree
@@ -355,6 +364,10 @@ def create_app(
                             await asyncio.to_thread(ha.tick)
                         except Exception:
                             logging.getLogger(__name__).exception("HA check failed")
+                    try:
+                        await asyncio.to_thread(balancer.tick)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Auto balance check failed")
                     try:
                         await asyncio.to_thread(container_ha.tick)
                     except Exception:
@@ -410,6 +423,7 @@ def create_app(
     app = FastAPI(title="ibHiCS Manager", version=__version__, lifespan=lifespan)
     app.state.cluster = cluster
     app.state.backups = backups
+    app.state.balancer = balancer
     app.state.migrations = migrations
     app.state.deploys = deploys
     app.state.auth = auth
@@ -433,6 +447,7 @@ def create_app(
         settings.path.with_name("notifications.json") if settings.path else None
     )
     app.state.container_ha = container_ha
+    balancer.event = notifications.event
     container_ha.event = notifications.event
     app.state.notifications = notifications
     notifications.storage_status = storage_controller.status
@@ -1009,6 +1024,34 @@ def create_app(
         if migration_tls is not None and migration_tls.enabled and was_compute:
             with contextlib.suppress(Exception):
                 migration_tls.revoke(name)
+
+    @api.get("/balance")
+    def balance_status() -> dict:
+        return balancer.status()
+
+    @api.put("/balance")
+    def balance_settings(body: dict) -> dict:
+        balancer.configure(body.get("mode"), body.get("sensitivity"))
+        return balancer.status()
+
+    @api.put("/vms/{uuid}/balance")
+    def balance_vm(uuid: str, body: dict) -> dict:
+        balancer.set_no_move(uuid, body.get("no_move"))
+        return {"uuid": uuid, "no_move": uuid in balancer.no_move}
+
+    @api.post("/balance/rules", status_code=201)
+    def balance_rule(body: dict) -> dict:
+        return balancer.add_rule(body.get("name"), body.get("vms"))
+
+    @api.delete("/balance/rules/{rule_id}", status_code=204)
+    def delete_balance_rule(rule_id: str) -> None:
+        balancer.remove_rule(rule_id)
+
+    @api.post("/balance/apply", status_code=202)
+    def apply_balance(body: dict) -> dict:
+        if not body.get("id") and not (body.get("uuid") and body.get("node")):
+            raise ValueError("provide a recommendation id or uuid and node")
+        return balancer.apply(body.get("id"), body.get("uuid"), body.get("node")).__dict__
 
     @api.get("/ha")
     def ha_status() -> dict:

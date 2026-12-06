@@ -67,7 +67,7 @@ const avatar = (icon) => `<span class="avatar"><svg><use href="#${icon}"/></svg>
 
 // ---------- state ----------
 
-const state = { networks: [], me: null, cluster: null, hosts: {}, summaries: {}, clusterHA: null, guests: {}, stats: {}, groups: { groups: [], members: {} }, vms: [], pools: [], targets: [], sources: [], policies: [], jobs: [], moves: [], imports: [], replications: [], users: [], isos: [], templates: [], deploys: [], recycle: { days: 0, vms: [] } };
+const state = { networks: [], me: null, cluster: null, hosts: {}, summaries: {}, clusterHA: null, balance: null, guests: {}, stats: {}, groups: { groups: [], members: {} }, vms: [], pools: [], targets: [], sources: [], policies: [], jobs: [], moves: [], imports: [], replications: [], users: [], isos: [], templates: [], deploys: [], recycle: { days: 0, vms: [] } };
 const TOPOLOGY = { "standalone": "Standalone", "two-node-witness": "2 nodes + witness", "cluster": "Cluster", "incomplete": "Incomplete" };
 const POOL_TYPES = { dir: "Folder", disk: "Local disk · thin", nfs: "NFS", iscsi: "iSCSI", lvm: "Disks · LVM" };
 const TARGET_TYPES = { local: "Local disk", nfs: "NFS", smb: "SMB", usb: "USB", iscsi: "iSCSI", fc: "FC", s3: "S3" };
@@ -462,7 +462,8 @@ async function loadCluster() {
 }
 const loaders = {
   vms: async () => {
-    const [all, ha] = await Promise.all([api("/vms"), api("/ha").catch(() => null)]);
+    const [all, ha, balance] = await Promise.all([api("/vms"), api("/ha").catch(() => null), api("/balance").catch(() => null)]);
+    state.balance = balance;
     state.clusterHA = ha;
     state.ha = new Set((ha?.vms || []).map((v) => v.uuid));
     state.vms = all.filter((v) => !v.template && !v.recycled);
@@ -535,7 +536,7 @@ function allTasks() {
       state: j.state, step: j.step || "", percent: j.percent ?? null, created: j.created, finished: j.finished, error: j.error, id: j.id, result: j.result,
     })),
     ...state.moves.map((m) => ({
-      kind: m.live ? "Live migration" : "Move", title: m.vm, sub: `${m.source} → ${m.target || "auto"}`,
+      kind: m.live ? "Live migration" : "Move", title: m.vm, sub: `${m.source} → ${m.target || "auto"}${m.reason ? ` · ${m.reason}` : ""}`,
       state: m.state, step: m.step || "", percent: null, created: m.created, finished: m.finished, error: m.error, id: m.id,
     })),
     ...state.deploys.map((d) => ({
@@ -1176,6 +1177,7 @@ function vmMenu(vm, { summary = false, compact = false } = {}) {
       ${vm.state === "paused" ? `<button data-vm="console" data-id="${vm.uuid}" data-name="${esc(vm.name)}">Console</button><button data-vm="poweroff" data-id="${vm.uuid}">Power off</button>` : ""}
       ${vm.template ? "" : `<button data-vm="migrate" data-id="${vm.uuid}" data-name="${esc(vm.name)}" data-node="${esc(vm.node)}">Migrate… (host or storage)</button>`}
       ${multi && !vm.template ? `<button data-vm="ha" data-id="${vm.uuid}" data-name="${esc(vm.name)}" title="Start this VM on another node if its node fails (shared storage only)">${state.ha?.has(vm.uuid) ? "Turn off HA restart" : "Turn on HA restart"}</button>` : ""}
+      ${multi && !vm.template && canManage("cluster") && state.balance ? `<button data-vm="balance" data-id="${vm.uuid}" data-name="${esc(vm.name)}" aria-pressed="${state.balance.settings.no_move.includes(vm.uuid)}">${state.balance.settings.no_move.includes(vm.uuid) ? "✓ " : ""}Don't move automatically</button>` : ""}
       ${summary ? `<button data-vm="edit" data-id="${vm.uuid}">Settings</button>` : ""}
       <button data-vm="snapshot" data-id="${vm.uuid}">Take snapshot…</button>
       <button data-vm="snapshots" data-id="${vm.uuid}">Restore snapshot…</button>
@@ -1643,7 +1645,7 @@ function renderMoves() {
   $("#moves-panel").hidden = !state.moves.length;
   $("#moves").innerHTML = state.moves.slice(0, 20).map((m) => `<tr>
     <td class="vm-name">${esc(m.vm)}</td><td>${esc(m.source)}</td><td>${esc(m.target || "–")}</td>
-    <td>${m.live ? "Live" : "Offline"}${m.copy_storage ? " + disks" : ""}</td>
+    <td>${m.live ? "Live" : "Offline"}${m.copy_storage ? " + disks" : ""}${m.reason ? ` · ${esc(m.reason)}` : ""}</td>
     <td>${esc(when(m.created))}</td>
     <td><span class="badge ${esc(m.state)}">${JOB_STATE[m.state] || esc(m.state)}</span></td>
     <td class="vm-sub" style="display:table-cell">${esc(m.error || "")}</td></tr>`).join("");
@@ -1672,6 +1674,12 @@ async function vmAction(e) {
   if (act === "snapshots") { location.hash = `vm/${id}`; setTimeout(() => selectTab("vm-tabs", "vm-snapshots"), 400); return; }
   if (act === "clone") { load("pools").then(() => openDeploy(id)).catch(fail); return; }
   if (act === "rename") { renameVM(id, name).catch(fail); return; }
+  if (act === "balance") {
+    const no_move = !state.balance?.settings.no_move.includes(id);
+    api(`/vms/${enc(id)}/balance`, {method: "PUT", body: JSON.stringify({no_move})})
+      .then(() => { toast(`${name}: automatic moves ${no_move ? "blocked" : "allowed"}`); return refresh(currentPage()); }).catch(fail);
+    return;
+  }
   if (act === "ha") {
     const on = !state.ha?.has(id);
     api(`/vms/${enc(id)}/ha`, { method: "PUT", body: JSON.stringify({ enabled: on }) })
@@ -3550,6 +3558,35 @@ async function setClusterHA(uuids, enabled) {
   renderCluster();
 }
 
+let clusterBalanceOpen = false;
+const balanceModeLabel = (mode) => ({off: "Off", suggest: "Suggest", auto: "Auto"})[mode] || "Unavailable";
+function renderClusterBalance() {
+  let box = $("#cluster-balance");
+  if (!box) {
+    box = document.createElement("section");
+    box.id = "cluster-balance";
+    box.className = "cl-ha cl-balance";
+    $("#cluster-ha").after(box);
+  }
+  box.hidden = !clusterBalanceOpen;
+  if (box.hidden) return;
+  const data = state.balance;
+  if (!data) { box.innerHTML = '<p class="hint">Auto balance is unavailable on this manager.</p>'; return; }
+  const settings = data.settings, manage = canManage("cluster"), rec = data.recommendation;
+  const segments = (key, values) => `<div class="cl-balance-switch" role="group" aria-label="${key}">${values.map((value) => `<button type="button" data-balance-setting="${key}" data-value="${value}" aria-pressed="${settings[key] === value}" ${manage ? "" : "disabled"}>${value[0].toUpperCase() + value.slice(1)}</button>`).join("")}</div>`;
+  box.innerHTML = `<div class="cl-ha-head"><b>Auto balance</b><span>Suggest reviews shared-storage moves; Auto moves one VM at a time. Five minutes of data, ten minutes between moves, one hour per VM.</span></div>
+    <div class="cl-balance-controls"><label>Mode ${segments("mode", ["off", "suggest", "auto"])}</label><label>Sensitivity ${segments("sensitivity", ["low", "medium", "high"])}</label></div>
+    <p class="hint">Sensitivity: Low 30 · Medium 20 · High 12 percentage points. Memory shows running VMs’ reserved RAM.</p>
+    <div class="cl-ha-list">${Object.entries(data.nodes).map(([node, load]) => `<article class="cl-balance-node"><b>${esc(nodeLabel(node))}</b><small>CPU ${Math.round(load.cpu)}% · Memory ${Math.round(load.mem)}% · ${load.samples} samples</small><div class="cl-balance-bar" role="meter" aria-label="${esc(nodeLabel(node))} load" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(100, load.load))}"><i style="width:${Math.max(0, Math.min(100, load.load))}%"></i></div></article>`).join("") || '<p class="hint">Waiting for load samples.</p>'}</div>
+    <article class="cl-balance-rec"><b>${rec ? `${esc(rec.vm)} · ${esc(nodeLabel(rec.from))} → ${esc(nodeLabel(rec.to))}` : "Current balance"}</b><p>${esc(rec?.reason || data.reason)}</p>${rec && canManage("replication") ? `<button type="button" class="primary" data-balance-apply="${esc(rec.id)}">Apply</button>` : ""}</article>
+    <h3>Keep apart</h3><div class="cl-balance-rules">${settings.keep_apart.map((r) => `<article><b>${esc(r.name)}</b><span>${r.vms.map((uuid) => esc(state.vms.find((v) => v.uuid === uuid)?.name || uuid)).join(", ")}</span>${manage ? `<button type="button" class="small danger" data-balance-delete="${esc(r.id)}">Delete</button>` : ""}</article>`).join("") || '<p class="hint">No rules yet.</p>'}</div>
+    ${manage ? `<details class="cl-balance-add"><summary>Add rule</summary><form id="balance-rule-form"><label>Rule name<input name="name" maxlength="80" required></label><fieldset><legend>Choose at least two VMs</legend><div class="cl-ha-list">${clusterHAVMs().map((v) => `<label class="cl-ha-vm"><input type="checkbox" name="vm" value="${esc(v.uuid)}"><i></i><span>${esc(v.name)}</span></label>`).join("")}</div></fieldset><button type="submit">Add keep-apart rule</button></form></details>` : ""}
+    <h3>Recent moves</h3><div class="cl-balance-events">${data.events.map((event) => `<p><time>${esc(when(event.at))}</time> · ${esc(event.vm)} · ${esc(nodeLabel(event.from))} → ${esc(nodeLabel(event.to))} · ${event.ok ? "Done" : esc(event.error || "Failed")}</p>`).join("") || '<p class="hint">No balance moves yet.</p>'}</div>`;
+}
+async function refreshBalance() {
+  state.balance = await api("/balance");
+  renderCluster();
+}
 // How many servers may fail while the cluster keeps running its VMs: the smallest of
 // what quorum, the number of data copies and the spare RAM allow.
 function clusterFaultTolerance(c, pools, vms, hosts) {
@@ -3623,8 +3660,10 @@ function renderCluster() {
     tile(online === c.members.length ? "ok" : "warn", "Online", `${online} / ${c.members.length}`, online === c.members.length ? "All servers are up" : `${c.members.length - online} offline`),
     `<div class="cl-ft ${left ? "ok" : "none"}"><small>Can go down</small><b>${left} ${left === 1 ? "server" : "servers"}</b><span>${down ? `${down} already down · design allows ${ft.n}` : ft.n ? "VMs keep running" : `Limited by ${ft.limiting.map((l) => label[l.key].toLowerCase()).join(", ")}`}</span><details><summary>Why?</summary><ul>${ft.limits.map((l) => `<li class="${ft.limiting.includes(l) ? "limit" : ""}"><b>${label[l.key]} · ${l.n === Infinity ? "∞" : l.n}</b> ${esc(l.text)}</li>`).join("")}</ul></details></div>`,
     tile(haOn && ha.vms.length ? "ok" : "warn", "Auto restart (HA)", haOn ? `${ha.vms.length} / ${clusterHAVMs().length}` : "Off", haOn ? `VMs restart on another server if theirs fails${typeof canOperate !== "function" || canOperate() ? '<button class="cl-ha-open" type="button">Choose VMs</button>' : ""}` : "Unavailable on this manager"),
+    tile(state.balance?.settings.mode === "auto" ? "ok" : "warn", "Auto balance", esc(balanceModeLabel(state.balance?.settings.mode)), 'Balance VM workloads across servers<button class="cl-ha-open cl-balance-open" type="button">View balance</button>'),
   ].join("");
   renderClusterHA();
+  renderClusterBalance();
   $("#cluster-pairing").hidden = created;
   $("#cluster-pairing-address").textContent = `Node ID: ${local?.name || ""} · Agent: http://${location.hostname}:8007`;
   $("#cluster-members").innerHTML = nodeRows(c, isAdmin()) + (created && isAdmin() ? '<button class="cl-add" data-open="node-dialog"><span>+</span><b>Add a node</b><small>Connect a compute server or witness</small></button>' : "");
@@ -3636,6 +3675,7 @@ $("#page-cluster").addEventListener("change", (e) => {
   if (box) setClusterHA([box.dataset.haVm], box.checked).catch((err) => { box.checked = !box.checked; fail(err); });
 });
 $("#page-cluster").addEventListener("click", async (e) => {
+  if (e.target.closest(".cl-balance-open")) { clusterBalanceOpen = !clusterBalanceOpen; renderClusterBalance(); return; }
   if (e.target.closest(".cl-ha-open")) { clusterHAOpen = !clusterHAOpen; renderClusterHA(); return; }
   const all = e.target.closest("[data-ha-all]");
   if (all) {
@@ -3651,6 +3691,29 @@ $("#page-cluster").addEventListener("click", async (e) => {
   if (e.target.closest("#cluster-copy-id")) {
     try { await navigator.clipboard.writeText(formatClusterId(state.cluster.cluster_id)); toast("Cluster ID copied"); } catch (err) { fail(err); }
   }
+});
+
+$("#page-cluster").addEventListener("click", async (e) => {
+  const setting = e.target.closest("[data-balance-setting]"), apply = e.target.closest("[data-balance-apply]"), remove = e.target.closest("[data-balance-delete]");
+  if (!setting && !apply && !remove) return;
+  const button = setting || apply || remove;
+  button.disabled = true;
+  try {
+    if (setting) await api("/balance", {method: "PUT", body: JSON.stringify({[setting.dataset.balanceSetting]: setting.dataset.value})});
+    if (apply) { await post("/balance/apply", {id: apply.dataset.balanceApply}); toast("Auto balance migration queued"); }
+    if (remove) await api(`/balance/rules/${enc(remove.dataset.balanceDelete)}`, {method: "DELETE"});
+    await refreshBalance();
+  } catch (err) { button.disabled = false; fail(err); }
+});
+$("#page-cluster").addEventListener("submit", async (e) => {
+  if (e.target.id !== "balance-rule-form") return;
+  e.preventDefault();
+  const form = e.target, data = new FormData(form), button = $("button[type=submit]", form);
+  const vms = data.getAll("vm");
+  if (vms.length < 2) { toast("Choose at least two VMs", true); return; }
+  button.disabled = true;
+  try { await post("/balance/rules", {name: data.get("name"), vms}); await refreshBalance(); }
+  catch (err) { button.disabled = false; fail(err); }
 });
 
 $("#cluster-copy-key").addEventListener("click", async () => {

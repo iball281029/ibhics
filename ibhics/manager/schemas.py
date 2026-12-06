@@ -500,6 +500,7 @@ class MigrateRequest(BaseModel):
 
 
 class MigrationOut(BaseModel):
+    reason: str | None = None
     id: str
     vm: str
     uuid: str

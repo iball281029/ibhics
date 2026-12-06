@@ -50,6 +50,16 @@ KNOWLEDGE = {
         "participates in quorum. Do not force quorum or restart nodes as a routine "
         "diagnostic step. "
     ),
+    "auto_balance": (
+        "Cluster > Auto balance offers Off (default), Suggest and Auto modes. It uses "
+        "five minutes of healthy-node CPU history and reserved VM memory, moves one "
+        "running VM at a time on shared storage, and requires quorum. Sensitivity Low, "
+        "Medium and High means 30, 20 and 12 percentage points. Apply reviews a suggestion "
+        "again before starting a normal migration. Automatic moves wait ten minutes and "
+        "each moved VM waits one hour. Don't move automatically excludes a VM; Keep apart "
+        "rules separate selected VMs. HA prefers these rules but prioritizes restarting "
+        "a VM when no other destination has enough memory. "
+    ),
     "migration": (
         "Migration imports external workloads. Replication sync is separate from Cutover "
         "and Test Failover. Do not initiate Cutover or Test Failover without explicit "
