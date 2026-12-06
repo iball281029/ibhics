@@ -384,6 +384,7 @@ def create_app(
             async def schedule() -> None:
                 while True:
                     for name, work in (
+                        ("File share soft limits", fileshare_monitor),
                         ("SSD cache health", cache_health.tick),
                         ("Update check", lambda: settings.check(True)),
                         ("Backup schedule", backups.tick),
@@ -1949,7 +1950,9 @@ def create_app(
                     "help": explain("Invalid source test input", 422),
                 },
             )
-        if request.url.path.startswith((f"{API}/auth/", f"{API}/users", f"{API}/settings")):
+        if request.url.path.startswith(
+            (f"{API}/auth/", f"{API}/users", f"{API}/settings", f"{API}/share-users")
+        ):
             return JSONResponse(
                 status_code=422,
                 content={
@@ -2406,6 +2409,11 @@ def create_app(
 
     install_assistant(api, app, settings, auth, cluster, backups, assistant, migrations=migrations)
     app.include_router(public)
+    from .fileshares import register as register_fileshares
+
+    fileshare_monitor = register_fileshares(
+        api, cluster, storage_controller, notifications=notifications
+    )
     app.include_router(api)
     app.mount("/", ConsoleFiles(directory=STATIC_DIR, html=True), name="console")
     return app

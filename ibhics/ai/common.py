@@ -47,6 +47,14 @@ KNOWLEDGE = {
         "guests to the network; VLANs separate traffic. The external L3 switch normally "
         "routes VLANs. The former Network Advanced isolated gateway is retired. "
     ),
+    "files": (
+        "Storage > File shares serves SMB for Windows/Mac and NFS for Linux. Shares on "
+        "Virtual Storage follow its primary through the storage VIP; local shares use "
+        "the node address and do not fail over. Share users are separate from console "
+        "accounts. NFS uses numeric Unix IDs and root_squash; clients need the share GID. "
+        "Soft limits warn at 90% and 100% and do not block writes. Removing a share "
+        "retains its files by default. Never erase files without explicit confirmation. "
+    ),
     "storage": (
         "SSD cache guard monitors SSD health. A failed clean or Writethrough local cache "
         "can be bypassed so VMs continue on HDD; replace the SSD and add cache again in Storage. "
