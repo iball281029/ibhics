@@ -33,6 +33,7 @@ class Runner:
         self.du_timeout = False
         self.usage = 0
         self.imports = []
+        self.passdb = set()
 
     def __call__(self, args, **kwargs):
         self.calls.append(list(args))
@@ -55,7 +56,16 @@ class Runner:
         elif args[0] == "which":
             code = int(self.missing_samba)
         elif args[0] == "pdbedit" and "-i" in args:
-            self.imports.append(kwargs["input"])
+            source = args[args.index("-i") + 1].split(":", 1)[1]
+            record = Path(source).read_text()
+            assert oct(Path(source).stat().st_mode & 0o777) == "0o600"
+            assert args[args.index("-e") + 1] == "tdbsam"
+            self.imports.append(record)
+            self.passdb.add(record.split(":", 1)[0])
+        elif args[:2] == ["pdbedit", "-L"] and "-u" in args and hasattr(self, "passdb"):
+            account = args[-1]
+            code = int(account not in self.passdb)
+            out = f"{account}:1:\n" if not code else ""
         elif args[0] == "du":
             if self.du_timeout:
                 raise subprocess.TimeoutExpired(args, 3)

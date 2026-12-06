@@ -736,6 +736,11 @@ def create_app(
             "auth": auth is not None,
         }
 
+    from . import identity_api
+
+    directory, sso = identity_api.initialize(app, settings, auth)
+    identity_api.install(api, public, auth, directory, sso, SESSION_COOKIE)
+
     # Sign-in. Browsers get an HttpOnly, SameSite=Strict cookie, which other sites can
     # neither read nor make the browser send; scripts use the returned bearer token.
 
@@ -745,7 +750,7 @@ def create_app(
             raise AuthError("sign-in is not enabled on this manager")
         address = request.client.host if request.client else ""
         try:
-            session = auth.login(body.username, body.password, body.code)
+            session = identity_api.directory_login(auth, directory, body)
         except AuthError:
             auth.record(body.username, "LOGIN", "failed", 401, address)
             activity.add(body.username, "LOGIN", "", "failed", 401, address)

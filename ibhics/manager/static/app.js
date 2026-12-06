@@ -6267,7 +6267,7 @@ async function renderSystem() {
 function renderUsers() {
   const me = state.me?.name;
   $("#users").innerHTML = state.users.length ? state.users.map((u) => `<tr>
-    <td><div class="name-cell">${avatar("i-user")}<div><span class="vm-name">${esc(u.name)}</span>${u.name === me ? '<span class="vm-sub">you</span>' : ""}</div></div></td>
+    <td><div class="name-cell">${avatar("i-user")}<div><span class="vm-name">${esc(u.external_username || u.name)}</span>${u.source === "ldap" ? '<span class="badge">Directory</span>' : u.source === "sso" ? '<span class="badge">SSO</span>' : ""}${u.name === me ? '<span class="vm-sub">you</span>' : ""}</div></div></td>
     <td><select data-role="${esc(u.name)}" style="width:auto" ${u.name === me || (u.role === "admin" && !isAdmin()) ? "disabled" : ""}>
       ${Object.keys(state.settingsRoles || {viewer:[], operator:[], admin:[]}).map((r) => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r[0].toUpperCase() + r.slice(1)}</option>`).join("")}
     </select></td>

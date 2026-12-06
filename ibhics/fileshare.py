@@ -245,15 +245,22 @@ class FileShares:
                 )
             elif current.stdout.split(":")[2:4] != [uid, uid]:
                 raise ValueError("existing Linux account has a different share UID")
-            # Import an smbpasswd record over stdin; no password/hash in argv.
+            # [UX]: normal account, password never expires; LCT now, so Samba does not
+            # demand a password change. pdbedit cannot import from a pipe (it imports
+            # nothing and exits 0), so use a private temporary file.
             record = (
                 f"{account}:{uid}:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX:"
-                f"{entry['nt_hash']}:[U          ]:LCT-00000000:\n"
+                f"{entry['nt_hash']}:[UX         ]:LCT-{int(time.time()):08X}:\n"
             )
-            # -i alone only reads from that backend; -e writes into Samba's own passdb.
-            self.command(
-                ["pdbedit", "-i", "smbpasswd:/dev/stdin", "-e", self._passdb()], input=record
-            )
+            run_dir = self.path("/run")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=run_dir, prefix="ibhics-smb-") as f:
+                f.write(record)
+                f.flush()
+                self.command(["pdbedit", "-i", f"smbpasswd:{f.name}", "-e", self._passdb()])
+            found = self.command(["pdbedit", "-L", "-u", account], check=False)
+            if found.returncode or not found.stdout.startswith(account + ":"):
+                raise ValueError(f"Samba did not accept share user {name}")
 
     def _combined(self, scope, state):
         other = "local" if scope == "virtualstorage" else "virtualstorage"

@@ -6,9 +6,17 @@ async function renderAccountSecurity() {
     $("#twofa-setup").hidden = true;
     return;
   }
+  const isSSO = state.me.source === "sso";
+  for (const id of ["#twofa-setup", "#twofa-disable"]) {
+    const password = $(id).elements.password;
+    password.required = !isSSO;
+    password.closest("label").hidden = isSSO;
+  }
+  $("#password-form").hidden = Boolean(state.me.source && state.me.source !== "local");
   const security = await api("/auth/2fa");
   state.security = security;
   $("#twofa-status").textContent = `${security.enabled ? `Enabled · ${security.recovery_remaining} recovery codes remaining.` : "Not enabled."} ${security.required ? "Your administrator requires 2FA. Enroll here before using the console." : "Add a second step to protect your account."}`;
+  if (isSSO && !security.enabled) $("#twofa-status").textContent += " Sign in with SSO within five minutes before enrolling.";
   $("#twofa-setup").hidden = security.enabled;
   $("#twofa-disable").hidden = !security.enabled || security.required;
   $("#twofa-required").checked = security.required_for_all ?? security.required;
@@ -60,6 +68,7 @@ async function renderSettings() {
   const roleSelect = $("#user-form select[name=role]"), selected = roleSelect.value;
   roleSelect.innerHTML = Object.keys(roleData.roles).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
   roleSelect.value = selected;
+  await renderSignInSettings();
   await renderNotificationConfig();
   await renderAccountSecurity();
   await renderApprovals();
@@ -313,4 +322,87 @@ $("#subscription-remove").addEventListener("click", async () => {
     window.dispatchEvent(new Event("ibhics-license-changed"));
     await renderSettings(); toast("License removed. You can upload a new signed license.");
   } catch (err) {fail(err); button.disabled = false;}
+});
+
+
+function signInMappingRow(target, key, row = {}) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input data-mapping-value aria-label="${key === "group_dn" ? "Group DN" : "Claim value"}" value="${esc(row[key] || "")}" required></td><td><select data-mapping-role aria-label="Mapped role">${Object.keys(state.settingsRoles || {}).map(role => `<option value="${esc(role)}" ${role === row.role ? "selected" : ""}>${esc(role)}</option>`).join("")}</select></td><td><button type="button" aria-label="Remove mapping">Remove</button></td>`;
+  tr.querySelector("button").onclick = () => { tr.closest("form").dataset.dirty = "true"; tr.remove(); };
+  $(target).append(tr);
+}
+function readSignInMappings(target, key) {
+  return Array.from($(target).children).map(row => ({[key]: row.querySelector("[data-mapping-value]").value.trim(), role: row.querySelector("[data-mapping-role]").value}));
+}
+async function renderSignInSettings() {
+  if (!state.me || !isAdmin()) return;
+  for (const [kind, secret, mapping, key] of [["directory", "bind_password", "group_mappings", "group_dn"], ["sso", "client_secret", "mappings", "value"]]) {
+    const form = $(`#${kind}-config`);
+    if (!form || form.dataset.dirty || form.contains(document.activeElement)) continue;
+    const data = await api(`/settings/${kind}`);
+    for (const [name, value] of Object.entries(data)) {
+      const input = form.elements.namedItem(name);
+      if (!input || name === secret) continue;
+      if (input.type === "checkbox") input.checked = value;
+      else input.value = Array.isArray(value) ? value.join("\n") : value;
+    }
+    form.elements.namedItem(secret).value = "";
+    form.elements.namedItem(secret).placeholder = data[secret] === "set" ? "Secret saved; leave blank to keep" : "No secret saved";
+    $(`#${kind}-mappings`).replaceChildren();
+    for (const row of data[mapping]) signInMappingRow(`#${kind}-mappings`, key, row);
+    if (kind === "sso") $("#sso-redirect-uri").value = data.redirect_uri;
+  }
+}
+for (const kind of ["directory", "sso"]) {
+  $(`#${kind}-config`).addEventListener("input", e => { e.currentTarget.dataset.dirty = "true"; });
+  $(`#${kind}-add-mapping`).onclick = () => {
+    $(`#${kind}-config`).dataset.dirty = "true";
+    signInMappingRow(`#${kind}-mappings`, kind === "directory" ? "group_dn" : "value");
+  };
+  settingsForm(`#${kind}-config`, async (f, form) => {
+    const body = {};
+    for (const input of form.elements) {
+      if (!input.name || input.type === "file") continue;
+      body[input.name] = input.type === "checkbox" ? input.checked : input.value;
+    }
+    const secret = kind === "directory" ? "bind_password" : "client_secret";
+    if (!body[secret]) delete body[secret];
+    if (kind === "directory") {
+      body.urls = body.urls.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      body.group_mappings = readSignInMappings("#directory-mappings", "group_dn");
+    } else body.mappings = readSignInMappings("#sso-mappings", "value");
+    await api(`/settings/${kind}`, {method: "PUT", body: JSON.stringify(body)});
+    form.elements.namedItem(secret).value = "";
+    delete form.dataset.dirty;
+    $(`#${kind}-saved`).textContent = "Saved. Keep a local administrator for emergency access.";
+    await renderSignInSettings();
+  });
+}
+$("#directory-config input[name=ca_file]").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 65536) throw new Error("CA PEM must be under 64 KiB");
+    $("#directory-config").elements.ca_pem.value = await file.text();
+    $("#directory-config").dataset.dirty = "true";
+  } catch (err) { fail(err); }
+};
+$("#sso-copy-uri").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#sso-redirect-uri").value); toast("Redirect URI copied"); }
+  catch (err) { fail(err); }
+};
+settingsForm("#directory-test", async (f, form) => {
+  const out = $("#directory-test-result");
+  if ($("#directory-config").dataset.dirty) { out.textContent = "Save directory settings before testing."; return; }
+  out.textContent = "Testing…";
+  try {
+    const result = await post("/settings/directory/test", {username:f.get("username"), password:f.get("password")});
+    out.replaceChildren();
+    for (const step of result.steps) {
+      const line = document.createElement("p");
+      line.textContent = `${step.ok ? "✓" : "✗"} ${step.step}${step.detail ? `: ${step.detail}` : ""}`;
+      out.append(line);
+    }
+    if (!result.ok) { const line = document.createElement("p"); line.textContent = result.detail; out.append(line); }
+  } finally { form.elements.password.value = ""; }
 });
