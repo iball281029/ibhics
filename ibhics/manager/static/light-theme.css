@@ -729,18 +729,3 @@
   background:#0b2034;
   color:#d5e6f3;
 }
-
-/* Layers keeps readable surfaces and status contrast in daylight. */
-:root[data-theme="light"] #nw-three[data-view=layers]{background:linear-gradient(145deg,#f5faff,#e9f2f8);color:#16394e;box-shadow:inset 0 0 40px #d8e8f3}
-:root[data-theme="light"] .nw-layer-stage{background:#ffffffed;border-color:#b9d5e4;box-shadow:0 2px 8px #214b6810}
-:root[data-theme="light"] .nw-layer-stage h3{color:#214b68}
-:root[data-theme="light"] .nw-layer-zone{background:#f8fbfd;border-color:#bfd4df;border-left-color:var(--zone-color)}
-:root[data-theme="light"] #page-network .nw-layer-heading{background:#e8f2f8;color:#16394e}
-:root[data-theme="light"] #page-network .nw-layer-vm,:root[data-theme="light"] #page-network .nw-layer-equipment .nw-top-card{background:linear-gradient(120deg,#fff,#edf5fa);color:#16394e;border-color:#bed4e2}
-:root[data-theme="light"] #page-network .nw-layer-vm.nw-layer-ghost{background:#edf3f7;color:#39576a}
-:root[data-theme="light"] :is(.nw-layer-secondary,.nw-layer-result,.nw-layer-empty,.nw-layer-heading small){color:#4b687a}
-:root[data-theme="light"] .nw-layer-equipment .nw-top-card small{color:#4b687a}
-:root[data-theme="light"] .nw-layer-traffic{color:#126b59}
-:root[data-theme="light"] .nw-layer-nic{color:#6d4f9a}
-:root[data-theme="light"] [data-state=running]>.nw-layer-status{color:#148455}
-:root[data-theme="light"] #page-network .nw-layer-vm.selected{outline-color:#148455}

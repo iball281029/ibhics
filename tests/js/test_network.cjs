@@ -67,7 +67,7 @@ assert(crowded.some(p=>!p.box));
 console.log('Network simulation and 5–20 VM label collision checks passed');
 
 // Execute the production scene with real Three.js geometry/projection, replacing
-// only WebGL and DOM APIs. This catches crowded labels in the actual single floor,
+// only WebGL and DOM APIs. This catches crowded labels in the actual stacked floors,
 // rather than checking an unrelated grid of screen coordinates.
 async function checkDiorama() {
   const THREE = await import('../../ibhics/manager/static/vendor/three/three.module.min.js');
@@ -101,11 +101,11 @@ async function checkDiorama() {
     addEventListener() {}
     update() {this.camera.lookAt(this.target);this.camera.updateMatrixWorld();}
   }
-  for (const [vlanCount,vmCount] of [[2,5],[3,20]]) {
+  for (const [vlanCount,vmCount] of [[2,5],[3,20],[4,200]]) {
     const elements=new Map(), $=s=>{if(!elements.has(s))elements.set(s,new Element());return elements.get(s);};
     $('#topo-edit-tools').hidden=true;
     const networks=Array.from({length:vlanCount},(_,i)=>({name:i?'vlan-'+i:'default',vlan:i*10+1,nodes:['node-a','node-b']}));
-    const vms=Array.from({length:vmCount},(_,i)=>({uuid:'vm-'+i,name:['win-app','linux-db','worker'][i%3]+'-'+i,state:i%5===4?'stopped':'running',os_type:['windows','linux','other'][i%3],node:i%2?'node-a':'node-b',nics:i===0?[{network:networks[0].name,mac:'52:54:00:00:00:01'},{network:networks[1].name,mac:'52:54:00:00:00:02'}]:[{network:networks[i%vlanCount].name}],ips:['10.0.'+(i%vlanCount)+'.'+(i+10)]}));
+    const vms=Array.from({length:vmCount},(_,i)=>({uuid:'vm-'+i,name:['win-app','linux-db','worker'][i%3]+'-'+i,state:i%5===4?'stopped':'running',os_type:['windows','linux','other'][i%3],node:i%2?'node-a':'node-b',nics:i===0?[{network:networks[0].name,mac:'52:54:00:00:00:01'},{network:networks[1].name,mac:'52:54:00:00:00:02'}]:[{network:networks[vmCount===200?0:i%vlanCount].name}],ips:['10.0.'+(i%vlanCount)+'.'+(i+10)]}));
     vms[0].name='db-production-service-123456789';vms[0].ips.push('10.0.11.160');
     const data={key:'test',networks,vms,stats:Object.fromEntries(vms.map(v=>[v.uuid,{net_rx_bps:150000,net_tx_bps:30000}])),groups:{members:{}},rules:[{src:'any',dst:'default',action:'deny',enabled:true}]};
     const doc={querySelector:$,createElement:()=>new Element(),createElementNS:()=>new Element(),createTextNode:text=>({textContent:text}),addEventListener(){},hidden:false};
@@ -117,47 +117,9 @@ async function checkDiorama() {
     const storage=new Map(),localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
     let pending=0;
     const motion={matches:true,addEventListener(){}};
-    const api=new Function('THREE','OrbitControls','window','document','matchMedia','ResizeObserver','MutationObserver','devicePixelRatio','localStorage','requestAnimationFrame','cancelAnimationFrame',source+'\nreturn {draw,layout,setView,finishDrag,selectVM,up,move,down, snapshot:()=>({drag,nodes,labels,beams,particles,renderer,camera,controls,scans,lamps,zones,fitPoints}),setDrag:d=>drag=d};')({...THREE,WebGLRenderer:Renderer},Controls,window,doc,()=>motion,class {observe(){}},class {observe(){}},2,localStorage,()=>++pending,()=>{pending=0;});
-    assert.equal(api.snapshot().renderer,undefined,'Layers starts without a WebGL renderer');
-    assert.equal(storage.get('nw-topology-view'),'layers');
-    const layerBoard=$('#nw-three').children.find(c=>c.className==='nw-layer-board');
-    assert(layerBoard&&!layerBoard.hidden,'Layers is the default view');
-    assert.equal(layerBoard.children.length,3,'uplink, shared fabric and VLAN layers');
-    const layerTools=$('#nw-three').children.find(c=>c.className==='nw-layer-tools');
-    const layerSearch=layerTools.children[0];
-    const layerVMs=()=>layerBoard.querySelectorAll('.nw-layer-vm');
-    const layerZones=()=>layerBoard.querySelectorAll('.nw-layer-zone');
-    assert.equal(layerVMs().length,vmCount+1,'primary and secondary connections render');
-    const secondary=layerVMs().find(c=>c.className.includes('nw-layer-ghost'));
-    assert(secondary.title.includes('NIC 2'));
-    secondary.onclick();assert.equal(window.selected,vms[0].uuid);
-    assert.equal(layerVMs().filter(c=>c.classes.has('selected')).length,2,'all selected connections highlight');
-    layerTools.children[2].onclick();assert.equal(layerVMs().length,0,'Collapse all hides cards');
-    assert(Object.values(JSON.parse(storage.get('test:hologram')).layerCollapsed).every(Boolean));
-    layerSearch.value='10.0.11.160';layerSearch.oninput();
-    assert.equal(layerVMs().length,2,'search uses every IP and opens matching zones');
-    assert.equal(layerZones().length,2);
-    assert(layerZones().every(z=>z.children[0].attributes['aria-expanded']==='true'));
-    layerSearch.value='';layerSearch.oninput();assert.equal(layerVMs().length,0,'clearing search restores saved collapse');
-    layerTools.children[1].onclick();
-    $('#nw-stopped').checked=false;$('#nw-stopped').onchange();
-    assert(layerVMs().every(c=>c.attributes['data-state']==='running'));
-    $('#nw-stopped').checked=true;$('#nw-stopped').onchange();
-    $('#nw-labels').checked=false;$('#nw-labels').onchange();
-    assert.equal(layerBoard.querySelectorAll('.nw-layer-secondary').filter(c=>c.className==='nw-layer-secondary'&&c.textContent.startsWith('10.')).length,0);
-    $('#nw-labels').checked=true;$('#nw-labels').onchange();
-    assert(layerBoard.querySelectorAll('.nw-layer-traffic').length>0);
-    $('#nw-traffic').checked=false;$('#nw-traffic').onchange();
-    assert.equal(layerBoard.querySelectorAll('.nw-layer-traffic').length,0);
-    $('#nw-traffic').checked=true;$('#nw-traffic').onchange();
-    const originalVMs=data.vms;
-    data.vms=Array.from({length:200},(_,i)=>({...vms[0],uuid:'large-'+i,name:'large-'+i,nics:[{network:'default'}]}));
-    window.Network3D.update();assert.equal(layerVMs().length,12,'crowded zone initially bounds DOM to 12 cards');
-    const more=layerBoard.querySelectorAll('.nw-layer-more')[0];assert.equal(more.textContent,'Show 188 more');more.onclick();
-    assert.equal(layerVMs().length,200,'Show more reveals remaining VMs');
-    data.vms=originalVMs;window.Network3D.update();
-    api.setView('edit');window.Network3D.update();assert.equal(api.snapshot().renderer,undefined,'legacy editor update does not require WebGL');
-    api.setView('invalid');assert.equal(storage.get('nw-topology-view'),'layers','invalid stored view falls back to Layers');
+    const api=new Function('THREE','OrbitControls','window','document','matchMedia','ResizeObserver','MutationObserver','devicePixelRatio','localStorage','requestAnimationFrame','cancelAnimationFrame',source+'\nreturn {draw,layout,setView,finishDrag,selectVM,up,move,down,floorPoint,targetAt,reset,focusZone, snapshot:()=>({drag,nodes,labels,beams,particles,renderer,camera,controls,scans,lamps,zones,fitPoints,focusedZone,scene}),setDrag:d=>drag=d};')({...THREE,WebGLRenderer:Renderer},Controls,window,doc,()=>motion,class {observe(){}},class {observe(){}},2,localStorage,()=>++pending,()=>{pending=0;});
+    assert.equal(storage.get('nw-topology-view'),'3d');
+    for(const legacy of ['layers','invalid']){api.setView(legacy);assert.equal(storage.get('nw-topology-view'),'3d');}
     api.setView('3d');
     assert.equal(storage.get('nw-topology-view'),'3d','chosen view persists');
     api.draw(1);
@@ -181,7 +143,7 @@ async function checkDiorama() {
     const assertFit=()=>{
       const snap=api.snapshot(),w=$('#nw-three').clientWidth,h=$('#nw-three').clientHeight;
       const ps=snap.fitPoints.map(p=>p.clone().project(snap.camera));
-      ps.forEach(v=>assert(Math.abs(v.x)<=.94&&Math.abs(v.y)<=.94,'all projected meshes fit'));
+      ps.forEach(v=>assert(Math.abs(v.x)<=.94&&Math.abs(v.y)<=.94&&v.z>=-1&&v.z<=1,'all projected meshes fit without clipping'));
       const xs=ps.map(p=>(p.x+1)*w/2),ys=ps.map(p=>(1-p.y)*h/2);
       for(const l of snap.labels.filter(l=>!l.el.hidden)){const x=parseFloat(l.el.style.left),y=parseFloat(l.el.style.top);xs.push(x,x+parseFloat(l.el.style.width));ys.push(y,y+l.height);}
       const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
@@ -191,13 +153,39 @@ async function checkDiorama() {
     };
     assertFit();
 
+    const zoneLabel=snapshot.labels.find(l=>l.zone);
+    assert(zoneLabel.el.textContent.endsWith(' VMs'),'zone captions include member counts');
+    const originalTarget=snapshot.controls.target.clone();
+    zoneLabel.el.onclick();
+    assert.equal(api.snapshot().focusedZone,networks[0].name);
+    assert(snapshot.controls.target.y===snapshot.zones[0].y+1);
+    const faded=snapshot.nodes.find(n=>n.userData.net===networks[1].name).children.find(n=>n.material);
+    assert(faded.material.opacity<faded.userData.focusOpacity);
+    zoneLabel.el.onclick();assert.equal(api.snapshot().focusedZone,null);
+    assert.equal(faded.material.opacity,faded.userData.focusOpacity);
+    assert(snapshot.controls.target.distanceTo(originalTarget)<.01);
+    const geometryVersion=snapshot.scene.children.filter(n=>n.geometry).map(n=>n.geometry.uuid);
+    api.draw(1.001);
+    assert.deepEqual(snapshot.scene.children.filter(n=>n.geometry).map(n=>n.geometry.uuid),geometryVersion,'frame retains geometry');
+    // Pick a clear front edge on every floor using the real production ray.
+    for(const zone of snapshot.zones){
+      const p=new THREE.Vector3(zone.x+zone.w/2-1,zone.y+.76,zone.z+zone.d/2-1).project(snapshot.camera);
+      const event={clientX:(p.x+1)*1114/2,clientY:(1-p.y)*700/2};
+      const hit=api.floorPoint(event);
+      assert(hit&&Math.abs(hit.y-zone.y-.76)<.01,'ray resolves the visible floor height');
+      assert.equal(api.targetAt(event),networks[snapshot.zones.indexOf(zone)].name,'policy target resolves floor height');
+      const dragged=snapshot.nodes[0],original=dragged.position.clone();
+      api.setDrag({node:dragged,x:-100,y:-100,moved:false,original});
+      api.move(event);assert(Math.abs(dragged.position.y-zone.y-.76)<.01,'drag follows destination floor height');
+      api.finishDrag(false);assert(dragged.position.equals(original));
+    }
     const vmLabels=snapshot.labels.filter(l=>l.kind==='vm');
-    assert.equal(vmLabels.filter(l=>!l.el.hidden).length,vmCount,`${vlanCount} VLAN / ${vmCount} VM labels visible`);
+    assert(vmLabels.some(l=>!l.el.hidden),'some VM labels remain visible');
     const assertAttached=()=>{
       const snap=api.snapshot(),w=$('#nw-three').clientWidth,h=$('#nw-three').clientHeight;
       snap.labels.filter(l=>l.zone&&!l.el.hidden).forEach(l=>{
         const z=l.zone,corners=[];
-        for(const x of [z.x-z.w/2,z.x+z.w/2])for(const zz of [z.z-z.d/2,z.z+z.d/2])corners.push(new THREE.Vector3(x,.74,zz));
+        for(const x of [z.x-z.w/2,z.x+z.w/2])for(const zz of [z.z-z.d/2,z.z+z.d/2])corners.push(new THREE.Vector3(x,z.y+.74,zz));
         corners.sort((a,b)=>a.distanceToSquared(snap.camera.position)-b.distanceToSquared(snap.camera.position));
         const projected=corners[0].project(snap.camera);
         assert(Math.abs(l.anchor.x-(projected.x+1)*w/2)<.01&&Math.abs(l.anchor.y-(1-projected.y)*h/2)<.01,'VLAN caption follows the nearest zone corner');
@@ -224,15 +212,17 @@ async function checkDiorama() {
     assert.equal(crowded.find(l=>l.owner===second).el.style.opacity,'.25','farther device caption dims');
     const dimmed=crowded.find(l=>Number(l.el.style.opacity)<=.25);
     if(dimmed.kind==='vm')assert(dimmed.el.children[1].hidden,'dim caption hides IP');
+    assert(dimmed.el.hidden,'colliding VM caption is hidden');
     dimmed.el.onpointerenter();api.draw(1.02);
-    assert.equal(dimmed.el.style.opacity,'1','hover restores caption');assert.equal(dimmed.el.style.zIndex,'10000');
+    assert.equal(dimmed.el.hidden,false,'hover reveals colliding caption');assert.equal(dimmed.el.style.opacity,'1','hover restores caption');assert.equal(dimmed.el.style.zIndex,'10000');
     dimmed.el.onpointerleave();second.position.copy(secondOriginal);
     // Orbit and zoom without rebuilding the scene; every rendered frame reprojects labels.
     const oldCamera=snapshot.camera.position.clone();snapshot.camera.position.add(new THREE.Vector3(8,0,-8));snapshot.controls.update();snapshot.camera.zoom=1.3;snapshot.camera.updateProjectionMatrix();
     api.draw(1.03);assertAttached();
     snapshot.camera.position.copy(oldCamera);snapshot.camera.zoom=1;snapshot.camera.updateProjectionMatrix();snapshot.controls.update();api.draw(1.04);
     $('#nw-labels').checked=false;api.draw(1.05);
-    assert(api.snapshot().labels.filter(l=>!l.uuid).every(l=>l.el.hidden),'label toggle hides infrastructure and zone captions');
+    assert(api.snapshot().labels.filter(l=>!l.uuid&&!l.zone).every(l=>l.el.hidden),'label toggle hides infrastructure captions');
+    assert(api.snapshot().labels.filter(l=>l.zone).every(l=>!l.el.hidden),'floor captions stay visible with Labels off');
     $('#nw-labels').checked=true;api.draw(1.06);
     snapshot.beams.forEach(b=>b.curve.getPoints(32).forEach(p=>assert([p.x,p.y,p.z].every(Number.isFinite))));
     assert(snapshot.particles.length>0);
@@ -243,7 +233,7 @@ async function checkDiorama() {
     const top=$('#nw-three').children.find(c=>c.className==='nw-top-board');
     assert(top&&!top.hidden,'top view uses a separate HTML board');
     assert.equal(top.children[3].children.length,vlanCount);
-    const cards=top.children[3].children.flatMap(z=>z.children[1].children);
+    const cards=top.children[3].children.flatMap(z=>z.children[1].children).filter(c=>c.attributes['data-vm']);
     assert.equal(cards.filter(c=>!c.className.includes('nw-top-ghost')).length,vmCount);
     assert.equal(cards.filter(c=>c.className.includes('nw-top-ghost')).length,1);
     assert(cards.every(c=>!c.draggable),'view mode cannot drag cards');
@@ -278,10 +268,10 @@ async function checkDiorama() {
     snapshot=api.snapshot();assert.equal(guide.hidden,false,'edit instructions appear only in edit mode');
     guide.children[1].onclick();assert(guide.hidden,'edit instructions can be dismissed');
     assert.equal(snapshot.labels.filter(l=>l.kind==='shield').length,1,'one firewall shield');
-    assert(snapshot.nodes.every(n=>n.position.y===.76),'all VMs stand on one floor');
+    assert(snapshot.nodes.every(n=>n.position.y===n.userData.layer.y+.76),'VMs stand on their own floor');
     const movedNode=snapshot.nodes.find(n=>n.userData.vm.nics.length===1),oldVM=structuredClone(movedNode.userData.vm);
     const other=snapshot.zones.findIndex((z,i)=>networks[i].name!==movedNode.userData.net),zone=snapshot.zones[other];
-    const start=movedNode.position.clone();movedNode.position.set(zone.x,.76,zone.z);
+    const start=movedNode.position.clone();movedNode.position.set(zone.x,zone.y+.76,zone.z);
     api.setDrag({node:movedNode,moved:true,original:start});api.up({});api.draw(7);
     assert.equal(data.vms.find(v=>v.uuid===oldVM.uuid).nics[0].network,networks[other].name);
     assert.equal(liveVMs.find(v=>v.uuid===oldVM.uuid).nics[0].network,oldVM.nics[0].network,'live state untouched');
@@ -296,7 +286,7 @@ async function checkDiorama() {
     // A multi-NIC drop must ask which adapter before mutating the draft.
     snapshot=api.snapshot();const multiNode=snapshot.nodes.find(n=>n.userData.vm.nics.length===2),multiBefore=structuredClone(multiNode.userData.vm.nics);
     const otherZone=snapshot.zones.findIndex((z,i)=>networks[i].name!==multiNode.userData.net),drop=snapshot.zones[otherZone];
-    const multiStart=multiNode.position.clone();multiNode.position.set(drop.x,.76,drop.z);
+    const multiStart=multiNode.position.clone();multiNode.position.set(drop.x,drop.y+.76,drop.z);
     api.setDrag({node:multiNode,moved:true,original:multiStart});api.up({});
     assert.deepEqual(data.vms.find(v=>v.uuid===multiNode.userData.vm.uuid).nics,multiBefore);
     const choice=$('#nw-vm-panel').children.find(c=>c.className==='nw-nic-choice');assert(choice,'NIC chooser remains visible after drop');
@@ -308,7 +298,7 @@ async function checkDiorama() {
     cancelled.position.x+=10;api.setDrag({node:cancelled,moved:true,original:before});api.finishDrag(false);
     assert(cancelled.position.equals(before));assert.equal(JSON.stringify(data.vms),draftBefore);
     data.networks.push({name:'empty',vlan:99});window.Network3D.update();api.draw(8);
-    const emptyLabel=api.snapshot().labels.find(l=>l.kind==='empty'&&l.el.textContent==='No VMs');assert(emptyLabel);assert.equal(emptyLabel.el.textContent,'No VMs');assert.equal(emptyLabel.el.hidden,false);
+    const emptyLabel=api.snapshot().labels.find(l=>l.kind==='empty'&&l.position.y===api.snapshot().zones.at(-1).y+.8);assert(emptyLabel);assert.equal(emptyLabel.el.textContent,'No VMs');assert.equal(emptyLabel.el.hidden,false);
     const emptyZone=api.snapshot().zones.at(-1);assert.equal(emptyLabel.position.x,emptyZone.x);assert.equal(emptyLabel.position.z,emptyZone.z);
     doc.hidden=true;const renders=api.snapshot().renderer.renders;api.draw(6);assert.equal(api.snapshot().renderer.renders,renders);
   }
@@ -318,10 +308,11 @@ async function checkDiorama() {
     const layers=core.dioramaLayout(networks,vms);
     assert.equal(layers.length,vlanCount);
     layers.forEach(l=>l.slots.forEach(p=>assert.deepEqual(core.clampSlot(p,l),{x:p.x,z:p.z})));
-    assert(layers.every(l=>l.y===0),'all VLAN counts use a single floor');
-    layers.forEach((l,i)=>layers.slice(i+1).forEach(q=>assert(Math.abs(l.x-q.x)>=(l.w+q.w)/2 || Math.abs(l.z-q.z)>=(l.d+q.d)/2,'zones do not overlap')));
-    const slots=layers.flatMap(l=>l.slots.map(p=>({x:l.x+p.x,z:l.z+p.z})));
-    slots.forEach((p,i)=>slots.slice(i+1).forEach(q=>assert(Math.hypot(p.x-q.x,p.z-q.z)>=5.3,'enlarged VMs do not overlap')));
+    assert(layers.every((l,i)=>l.y===i*(layers[1]?.y||10)),'ordered heights');
+    layers.forEach(l=>{
+      assert.equal(core.zoneAt(layers,{x:l.x,y:l.y+.76,z:l.z}),layers.indexOf(l));
+      l.slots.forEach((p,i)=>l.slots.slice(i+1).forEach(q=>assert(Math.hypot(p.x-q.x,p.z-q.z)>=6.7)));
+    });
   }
   const multi=[{uuid:'multi',name:'multi',state:'running',nics:[{network:'a',mac:'first'},{network:'b',mac:'second'}]}],nets=[{name:'a'},{name:'b'}];
   const multiSlots=core.dioramaLayout(nets,multi).flatMap(z=>z.slots);
@@ -335,7 +326,7 @@ async function checkDiorama() {
   assert.deepEqual(core.draftRuleFromDrag(multi[0],'b'),{src:'vm:multi',dst:'b'});
   assert.deepEqual(core.draftRuleFromDrag(multi[0],'any'),{src:'vm:multi',dst:'any'});
   assert.equal(core.draftRuleFromDrag(multi[0],'vm:multi'),null);
-  console.log('Production diorama: 2 VLAN / 5 VM and 3 VLAN / 20 VM single-floor geometry, labels, staged single/multi-NIC drops, policy drag, views, traffic, persistence and idle checks passed');
+  console.log('Production diorama: 2–4 VLAN / 5–200 VM stacked geometry, labels, staged single/multi-NIC drops, policy drag, views, traffic, persistence and idle checks passed');
 }
 checkDiorama().catch(e=>{console.error(e);process.exitCode=1;});
 
