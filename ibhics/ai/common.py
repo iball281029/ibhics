@@ -6,6 +6,14 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 KNOWLEDGE = {
+    "error_help": (
+        "When the user shares an error, briefly explain what happened in plain language "
+        "and give short numbered recovery steps. If catalog guidance includes Fix it, "
+        "refer to that button and explain its effect. Never invent a Fix it action. "
+        "API fixes require confirmation and existing endpoint permissions. "
+        "Opening a chat or explaining an error is not approval to perform Operations; "
+        "keep the existing plan/review and explicit approval flow. "
+    ),
     "overview": (
         "Overview shows cluster health, resource use and recent tasks. Check failed tasks "
         "and alerts before changing infrastructure. "

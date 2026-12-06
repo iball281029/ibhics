@@ -20,7 +20,7 @@ async function api(path, opts = {}) {
     const detail = Array.isArray(body.detail) ? body.detail.map((d) => `${(d.loc || []).filter((x) => x !== "body").join(".") || "request"}: ${d.msg}`).join("; ") : body.detail;
     if (r.status === 401 && $("#twofa-recovery") && !$("#twofa-recovery").hidden) throw new Error("Save your recovery codes, then sign in again.");
     if (r.status === 401 || (r.status === 403 && /initial password/.test(detail || ""))) return toLogin();
-    throw new Error(detail || r.statusText);
+    throw Object.assign(new Error(detail || r.statusText), {help: body.help, status: r.status});
   }
   if (r.status === 204) return null;
   const result = await r.json();
@@ -39,7 +39,66 @@ function toast(text, error = false) {
   $("#toast").append(el);
   setTimeout(() => el.remove(), error ? 7000 : 3500);
 }
-const fail = (err) => toast(err.message || String(err), !(err instanceof ApprovalPending));
+// ---------- actionable errors ----------
+function errorHelpHtml(help, detail, close = false) {
+  return `<section class="error-help" role="alert">
+    ${close ? '<button type="button" class="error-help-close" data-error-close aria-label="Close error">×</button>' : ''}
+    <strong>${esc(help.title)}</strong><p>${esc(help.cause)}</p>
+    <ol>${(help.steps || []).map(step => `<li>${esc(step)}</li>`).join('')}</ol>
+    <details><summary>Details</summary><pre>${esc(detail)}</pre></details>
+    <div class="error-help-actions">
+      ${help.fix ? `<button type="button" data-error-fix="${esc(JSON.stringify(help.fix))}">${esc(help.fix.label || 'Fix it')}</button>` : ''}
+      <button type="button" data-error-ask="${esc(detail)}" data-error-guide="${esc(JSON.stringify(help))}">Ask น้อง ib</button>
+      <button type="button" data-error-copy="${esc(detail)}">Copy details</button>
+    </div></section>`;
+}
+function taskErrorHelp(t) {
+  if (t.state !== "failed") return "";
+  return t.help ? `<div class="task-how">How to fix${errorHelpHtml(t.help, t.error)}</div>`
+    : `<button type="button" class="small" data-error-explain="${esc(t.error || 'Task failed')}">How to fix · Ask น้อง ib</button>`;
+}
+async function fail(err) {
+  if (err instanceof ApprovalPending) {toast(err.message, false); return;}
+  const detail = err.message || String(err);
+  let help = err.help;
+  if (!help) {
+    try {help = await post("/assistant/explain", {error: detail});}
+    catch {
+      help = {code: "offline", title: "ทำรายการไม่สำเร็จ", cause: "ยังโหลดคำแนะนำจากระบบไม่ได้ อาจเกิดจากการเชื่อมต่อหรือ session",
+        steps: ["ตรวจการเชื่อมต่อกับ Manager และลงชื่อเข้าใช้อีกครั้งหาก session หมดอายุ", "เปิด Tasks ตรวจผลของงานก่อนลองซ้ำ", "Copy details ส่งผู้ดูแลหากยังมีปัญหา"], fix: null};
+    }
+  }
+  const el = document.createElement("div");
+  el.className = "error-help-toast";
+  el.innerHTML = errorHelpHtml(help, detail, true);
+  $("#toast").append(el); // Persistent until explicitly dismissed.
+}
+async function runErrorFix(fix) {
+  if (fix.kind === "navigate" && /^#(?:cluster|storage|tasks|backup|migrate|network|containers|system|vm\/[\w-]+)$/.test(fix.hash)) {
+    location.hash = fix.hash; return;
+  }
+  // Only the reversible action offered by the catalog is allowed here.
+  if (fix.kind !== "api" || fix.method !== "POST" || !/^\/nodes\/[\w.-]+\/maintenance$/.test(fix.path)
+      || JSON.stringify(fix.body) !== '{"on":false}') throw new Error("Unsupported Fix it action");
+  if (!confirm(`${fix.label}\nNode จะกลับมารับงานใหม่ ยืนยันว่าบำรุงรักษาเสร็จแล้วหรือไม่?`)) return;
+  await api(fix.path, {method: fix.method, body: JSON.stringify(fix.body)});
+  toast("ออกจาก Maintenance แล้ว ตรวจสถานะก่อนลองงานเดิมอีกครั้ง");
+}
+document.addEventListener("click", async event => {
+  const button = event.target.closest("[data-error-close], [data-error-fix], [data-error-ask], [data-error-copy], [data-error-explain]");
+  if (!button) return;
+  event.stopPropagation();
+  try {
+    if (button.hasAttribute("data-error-close")) button.closest(".error-help-toast").remove();
+    else if (button.hasAttribute("data-error-copy")) await navigator.clipboard.writeText(button.dataset.errorCopy);
+    else if (button.hasAttribute("data-error-explain")) await fail(new Error(button.dataset.errorExplain));
+    else if (button.hasAttribute("data-error-ask")) window.dispatchEvent(new CustomEvent("ibhics:explain-error", {
+      detail: {error: button.dataset.errorAsk, help: JSON.parse(button.dataset.errorGuide)}
+    }));
+    else {button.disabled = true; try {await runErrorFix(JSON.parse(button.dataset.errorFix));} finally {button.disabled = false;}}
+  } catch (err) {await fail(err);}
+});
+// ---------- end actionable errors ----------
 
 const size = (bytes) => {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -525,31 +584,31 @@ const load = (...names) => Promise.all(names.map((n) => {
 // VM moves. Running ones show their current step and how far along they are.
 function allTasks() {
   const tasks = [
-    ...(state.applicationJobs || []).map(j => ({kind:"Application " + j.kind, title:j.id, id:j.id, sub:(j.nodes || []).join(" → "), state:j.state, step:j.detail, created:j.created, error:j.state === "failed" || j.state === "interrupted" ? j.detail : ""})),
+    ...(state.applicationJobs || []).map(j => ({kind:"Application " + j.kind, title:j.id, id:j.id, sub:(j.nodes || []).join(" → "), state:j.state, step:j.detail, created:j.created, help:j.help, error:j.state === "failed" || j.state === "interrupted" ? j.detail : ""})),
     ...(state.approvalJobs || []).map(j => ({kind:"Approval", title:j.path, id:j.id, sub:`Requested by ${j.requester}${j.approver ? " · reviewed by " + j.approver : ""}`, state:j.state === "pending" ? "queued" : j.state === "executed" ? "done" : j.state, step:j.state === "pending" ? "รออนุมัติจาก admin อีกคน" : j.state, created:j.created})),
     ...state.imports.map((j) => ({
       kind: "Import", title: j.name, sub: `from ${j.source} to ${j.node}`, state: j.state,
-      step: j.step, percent: j.percent, created: j.created, finished: j.finished, error: j.error, log: j.id, id: j.id, result: j.result,
+      step: j.step, percent: j.percent, created: j.created, finished: j.finished, error: j.error, help: j.help, log: j.id, id: j.id, result: j.result,
     })),
     ...state.jobs.map((j) => ({
       kind: JOB_KINDS[j.kind] || "Backup", title: j.vm, sub: j.kind === "rename" ? j.target : j.kind.startsWith("container") ? `container · ${j.target}` : j.kind.startsWith("ct-") ? `container · ${j.target}` : j.kind.startsWith("snapshot") ? `snapshot ${j.target}` : `${j.kind === "restore" ? "from" : "to"} ${j.target}`,
-      state: j.state, step: j.step || "", percent: j.percent ?? null, created: j.created, finished: j.finished, error: j.error, id: j.id, result: j.result,
+      state: j.state, step: j.step || "", percent: j.percent ?? null, created: j.created, finished: j.finished, error: j.error, help: j.help, id: j.id, result: j.result,
     })),
     ...state.moves.map((m) => ({
       kind: m.live ? "Live migration" : "Move", title: m.vm, sub: `${m.source} → ${m.target || "auto"}${m.reason ? ` · ${m.reason}` : ""}`,
-      state: m.state, step: m.step || "", percent: null, created: m.created, finished: m.finished, error: m.error, id: m.id,
+      state: m.state, step: m.step || "", percent: null, created: m.created, finished: m.finished, error: m.error, help: m.help, id: m.id,
     })),
     ...state.deploys.map((d) => ({
       kind: "Deploy VM", title: d.vm, sub: `from ${d.source} on ${d.node}${d.customized ? " · customized" : ""}`,
       state: d.state, step: "Copying the disks", percent: null, created: d.created, finished: d.finished,
-      error: d.error, id: d.id, result: d.result ? `VM ${d.result}${d.power_on && d.state === "done" ? ", powered on" : ""}` : "",
+      error: d.error, help: d.help, id: d.id, result: d.result ? `VM ${d.result}${d.power_on && d.state === "done" ? ", powered on" : ""}` : "",
     })),
     // Replication runs: the live one with its progress, then each finished run with its real result.
     ...(state.replications || []).flatMap((j) => [
       ...(j.operation ? [{ kind: "Replication", title: j.name, sub: `${j.source} → ${j.node}`, state: "running",
         step: replicationLive(j), percent: Number(j.percent) || 0, created: j.run_started || j.last_attempt, finished: null, error: "", id: `rep-${j.id}-live` }] : []),
       ...(j.history || []).map((h, i) => ({ kind: "Replication", title: j.name, sub: `${h.operation || "sync"} · ${j.source} → ${j.node}`,
-        state: h.state === "failed" ? "failed" : "done", step: "", percent: null, created: h.at, finished: h.at, error: h.state === "failed" ? h.error || "Failed" : "",
+        state: h.state === "failed" ? "failed" : "done", step: "", percent: null, created: h.at, finished: h.at, help: h.help, error: h.state === "failed" ? h.error || "Failed" : "",
         id: `rep-${j.id}-${i}`, result: h.state === "failed" ? "" : `${h.operation || "sync"} finished · ${Number(h.bytes_transferred || 0).toLocaleString()} bytes transferred` })),
     ]),
     ...(state.activity || []).map((a) => {
@@ -580,7 +639,7 @@ function renderTasks() {
     ${isActive(t) ? `<div class="task-step">${esc(t.step || (t.state === "queued" ? "Waiting for a free slot" : "Working"))}${t.percent != null ? ` · ${t.percent}%` : ""}</div>
       <div class="bar${t.percent == null ? " busy" : ""}"><i style="width:${t.percent ?? 30}%"></i></div>` : ""}
     ${t.state === "retry_wait" ? `<div class="task-step">${esc(t.step)}</div>` : ""}
-    ${t.error ? `<div class="task-error">${esc(t.error)}</div>` : ""}
+    ${t.error ? `<div class="task-error">${esc(t.error)}</div>` : ""}${taskErrorHelp(t)}
     <div class="task-foot"><span>${esc(when(t.created))}</span>${t.log ? `<button class="small" data-task-log="${esc(t.log)}" data-task-title="${esc(t.title)}">Log</button>` : ""}</div>
   </div>`;
   $("#tasks-panel").innerHTML = tasks.length
@@ -616,7 +675,7 @@ function renderTaskPage() {
   if (!tasks.some((t) => taskKey(t) === tp.sel)) tp.sel = tasks[0] ? taskKey(tasks[0]) : "";
   $("#task-rows").innerHTML = tasks.length ? tasks.map((t) => `<tr data-key="${esc(taskKey(t))}" class="${taskKey(t) === tp.sel ? "picked" : ""}">
       <td><span class="badge plain t-kind k-${esc(t.kind.split(" ")[0].toLowerCase())}">${esc(t.kind)}</span></td>
-      <td class="vm-name">${esc(t.title)}</td>
+      <td class="vm-name">${esc(t.title)}${taskErrorHelp(t)}</td>
       <td class="muted">${esc(t.sub)}</td>
       <td><span class="badge ${esc(t.state)}">${JOB_STATE[t.state] || esc(t.state)}</span>
         ${isActive(t) ? `<div class="bar${t.percent == null ? " busy" : ""}" style="margin-top:6px"><i style="width:${t.percent ?? 30}%"></i></div>` : ""}</td>
@@ -634,7 +693,7 @@ async function renderTaskDetail(t) {
     ["Duration", esc(duration(t))], ["Result", esc(t.result || "")], ["Task ID", `<span class="mono">${esc(t.id)}</span>`]].filter(([, v]) => v);
   const cancellable = isActive(t) && CANCEL_PATH[t.kind] && canOperate();
   box.innerHTML = `<h3>${esc(t.kind)} · ${esc(t.title)}</h3>${cancellable ? `<button type="button" class="small danger" data-task-cancel="${esc(t.kind)}|${esc(t.id)}">Cancel task</button>` : ""}<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-    ${t.error ? `<p class="wiz-label">Error</p><pre class="task-err">${esc(t.error)}</pre>` : ""}
+    ${t.error ? `<p class="wiz-label">Error</p><pre class="task-err">${esc(t.error)}</pre>` : ""}${taskErrorHelp(t)}
     ${t.log ? `<p class="wiz-label">Log <button class="small" data-task-log="${esc(t.log)}" data-task-title="${esc(t.title)}">Open full log</button></p><div class="task-log import-log-mini" id="task-log">Loading…</div>` : ""}`;
   if (t.log) {
     const panel = $("#task-log");

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .. import __version__
 from ..ai.codex_preview import AI_PASS_EXPIRED, CodexLocalPreview
@@ -15,6 +15,11 @@ from ..ai.common import KNOWLEDGE, ChatIn, redact
 from .auth import Forbidden
 from .settings import https_url, private_json
 from .settings_api import limited_json_body
+
+
+class ExplainIn(BaseModel):
+    error: str = Field(max_length=16000)
+    context: str | None = Field(default=None, max_length=4000)
 
 
 class GatewayClient:
@@ -259,6 +264,13 @@ def install(api, app, settings, auth, cluster, backups, assistant=None, migratio
                 "running": sum(vm.state.value == "running" for _, vm in vms),
             }
         return result
+
+    @api.post("/assistant/explain")
+    def explain_error(body: ExplainIn, response: Response):
+        from .fixes import explain
+
+        response.headers["Cache-Control"] = "no-store"
+        return explain(body.error)
 
     @api.get("/assistant/status")
     def status(request: Request, response: Response):

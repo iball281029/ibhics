@@ -999,3 +999,16 @@ details.more .dropdown button, details.more .dropdown a { white-space: nowrap; o
 .vs-cache-panel { margin: 18px 0; padding: 18px; border: 1px solid var(--border, #e2e8f0); border-radius: 14px; background: #f8faff; }
 .vs-cache-panel .actions { justify-content: flex-start; flex-wrap: wrap; gap: 10px; }
 .vs-cache-panel select { max-width: 100%; min-width: 280px; padding: 10px; border: 1px solid #dce2f1; border-radius: 9px; background: white; }
+
+/* Actionable errors use the same inherited colors in both themes. */
+.error-help-toast { pointer-events: auto; width: min(460px, calc(100vw - 32px)); }
+.error-help { position: relative; padding: 18px; border: 1px solid var(--line, #64748b); border-left: 3px solid #e9a23b; border-radius: 12px; background: var(--panel, #182332); color: var(--text, #eef2f7); box-shadow: 0 8px 28px #0002; font-size: 13px; line-height: 1.55; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.error-help strong { display: block; padding-right: 22px; font-size: 15px; }
+.error-help p { margin: 8px 0; }
+.error-help ol { padding-left: 22px; margin: 8px 0 12px; }
+.error-help pre { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.error-help-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.error-help-close { position: absolute; top: 8px; right: 8px; }
+.task-how { margin-top: 10px; font-size: 12px; }
+.task-how .error-help { margin-top: 6px; box-shadow: none; }
+#toast { max-height: 90vh; overflow-y: auto; }
