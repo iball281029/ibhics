@@ -115,6 +115,56 @@ def create_agent_app(
     install_driver_errors(app)
     api = APIRouter(prefix="/agent/v1", dependencies=[Depends(check_token)])
 
+    from ..fileshare import VIRTUAL_ROOT, FileShares
+
+    file_services = FileShares()
+
+    @api.get("/fileshares/{scope}")
+    def fileshare_list(scope: str):
+        return file_services.list(scope)
+
+    @api.get("/fileshares/{scope}/usage")
+    def fileshare_usage(scope: str):
+        return file_services.usage(scope)
+
+    @api.post("/fileshares/{scope}/users-apply")
+    def fileshare_users_apply(scope: str, body: dict):
+        if scope not in ("local", "virtualstorage"):
+            raise ValueError("unknown file service scope")
+        file_services.apply_users(body)
+        if scope == "virtualstorage":
+            file_services.install_unit()
+        return {"ok": True}
+
+    @api.post("/fileshares/{scope}/apply")
+    def fileshare_apply(scope: str, body: dict):
+        payload = dict(body)
+        operation = payload.pop("operation", "")
+        root = None
+        require_mount = False
+        if operation == "put":
+            if scope == "virtualstorage":
+                root = str(VIRTUAL_ROOT)
+            else:
+                pool = payload.get("pool", "").split(":", 1)
+                if len(pool) != 2 or pool[0] != name or driver is None:
+                    raise ValueError("local pool must belong to this node")
+                from ..manager.cluster_storage import storage_identity
+
+                info = next((p for p in driver.list_pools() if p.name == pool[1]), None)
+                if (
+                    not info
+                    or not info.active
+                    or str(info.type) not in {"dir", "disk"}
+                    or storage_identity(name, info)[1] != "local"
+                ):
+                    raise ValueError("choose an active node-local directory pool")
+                root = driver.pool_path(pool[1])
+                require_mount = str(info.type) == "disk"
+        return file_services.mutate(
+            scope, operation, payload, root=root, require_mount=require_mount
+        )
+
     @api.get("/cache-guard")
     def cache_guard_status() -> dict:
         return (
@@ -269,6 +319,10 @@ def create_agent_app(
                 except Exception:
                     error = "Storage controller status is unavailable"
             return {"created": created, "resource": resource, "error": error}
+
+        @api.get("/pci")
+        def pci_inventory() -> dict:
+            return driver.pci_inventory()
 
         @api.get("/hardware-capabilities")
         def hardware_capabilities() -> dict:

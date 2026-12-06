@@ -72,6 +72,8 @@ ADVANCED_FIELDS = (
     "ballooning",
     "serial_port",
     "usb_controller",
+    "hostdevs",
+    "kvm_hidden",
 )
 
 
@@ -119,7 +121,13 @@ class VMSpec:
     secure_boot: bool = False
     tpm: bool = False
 
+    hostdevs: list[dict] = field(default_factory=list)
+    kvm_hidden: bool = False
+
     def validate(self) -> None:
+        from .pci import validate_hostdevs
+
+        validate_hostdevs(self.hostdevs, self.name)
         if (self.cpu_sockets is None) != (self.cpu_cores is None):
             raise ValueError("CPU sockets and cores must be provided together")
         if self.cpu_sockets is not None and (
@@ -474,6 +482,9 @@ class VMEdit:
     serial_port: bool | None = None
     usb_controller: bool | None = None
 
+    hostdevs: list[dict] | None = None
+    kvm_hidden: bool | None = None
+
     def apply_to(self, spec: VMSpec) -> VMSpec:
         """The VMSpec this edit asks for, validated; disks and NICs are checked apart."""
         new = VMSpec(**{**spec.__dict__})
@@ -584,6 +595,9 @@ class MigrationFailed(RuntimeError):
 
 class HypervisorDriver(abc.ABC):
     """Operations every node must support. The manager talks only to this interface."""
+
+    def pci_inventory(self) -> dict:
+        return {"devices": [], "iommu": False, "guidance": "PCI inventory unavailable"}
 
     def hardware_capabilities(self) -> dict:
         return {

@@ -61,7 +61,26 @@ class NicOut(BaseModel):
     mac: str | None = None
 
 
+class HostDeviceIn(BaseModel):
+    address: str = Field(pattern=r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
+    kind: Literal["pci", "mdev"] = "pci"
+    mdev_type: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    mdev_uuid: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+    )
+    multifunction: bool = False
+    rom_bar: bool | None = None
+
+
 class VMHardware(BaseModel):
+    hostdevs: list[dict] = Field(default_factory=list, max_length=64)
+    kvm_hidden: bool = False
+
+    @model_validator(mode="after")
+    def validate_devices(self) -> Self:
+        self.hostdevs = [HostDeviceIn(**d).model_dump(exclude_none=True) for d in self.hostdevs]
+        return self
+
     cpu_sockets: int | None = Field(default=None, ge=1, le=256)
     cpu_cores: int | None = Field(default=None, ge=1, le=256)
     cpu_mode: Literal["default", "host-passthrough"] = "default"
@@ -309,6 +328,9 @@ class VMEditIn(BaseModel):
     ballooning: bool | None = None
     serial_port: bool | None = None
     usb_controller: bool | None = None
+
+    hostdevs: list[HostDeviceIn] | None = Field(default=None, max_length=64)
+    kvm_hidden: bool | None = None
 
     def to_edit(self) -> VMEdit:
         data = self.model_dump()

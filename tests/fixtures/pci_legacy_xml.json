@@ -1,0 +1,342 @@
+[
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "default",
+      "tpm": false,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": true,
+      "serial_port": true,
+      "usb_controller": false,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "bios",
+      "disks": [],
+      "nics": [],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm /></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><os><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-model\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><serial type=\"pty\" /><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"virtio\" /><console type=\"pty\"><target type=\"serial\" port=\"0\" /></console></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "default",
+      "tpm": false,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": true,
+      "serial_port": true,
+      "usb_controller": false,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "bios",
+      "disks": [
+        {
+          "size_gb": 20,
+          "backend": "file",
+          "pool": "default",
+          "used_gb": null
+        }
+      ],
+      "nics": [
+        {
+          "network": "default",
+          "model": "virtio",
+          "mac": null
+        }
+      ],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm><ibhics:disk dev=\"vda\" pool=\"default\" volume=\"legacy-disk0.qcow2\" /></ibhics:vm></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><iothreads>1</iothreads><os><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-model\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"volume\" device=\"disk\"><driver name=\"qemu\" type=\"qcow2\" cache=\"none\" discard=\"unmap\" error_policy=\"stop\" rerror_policy=\"stop\" io=\"native\" iothread=\"1\" /><source pool=\"default\" volume=\"legacy-disk0.qcow2\" /><target dev=\"vda\" bus=\"virtio\" /></disk><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><interface type=\"network\"><source network=\"default\" /><model type=\"virtio\" /></interface><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><serial type=\"pty\" /><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"virtio\" /><console type=\"pty\"><target type=\"serial\" port=\"0\" /></console></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "host-passthrough",
+      "tpm": true,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": false,
+      "serial_port": false,
+      "usb_controller": true,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "bios",
+      "disks": [],
+      "nics": [],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm /></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><os><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-passthrough\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"none\" /><controller type=\"usb\" model=\"qemu-xhci\" index=\"0\" /><tpm model=\"tpm-crb\"><backend type=\"emulator\" version=\"2.0\" /></tpm></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "host-passthrough",
+      "tpm": true,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": false,
+      "serial_port": false,
+      "usb_controller": true,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "bios",
+      "disks": [
+        {
+          "size_gb": 20,
+          "backend": "file",
+          "pool": "default",
+          "used_gb": null
+        }
+      ],
+      "nics": [
+        {
+          "network": "default",
+          "model": "virtio",
+          "mac": null
+        }
+      ],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm><ibhics:disk dev=\"vda\" pool=\"default\" volume=\"legacy-disk0.qcow2\" /></ibhics:vm></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><iothreads>1</iothreads><os><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-passthrough\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"volume\" device=\"disk\"><driver name=\"qemu\" type=\"qcow2\" cache=\"none\" discard=\"unmap\" error_policy=\"stop\" rerror_policy=\"stop\" io=\"native\" iothread=\"1\" /><source pool=\"default\" volume=\"legacy-disk0.qcow2\" /><target dev=\"vda\" bus=\"virtio\" /></disk><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><interface type=\"network\"><source network=\"default\" /><model type=\"virtio\" /></interface><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"none\" /><controller type=\"usb\" model=\"qemu-xhci\" index=\"0\" /><tpm model=\"tpm-crb\"><backend type=\"emulator\" version=\"2.0\" /></tpm></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "default",
+      "tpm": false,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": true,
+      "serial_port": true,
+      "usb_controller": false,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "uefi",
+      "disks": [],
+      "nics": [],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm /></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><os firmware=\"efi\"><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-model\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><serial type=\"pty\" /><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"virtio\" /><console type=\"pty\"><target type=\"serial\" port=\"0\" /></console></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "default",
+      "tpm": false,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": true,
+      "serial_port": true,
+      "usb_controller": false,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": false,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "uefi",
+      "disks": [
+        {
+          "size_gb": 20,
+          "backend": "file",
+          "pool": "default",
+          "used_gb": null
+        }
+      ],
+      "nics": [
+        {
+          "network": "default",
+          "model": "virtio",
+          "mac": null
+        }
+      ],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm><ibhics:disk dev=\"vda\" pool=\"default\" volume=\"legacy-disk0.qcow2\" /></ibhics:vm></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><iothreads>1</iothreads><os firmware=\"efi\"><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /></os><features><acpi /><apic /></features><cpu mode=\"host-model\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"volume\" device=\"disk\"><driver name=\"qemu\" type=\"qcow2\" cache=\"none\" discard=\"unmap\" error_policy=\"stop\" rerror_policy=\"stop\" io=\"native\" iothread=\"1\" /><source pool=\"default\" volume=\"legacy-disk0.qcow2\" /><target dev=\"vda\" bus=\"virtio\" /></disk><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><interface type=\"network\"><source network=\"default\" /><model type=\"virtio\" /></interface><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><serial type=\"pty\" /><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"virtio\" /><console type=\"pty\"><target type=\"serial\" port=\"0\" /></console></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "host-passthrough",
+      "tpm": true,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": false,
+      "serial_port": false,
+      "usb_controller": true,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": true,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "uefi",
+      "disks": [],
+      "nics": [],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm /></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><os firmware=\"efi\"><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /><firmware><feature enabled=\"yes\" name=\"secure-boot\" /><feature enabled=\"yes\" name=\"enrolled-keys\" /></firmware></os><features><smm state=\"on\" /><acpi /><apic /></features><cpu mode=\"host-passthrough\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"none\" /><controller type=\"usb\" model=\"qemu-xhci\" index=\"0\" /><tpm model=\"tpm-crb\"><backend type=\"emulator\" version=\"2.0\" /></tpm></devices></domain>"
+  },
+  {
+    "spec": {
+      "cpu_sockets": null,
+      "cpu_cores": null,
+      "cpu_mode": "host-passthrough",
+      "tpm": true,
+      "mouse": "tablet",
+      "keymap": "default",
+      "boot_menu_seconds": 0,
+      "restart_on_crash": true,
+      "ballooning": false,
+      "serial_port": false,
+      "usb_controller": true,
+      "hostdevs": [],
+      "kvm_hidden": false,
+      "machine_type": "q35",
+      "secure_boot": true,
+      "video": "virtio",
+      "name": "legacy",
+      "vcpus": 1,
+      "memory_mb": 1024,
+      "firmware": "uefi",
+      "disks": [
+        {
+          "size_gb": 20,
+          "backend": "file",
+          "pool": "default",
+          "used_gb": null
+        }
+      ],
+      "nics": [
+        {
+          "network": "default",
+          "model": "virtio",
+          "mac": null
+        }
+      ],
+      "iso": null,
+      "driver_iso": null,
+      "description": "",
+      "os_type": "",
+      "boot": null,
+      "autostart": false,
+      "template": false,
+      "linked_to": "",
+      "recycled": ""
+    },
+    "xml": "<domain xmlns:ibhics=\"https://ibhics.org/xmlns/vm/1\" type=\"kvm\"><name>legacy</name><metadata><ibhics:vm><ibhics:disk dev=\"vda\" pool=\"default\" volume=\"legacy-disk0.qcow2\" /></ibhics:vm></metadata><maxMemory slots=\"16\" unit=\"MiB\">524288</maxMemory><memory unit=\"MiB\">1024</memory><vcpu placement=\"static\" current=\"1\">32</vcpu><iothreads>1</iothreads><os firmware=\"efi\"><type arch=\"x86_64\" machine=\"q35\">hvm</type><boot dev=\"hd\" /><firmware><feature enabled=\"yes\" name=\"secure-boot\" /><feature enabled=\"yes\" name=\"enrolled-keys\" /></firmware></os><features><smm state=\"on\" /><acpi /><apic /></features><cpu mode=\"host-passthrough\"><numa><cell id=\"0\" cpus=\"0-31\" memory=\"1024\" unit=\"MiB\" /></numa></cpu><clock offset=\"utc\" /><on_poweroff>destroy</on_poweroff><on_reboot>restart</on_reboot><on_crash>restart</on_crash><devices><disk type=\"volume\" device=\"disk\"><driver name=\"qemu\" type=\"qcow2\" cache=\"none\" discard=\"unmap\" error_policy=\"stop\" rerror_policy=\"stop\" io=\"native\" iothread=\"1\" /><source pool=\"default\" volume=\"legacy-disk0.qcow2\" /><target dev=\"vda\" bus=\"virtio\" /></disk><disk type=\"file\" device=\"cdrom\"><driver name=\"qemu\" type=\"raw\" /><target dev=\"sda\" bus=\"sata\" /><readonly /></disk><interface type=\"network\"><source network=\"default\" /><model type=\"virtio\" /></interface><graphics type=\"vnc\" autoport=\"yes\" listen=\"127.0.0.1\" /><video><model type=\"virtio\" /></video><channel type=\"unix\"><target type=\"virtio\" name=\"org.qemu.guest_agent.0\" /></channel><input type=\"tablet\" bus=\"usb\" /><memballoon model=\"none\" /><controller type=\"usb\" model=\"qemu-xhci\" index=\"0\" /><tpm model=\"tpm-crb\"><backend type=\"emulator\" version=\"2.0\" /></tpm></devices></domain>"
+  }
+]

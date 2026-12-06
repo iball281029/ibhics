@@ -17,6 +17,18 @@ KNOWLEDGE = {
         "a fresh sign-in (within five minutes); directory enrollment uses the domain password. "
         "Never request passwords, client secrets or bind passwords in chat. "
     ),
+    "gpu_pci": (
+        "GPU & PCI devices in VM Hardware requires selecting a node and admin/cluster "
+        "plus VM edit permission. PCI passthrough pins the VM to that node and prevents "
+        "live migration and automatic balancing. HA can restart only with a ready matching "
+        "vendor:device (and same vGPU profile) on another node. Check /gpu-overview and "
+        "/nodes/{name}/pci. Never pass through the host console/BMC, host NIC or storage, "
+        "unbind their drivers, or suggest ACS override. IOMMU needs firmware VT-d/AMD-Vi "
+        "and verified kernel support; edit GRUB manually during maintenance. GPU recommends "
+        "Q35 + UEFI; optional hidden KVM helps NVIDIA consumer guests. PCI locks memory "
+        "and disables ballooning. vGPU needs vendor drivers/licensing and an available "
+        "mdev profile; instance is created on start and removed on undefine. "
+    ),
     "error_help": (
         "When the user shares an error, briefly explain what happened in plain language "
         "and give short numbered recovery steps. If catalog guidance includes Fix it, "
@@ -57,6 +69,14 @@ KNOWLEDGE = {
         "Linux bridges connect "
         "guests to the network; VLANs separate traffic. The external L3 switch normally "
         "routes VLANs. The former Network Advanced isolated gateway is retired. "
+    ),
+    "files": (
+        "Storage > File shares serves SMB for Windows/Mac and NFS for Linux. Shares on "
+        "Virtual Storage follow its primary through the storage VIP; local shares use "
+        "the node address and do not fail over. Share users are separate from console "
+        "accounts. NFS uses numeric Unix IDs and root_squash; clients need the share GID. "
+        "Soft limits warn at 90% and 100% and do not block writes. Removing a share "
+        "retains its files by default. Never erase files without explicit confirmation. "
     ),
     "storage": (
         "SSD cache guard monitors SSD health. A failed clean or Writethrough local cache "

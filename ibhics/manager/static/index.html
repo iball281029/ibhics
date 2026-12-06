@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="backup.css">
 <link rel="stylesheet" href="light-theme.css">
 <link rel="stylesheet" href="assistant.css">
+<link rel="stylesheet" href="fileshares.css">
 </head>
 <body class="command-workspace spatial-workspace">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -293,6 +294,7 @@
         <button id="storage-tab-virtual" role="tab" aria-selected="true" aria-controls="storage-panel-virtual" data-storage-tab="virtual">Virtual Storage</button>
         <button id="storage-tab-local" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-local" data-storage-tab="local">Local &amp; External</button>
         <button id="storage-tab-iso" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-iso" data-storage-tab="iso">ISO Library</button>
+        <button id="storage-tab-shares" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-shares" data-storage-tab="shares">File shares</button>
       </nav>
       <section class="sheet vs-command" id="storage-panel-virtual" data-storage-panel="virtual" role="tabpanel" aria-labelledby="storage-tab-virtual">
         <div class="page-head"><h1>Virtual Storage</h1><span class="sub">Two data replicas + Arbiter</span><span class="spacer"></span><a class="btn small" href="#cluster">Manage cluster</a><button id="vs-prepare" class="admin-only" disabled>Prepare storage</button><button id="vs-create" class="primary admin-only" disabled>+ Add Virtual Storage</button></div>
@@ -313,6 +315,10 @@
           <thead><tr><th>Pool</th><th>Scope / nodes</th><th>Type</th><th>Source</th><th style="min-width:220px">Usage</th><th></th></tr></thead>
           <tbody id="pools"></tbody>
         </table></div>
+      </section>
+      <section class="sheet vs-command" id="storage-panel-shares" data-storage-panel="shares" role="tabpanel" aria-labelledby="storage-tab-shares" hidden>
+        <div class="page-head"><h1>File shares</h1><span class="sub">SMB &amp; NFS · folders for your users</span><span class="spacer"></span><button id="fs-users" hidden>Share users</button><button id="fs-new" class="primary" hidden>+ New share</button></div>
+        <p id="fs-status" role="status"></p><div id="fileshares-list" class="fs-grid"></div>
       </section>
       <section class="sheet vs-command storage-collection storage-panels" id="storage-panel-iso" data-storage-panel="iso" role="tabpanel" aria-labelledby="storage-tab-iso" hidden>
         <div class="page-head">
@@ -477,6 +483,7 @@
         <div class="subpage active" id="tab-node-summary">
           <div class="cards">
             <div class="card"><h3>Hardware</h3><dl class="kv" id="node-hw"></dl></div>
+            <div class="card"><h3>GPU &amp; PCI</h3><div id="node-pci">Loading…</div></div>
             <div class="card"><h3>System</h3><dl class="kv" id="node-sys"></dl></div>
           </div>
           <div class="card wide" id="node-health"><h3>Device health</h3>
@@ -1046,6 +1053,7 @@
             <div class="hw-head"><svg><use href="#i-nic"/></svg><b>Network</b></div>
             <select name="network" class="net-list"><option value="default">default</option></select>
           </div>
+          <section class="wide pci-picker"></section>
           <details class="wide"><summary>Console and advanced hardware</summary><div class="form-grid"><label>CPU mode <select name="cpu_mode"><option value="default">Default (host-model)</option><option value="host-passthrough">Use CPU from host</option></select></label>
 <label>Mouse <select name="mouse"><option value="tablet">USB tablet</option><option value="ps2">PS/2 mouse</option></select></label>
 <label>Console keyboard <select name="keymap"><option value="default">default</option><option value="en-us">en-us</option><option value="en-gb">en-gb</option><option value="de">de</option><option value="fr">fr</option><option value="es">es</option><option value="it">it</option><option value="ja">ja</option><option value="th" disabled>th (requires node keymap)</option></select></label>
@@ -1054,6 +1062,7 @@
 <label class="check"><input type="checkbox" name="ballooning" checked> Memory ballooning</label>
 <label class="check"><input type="checkbox" name="serial_port" checked> Serial console (PTY)</label>
 <label class="check"><input type="checkbox" name="usb_controller"> USB 3 controller</label>
+<label class="check"><input type="checkbox" name="kvm_hidden"> Hide KVM / vendor ID (NVIDIA consumer)</label>
 <label class="check"><input type="checkbox" name="tpm" disabled> TPM 2.0</label><span class="hint hw-cap-hint">Select a node to check swtpm and firmware support.</span>
 <p class="hint wide">CPU mode, console and advanced hardware changes require a stopped VM. Host CPU mode requires compatible destination CPUs for migration.</p>
 <label class="check"><input type="checkbox" name="secure_boot" disabled> Secure Boot (UEFI / Q35)</label>
@@ -1117,6 +1126,7 @@
     </div>
     <div class="tabs" id="edit-tabs"><button type="button" data-tab="edit-hw" class="active">Hardware</button><button type="button" data-tab="edit-opts">Options</button></div>
     <div class="subpage active" id="tab-edit-hw">
+      <section class="pci-picker"></section>
       <div class="hw-edit">
         <div class="hw-list">
           <ul id="edit-items"></ul>
@@ -1141,6 +1151,7 @@
 <label class="check"><input type="checkbox" name="ballooning" checked> Memory ballooning</label>
 <label class="check"><input type="checkbox" name="serial_port" checked> Serial console (PTY)</label>
 <label class="check"><input type="checkbox" name="usb_controller"> USB 3 controller</label>
+<label class="check"><input type="checkbox" name="kvm_hidden"> Hide KVM / vendor ID (NVIDIA consumer)</label>
 <label class="check"><input type="checkbox" name="tpm" disabled> TPM 2.0</label><span class="hint hw-cap-hint">Select a node to check swtpm and firmware support.</span>
 <p class="hint wide">CPU mode, console and advanced hardware changes require a stopped VM. Host CPU mode requires compatible destination CPUs for migration.</p></div></details>
       </div>
@@ -2015,7 +2026,18 @@
 <script src="assistant-operations.js"></script>
 <script src="assistant.js"></script>
 <script src="alerts.js"></script>
+
+<dialog id="fileshare-dialog" class="fs-dialog"><form id="fileshare-form">
+  <h2>File share</h2><p id="fs-step-title"></p>
+  <fieldset data-fs-step="0"><label>Name<input name="name" pattern="[a-z][a-z0-9-]{0,30}" maxlength="31" required placeholder="team-documents"></label><label>Storage<select name="pool" required></select></label><label>Description<textarea name="description" maxlength="500"></textarea></label><label>Soft limit (GiB, optional)<input name="soft_limit_gb" type="number" min="0.01" max="1048576" step="any"></label></fieldset>
+  <fieldset data-fs-step="1" hidden disabled><label class="inline"><input name="smb" type="checkbox" checked> SMB · Windows and Mac</label><div id="fs-user-options"></div><label class="inline"><input name="nfs" type="checkbox"> NFS · Linux</label><label>Allowed NFS networks (CIDR)<textarea name="nfs_clients" placeholder="192.168.1.0/24"></textarea></label><label class="inline"><input name="allow_any" type="checkbox"> Allow all networks (administrator)</label><label class="inline"><input name="read_only" type="checkbox"> Read only</label></fieldset>
+  <fieldset data-fs-step="2" hidden disabled><pre id="fs-review"></pre><p class="hint">SMB credentials are separate from console accounts. Soft limits warn at 90% and 100%; they do not block writes. Local shares stay on their node.</p></fieldset>
+  <p id="fs-wizard-error" role="alert"></p><footer><button type="button" data-fs-close>Cancel</button><button type="button" id="fs-back">Back</button><button type="button" id="fs-next" class="primary">Next</button><button type="submit" id="fs-save" class="primary" hidden>Save share</button></footer>
+</form></dialog>
+<dialog id="share-users-dialog" class="fs-dialog"><h2>Share users</h2><p class="hint">Separate from console accounts. All compute nodes must be reachable when changing credentials.</p><div id="fs-users-list"></div><form id="share-user-form"><label>Name<input name="name" pattern="[a-z][a-z0-9-]{0,26}" maxlength="27" required autocomplete="off"></label><label>Password<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label><footer><button type="button" data-fs-close>Close</button><button type="submit" class="primary">Save user</button></footer></form></dialog>
+
 <script src="virtual-storage.js"></script>
+<script src="fileshares.js"></script>
 <script src="storage-navigation.js"></script>
 <script src="spatial.js"></script>
 <script src="fabric.js"></script>

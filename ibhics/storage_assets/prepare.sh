@@ -28,7 +28,7 @@ apt-get update
 packages=("linux-headers-$(uname -r)" build-essential dkms dbus drbd-utils=9.35.0-1
           linstor-common=1.35.3-1 linstor-satellite=1.35.3-1)
 if [[ $role == compute ]]; then
-    packages+=(drbd-reactor=1.12.0-1 resource-agents nfs-kernel-server xfsprogs lvm2 mdadm
+    packages+=(drbd-reactor=1.12.0-1 resource-agents nfs-kernel-server samba xfsprogs lvm2 mdadm
                iptables iputils-arping)
 fi
 if [[ $controller == yes ]]; then

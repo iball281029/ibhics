@@ -38,8 +38,15 @@ async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
     )
 
 
-async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-    detail = jsonable_encoder(exc.errors())
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith(("/api/v1/share-users", "/agent/v1/fileshares")):
+        # Never echo submitted passwords or hashes back.
+        detail = [
+            {"loc": list(e["loc"]), "msg": "invalid file service field", "type": e["type"]}
+            for e in exc.errors()
+        ]
+    else:
+        detail = jsonable_encoder(exc.errors())
     return JSONResponse(status_code=422, content={"detail": detail, "help": explain(detail, 422)})
 
 
