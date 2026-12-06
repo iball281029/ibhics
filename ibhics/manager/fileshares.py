@@ -137,6 +137,11 @@ def register(api: APIRouter, cluster, storage_controller, *, service=None, notif
         node, sep, name = pool.partition(":")
         if not sep:
             raise ValueError("local pool must be node:pool")
+        if len(cluster.compute_members(healthy_only=False)) > 1:
+            # One cluster, one pool: a share on one node's disk would vanish with it.
+            raise ValueError(
+                "in a cluster, file shares live on Virtual Storage; choose virtualstorage"
+            )
         member = cluster.member(node)
         found = next((p for p in member.driver.list_pools() if p.name == name), None)
         if not found or not found.active or storage_identity(node, found)[1] != "local":

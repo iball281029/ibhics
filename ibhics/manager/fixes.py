@@ -92,6 +92,18 @@ RULES = (
         "Samba unavailable on n2; run: apt install samba",
     ),
     Rule(
+        "share_cluster_local",
+        "file shares live on Virtual Storage",
+        "ในคลัสเตอร์ File share ต้องอยู่บน Virtual Storage",
+        "pool ของ node เดียวจะหายไปพร้อม node นั้น จึงใช้ได้เฉพาะระบบ node เดียว",
+        (
+            "เลือก Storage เป็น Virtual Storage · cluster",
+            "ถ้ายังไม่มี ให้สร้างที่ Storage > Virtual Storage ก่อน",
+        ),
+        "#storage",
+        "in a cluster, file shares live on Virtual Storage; choose virtualstorage",
+    ),
+    Rule(
         "pci_passthrough",
         "PCI passthrough|VM uses a passthrough device|no matching ready passthrough",
         "อุปกรณ์ GPU / PCI ยังใช้งานไม่ได้",
@@ -447,7 +459,15 @@ RULES = (
 
 
 def explain(exc_or_text, status=None) -> dict:
-    """Return fresh JSON-safe guidance while leaving the original detail untouched."""
+    """Return fresh JSON-safe guidance while leaving the original detail untouched.
+
+    The card follows the Web UI language (English); the Thai text rides along as "th"."""
+    from .fixes_en import localize
+
+    return localize(_explain_th(exc_or_text, status))
+
+
+def _explain_th(exc_or_text, status=None) -> dict:
     text = str(exc_or_text)
     for rule in RULES:
         match = re.search(rule.pattern, text, re.IGNORECASE)

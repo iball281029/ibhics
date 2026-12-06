@@ -66,8 +66,12 @@
       wizardAddress = runtime.created?.spec?.virtual_ip;
       const share = shares.find(s => s.name === name);
       form.reset();
-      const local = state.pools.filter(p => p.active && ['dir','disk'].includes(p.type) && p.scope !== 'shared');
-      form.elements.pool.innerHTML = (runtime.created ? '<option value="virtualstorage">Virtual Storage · cluster</option>' : '') + local.map(p => `<option value="${escape(`${p.node}:${p.name}`)}">${escape(p.display_name || p.name)} · ${escape(p.node)}</option>`).join('');
+      const nodes = new Set(state.pools.map(p => p.node).filter(Boolean));
+      // One cluster, one pool: with more than one node, new shares go on Virtual Storage only.
+      const local = state.pools.filter(p => p.active && ['dir','disk'].includes(p.type) && p.scope !== 'shared'
+        && (nodes.size <= 1 || (share && share.pool === `${p.node}:${p.name}`)));
+      form.elements.pool.innerHTML = (runtime.created ? '<option value="virtualstorage">Virtual Storage · cluster</option>' : '') + local.map(p => `<option value="${escape(`${p.node}:${p.name}`)}">${escape(p.display_name || p.name)} · ${escape(p.node)}</option>`).join('')
+        || '<option value="" disabled selected>Set up Virtual Storage first (Storage > Virtual Storage)</option>';
       document.getElementById('fs-user-options').innerHTML = [...new Set(users.map(u => u.name))].map(u => `<label class="inline"><input type="checkbox" name="smb_users" value="${escape(u)}"> ${escape(u)}</label>`).join('') || '<p>Create a Share user before enabling SMB.</p>';
       form.elements.name.value = share?.name || '';
       form.elements.name.readOnly = !!share;

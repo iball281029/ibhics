@@ -7,7 +7,7 @@ role=${2:?compute or witness required}
 venv=/opt/ibhics/venv
 current=$("$venv/bin/python" -c 'import ibhics; print(ibhics.__version__)')
 case "$current" in
-    1.3.0b2+vstore3.73|1.3.0b2+vstore3.72|1.3.0b2+vstore3.71|1.3.0b2+vstore3.70|1.3.0b2+vstore3.69|1.3.0b2+vstore3.68|1.3.0b2+vstore3.67|1.3.0b2+vstore3.66|1.3.0b2+vstore3.65|1.3.0b2+vstore3.64|1.3.0b2+vstore3.63|1.3.0b2+vstore3.62|1.3.0b2+vstore3.61|1.3.0b2+vstore3.60|1.3.0b2+vstore3.59|1.3.0b2+vstore3.58|1.3.0b2+vstore3.57|1.3.0b2+vstore3.56|1.3.0b2+vstore3.55|1.3.0b2+vstore3.54|1.3.0b2+vstore3.53|1.3.0b2+vstore3.52|1.3.0b2+vstore3.51|1.3.0b2+vstore3.50|1.3.0b2+vstore3.49|1.3.0b2+vstore3.48|1.3.0b2+vstore3.47|1.3.0b2+vstore3.46|1.3.0b2+vstore3.45|1.3.0b2+vstore3.44|1.3.0b2+vstore3.43|1.3.0b2+vstore3.42|1.3.0b2+vstore3.41|1.3.0b2+vstore3.40|1.3.0b2+vstore3.39|1.3.0b2+vstore3.38|1.3.0b2+vstore3.37|1.3.0b2+vstore3.36|1.3.0b2+vstore3.35|1.3.0b2+vstore3.34|1.3.0b2+vstore3.33|1.3.0b2+vstore3.32) ;;
+    1.3.0b2+vstore3.74|1.3.0b2+vstore3.73|1.3.0b2+vstore3.72|1.3.0b2+vstore3.71|1.3.0b2+vstore3.70|1.3.0b2+vstore3.69|1.3.0b2+vstore3.68|1.3.0b2+vstore3.67|1.3.0b2+vstore3.66|1.3.0b2+vstore3.65|1.3.0b2+vstore3.64|1.3.0b2+vstore3.63|1.3.0b2+vstore3.62|1.3.0b2+vstore3.61|1.3.0b2+vstore3.60|1.3.0b2+vstore3.59|1.3.0b2+vstore3.58|1.3.0b2+vstore3.57|1.3.0b2+vstore3.56|1.3.0b2+vstore3.55|1.3.0b2+vstore3.54|1.3.0b2+vstore3.53|1.3.0b2+vstore3.52|1.3.0b2+vstore3.51|1.3.0b2+vstore3.50|1.3.0b2+vstore3.49|1.3.0b2+vstore3.48|1.3.0b2+vstore3.47|1.3.0b2+vstore3.46|1.3.0b2+vstore3.45|1.3.0b2+vstore3.44|1.3.0b2+vstore3.43|1.3.0b2+vstore3.42|1.3.0b2+vstore3.41|1.3.0b2+vstore3.40|1.3.0b2+vstore3.39|1.3.0b2+vstore3.38|1.3.0b2+vstore3.37|1.3.0b2+vstore3.36|1.3.0b2+vstore3.35|1.3.0b2+vstore3.34|1.3.0b2+vstore3.33|1.3.0b2+vstore3.32) ;;
     1.3.0b2+vstore3.31|1.3.0b2+vstore3.30|1.3.0b2+vstore3.29|1.3.0b2+vstore3.28|1.3.0b2+vstore3.27|1.3.0b2+vstore3.26|1.3.0b2+vstore3.25|1.3.0b2+vstore3.24|1.3.0b2+vstore3.23|1.3.0b2+vstore3.22|1.3.0b2+vstore3.21|1.3.0b2+vstore3.20|1.3.0b2+vstore3.19|1.3.0b2+vstore3.18|1.3.0b2+vstore3.17|1.3.0b2+vstore3.16|1.3.0b2+vstore3.15|1.3.0b2+vstore3.14|1.3.0b2+vstore3.13|1.3.0b2+vstore3.12|1.3.0b2+vstore3.11|1.3.0b2+vstore3.10|1.3.0b2+vstore3.9|1.3.0b2+vstore3.8|1.3.0b2+vstore3.7|1.3.0b2+vstore3.6|1.3.0b2+vstore3.5|1.3.0b2+vstore3.4|1.3.0b2+vstore3.3|1.3.0b2+vstore3.2|1.3.0b2+vstore3.1|1.3.0b2+vstore3|1.3.0b2+vstore2|1.3.0b2+vstore1|1.3.0b2+arbiterfix1) ;;
     *) echo "Unexpected installed release: $current"; exit 1;;
 esac
@@ -22,6 +22,13 @@ exec 9>/run/lock/ibhics-replication.lock
 if ! flock -n -x 9; then
     echo "Backup/restore/verification or replication is active; waiting for completion" >&2
     flock -x 9
+fi
+# File shares need Samba on every compute node; new installs get it from prepare.sh.
+# Best effort: an offline node still upgrades and the File shares page explains the fix.
+if [[ $role == compute ]] && ! command -v smbd >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y -q samba >/dev/null 2>&1 \
+        && echo "Installed samba for File shares" \
+        || echo "Could not install samba (offline?); File shares on this node need: apt install samba" >&2
 fi
 backup=/opt/ibhics/vstore3.26-backup-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 "$backup"
@@ -67,7 +74,7 @@ for _ in range(20):
         req = urllib.request.Request(agent_url, headers={'X-Ibhics-Token': token})
         with urllib.request.urlopen(req, timeout=3) as response:
             agent = json.load(response)
-        assert agent['version'] == '1.3.0b2+vstore3.74'
+        assert agent['version'] == '1.3.0b2+vstore3.75'
         if sys.argv[1] == 'compute':
             try:
                 with urllib.request.urlopen('https://127.0.0.1:8888/api/v1/health',

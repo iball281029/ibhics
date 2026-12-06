@@ -55,3 +55,10 @@ dialog.pw-reset .pw-actions{display:flex;justify-content:flex-end;gap:8px}
 .notification-events { overflow-x: auto; }
 .notification-events table { width: 100%; }
 .notification-events th, .notification-events td { padding: .6rem; text-align: left; }
+/* Sign-in: everyday fields first, the rest folded under Advanced; fields align to the top. */
+#tab-signin .st-grid{align-items:start}
+#tab-signin .st-grid label{align-self:start}
+#tab-signin .signin-wide{grid-column:1/-1}
+#tab-signin .signin-advanced{margin:14px 0;border:1px solid var(--line,rgba(255,255,255,.1));border-radius:10px;padding:10px 14px}
+#tab-signin .signin-advanced summary{cursor:pointer;font-weight:600;opacity:.85}
+#tab-signin .signin-advanced[open] summary{margin-bottom:12px}

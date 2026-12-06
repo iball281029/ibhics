@@ -297,7 +297,7 @@ def test_usage_soft_limit_and_timeout(node):
     assert service.usage("local")[0]["used_bytes"] is None
 
 
-def manager(service, *, admin=True, virtual_primary=None):
+def manager(service, *, admin=True, virtual_primary=None, nodes=1):
     class Driver:
         def pool_path(self, name):
             return "/pool"
@@ -311,7 +311,7 @@ def manager(service, *, admin=True, virtual_primary=None):
         local_agent = "http://192.168.1.10:8001"
 
         def compute_members(self, healthy_only=True):
-            return [member]
+            return [member] * nodes
 
         def member(self, name):
             assert name == "one"
@@ -603,3 +603,14 @@ def test_virtual_share_listing_survives_offline_compute_peer(node):
     assert response.status_code == 200
     assert response.json()[0]["name"] == "team"
     assert response.json()[0]["address"] == "172.16.12.106"
+
+
+def test_cluster_refuses_new_local_share_but_single_node_allows(node):
+    service, _ = node
+    client = manager(service, nodes=2)
+    response = client.post("/api/v1/shares", json=share(protocols=["nfs"], smb_users=[]))
+    assert response.status_code in (400, 409, 422), response.text
+    assert "Virtual Storage" in response.text
+    single = manager(service)
+    response = single.post("/api/v1/shares", json=share(protocols=["nfs"], smb_users=[]))
+    assert response.status_code == 201, response.text
