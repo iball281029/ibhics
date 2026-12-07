@@ -440,6 +440,8 @@ class BackupManager:
             if vm.spec.recycled or vm.spec.template:
                 continue  # deleted, or never changes
             if not policy.vms or vm.spec.name in policy.vms:
+                if any(d.resource for d in vm.spec.disks):
+                    raise ValueError(f"{vm.spec.name}: distributed disk backup: not supported yet")
                 jobs.append(
                     self._backup_job(
                         member,
@@ -510,6 +512,8 @@ class BackupManager:
     ) -> Job:
         self.target(target_name)
         member, vm = self._cluster.find_vm(uuid)
+        if any(d.resource for d in vm.spec.disks):
+            raise ValueError("Distributed disk backup: not supported yet")
         return self._backup_job(member, uuid, vm.spec.name, target_name, keep_last, None, mode)
 
     def start_container_backup(self, member, name, target, allow_stop=False, keep_last=None):

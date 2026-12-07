@@ -31,6 +31,18 @@ def storage_identity(node: str, pool: PoolInfo) -> tuple[str, str]:
     return f"local:{node}:{getattr(pool, 'name', '')}", "local"
 
 
+def disk_identity(disk) -> tuple[str, str]:
+    """A distributed disk is shared by controller cluster UUID AND resource ID."""
+    from ..hypervisor.distributed import valid_resource
+
+    if disk.resource and disk.cluster_id:
+        import uuid
+
+        cluster = str(uuid.UUID(disk.cluster_id))
+        return f"linstor:{cluster}:{valid_resource(disk.resource)}", "shared"
+    return "", "local"
+
+
 @dataclass
 class StorageAttachment:
     node: str

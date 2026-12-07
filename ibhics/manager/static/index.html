@@ -1053,6 +1053,8 @@
               <div class="vm-disk"><input name="disk_gb" type="number" min="1" value="60" aria-label="Size (GB)"><span class="muted">GB on</span><select name="pool" class="pool-list"></select></div>
             </div>
             <button type="button" class="small ghost add-disk">+ Add disk</button>
+            <label><input type="checkbox" name="distributed_disks"> Distributed disks for new VMs (experimental, virtualstorage only)</label>
+            <p class="hint">Default off. Distributed disk snapshots and backup: not supported yet. Requires LINSTOR configuration on every compute node.</p>
           </div>
           <div class="hw-row">
             <div class="hw-head"><svg><use href="#i-nic"/></svg><b>Network</b></div>

@@ -31,6 +31,7 @@ def test_paused_start_resumes_existing_domain_without_recreating_it(monkeypatch)
     dom = Mock()
     dom.isActive.return_value = True
     dom.state.return_value = (3, 5)
+    dom.XMLDesc.return_value = "<domain/>"  # Resume now checks distributed quorum metadata.
     driver._lookup = Mock(return_value=dom)
     driver._info = Mock(return_value="resumed")
     driver._conn = Mock()

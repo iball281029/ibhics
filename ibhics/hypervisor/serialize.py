@@ -26,7 +26,14 @@ def spec_from_json(data: dict) -> VMSpec:
     return VMSpec(
         **{
             k: data[k]
-            for k in (*ADVANCED_FIELDS, "machine_type", "secure_boot", "video")
+            for k in (
+                *ADVANCED_FIELDS,
+                "machine_type",
+                "secure_boot",
+                "video",
+                "distributed_disks",
+                "distributed_rf",
+            )
             if k in data
         },
         name=data["name"],
@@ -73,15 +80,22 @@ def edit_from_json(data: dict) -> VMEdit:
 
 def spec_to_json(spec: VMSpec) -> dict:
     return {
-        **{k: getattr(spec, k) for k in (*ADVANCED_FIELDS, "machine_type", "secure_boot", "video")},
+        **{
+            k: getattr(spec, k)
+            for k in (
+                *ADVANCED_FIELDS,
+                "machine_type",
+                "secure_boot",
+                "video",
+                "distributed_disks",
+                "distributed_rf",
+            )
+        },
         "name": spec.name,
         "vcpus": spec.vcpus,
         "memory_mb": spec.memory_mb,
         "firmware": str(spec.firmware),
-        "disks": [
-            {"size_gb": d.size_gb, "backend": d.backend, "pool": d.pool, "used_gb": d.used_gb}
-            for d in spec.disks
-        ],
+        "disks": [asdict(d) for d in spec.disks],
         "nics": [{"network": n.network, "model": n.model, "mac": n.mac} for n in spec.nics],
         "iso": spec.iso,
         "driver_iso": spec.driver_iso,

@@ -2231,6 +2231,7 @@ handlers["vm-dialog"] = async (f) => {
     firmware: f.get("firmware"),
     os_type: f.get("os_type").trim() || (f.get("os_family") === "windows" ? "Windows" : ""),
     description: f.get("description").trim(),
+    distributed_disks: form.elements.distributed_disks.checked,
     disks: $$(".vm-disk", form).map((d) => ({ size_gb: Number($("input", d).value), pool: $("select", d).value || "default", bus: legacy ? "sata" : "virtio" })),
     nics: [{ network: f.get("network") || "default", model: nic }],
     node: f.get("node") || null,
@@ -2333,6 +2334,8 @@ $("#vm-form").elements.node.addEventListener("change", () => updateHardwareCapab
 // Back up a VM now. With no backup target yet, ask where backups go first (a local
 // folder on the node by default), then start the backup straight away.
 async function backupNow(id, name) {
+  const vm = state.vms.find(v => v.uuid === id);
+  if (vm?.disks.some(d => d.resource)) throw new Error("Distributed disk backup: not supported yet");
   await load("targets");
   if (state.targets.length) { openDialog("backup-dialog", { id, name }); return; }
   openDialog("target-dialog", { backupAfter: { id, name } }, { name: "backup-repo", type: "pool" });
@@ -4532,6 +4535,9 @@ async function renderVMDetail() {
 
 async function renderVMBackups(vm) {
   const tbody = $("#vm-backups");
+  $("#vm-backup-now").disabled = vm.disks.some(d => d.resource);
+  $("#vm-backup-now").title = vm.disks.some(d => d.resource) ? "Distributed disk backup: not supported yet" : "";
+  if (vm.disks.some(d => d.resource)) { tbody.innerHTML = empty(6, "Distributed disk backup: not supported yet"); return; }
   if (!state.targets.length) { tbody.innerHTML = empty(6, "Add a backup repository first (Backup → Repositories)"); return; }
   const lists = await Promise.all(state.targets.map((t) =>
     api(`/backup/targets/${enc(t.name)}/backups`).then((bs) => bs.map((b) => ({ ...b, target: t.name }))).catch(() => [])));
@@ -4560,6 +4566,12 @@ $("#vm-backup-now").addEventListener("click", () => {
 
 async function renderVMSnapshots(vm) {
   const box = $("#vm-snaps");
+  if (vm.disks.some(d => d.resource)) {
+    $("#vm-snap-n").textContent = "";
+    $("#vm-snap-take").disabled = true;
+    $("#vm-snap-take").title = "Distributed disk snapshots: not supported yet";
+    box.innerHTML = '<li class="hint">Distributed disk snapshots: not supported yet</li>'; return;
+  }
   const snaps = await api(`/vms/${vm.uuid}/snapshots`).catch((err) => { box.innerHTML = `<li class="hint">${esc(err.message)}</li>`; return null; });
   if (!snaps) return;
   $("#vm-snap-n").textContent = snaps.length || "";

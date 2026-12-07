@@ -6,6 +6,10 @@ while the original process still runs. A restart that meets that lock is undone 
 tried again later, so a slow or cut-off node never ends up with a second copy of the
 VM writing the same disk.
 
+Opt-in distributed disks use the LINSTOR cluster/resource identity instead of
+NFS locking. The destination's start guard requires majority DRBD quorum,
+accessible UpToDate data and no visible peer primary; it never forces promotion.
+
 Limits: the manager runs on one node only. VMs on that node are not restarted
 elsewhere if the node itself fails.
 """
@@ -23,6 +27,7 @@ from pathlib import Path
 
 from ..cluster import Cluster, Member, NodeRole
 from ..hypervisor import InvalidState, PoolInfo, VMState
+from .cluster_storage import disk_identity
 from .events import publish
 from .migrations import MigrationManager, _shared
 
@@ -68,7 +73,8 @@ class HighAvailability:
                     continue
                 try:
                     if all(
-                        self._shared_pool(pools.get(d.pool), self._pool(other, d.pool))
+                        (bool(d.resource) and disk_identity(d)[1] == "shared")
+                        or self._shared_pool(pools.get(d.pool), self._pool(other, d.pool))
                         for d in vm.spec.disks
                     ):
                         shared_target = True
@@ -172,10 +178,13 @@ class HighAvailability:
                         else:
                             hostdevs = []
                         source_pools = {p.name: p for p in member.driver.list_pools()}
-                        pools = [asdict(source_pools[d.pool]) for d in vm.spec.disks]
+                        pools = [
+                            asdict(source_pools[d.pool]) for d in vm.spec.disks if not d.resource
+                        ]
                         definition = member.driver.vm_definition(vm.uuid)
                         files = member.driver.migration_files(vm.uuid)
                         record.update(
+                            distributed=any(d.resource for d in vm.spec.disks),
                             pools=pools,
                             networks=[n.network for n in vm.spec.nics],
                             hostdevs=hostdevs,
@@ -266,6 +275,8 @@ class HighAvailability:
                         definition, record["hostdevs"], target.driver.pci_inventory()
                     )
                 staged = target.driver.stage_migration_files(files) if files else []
+                if record.get("distributed"):
+                    target.driver.prepare_distributed(definition)
                 target.driver.define_vm(definition)
                 defined = True
                 target.driver.start_vm(uuid)

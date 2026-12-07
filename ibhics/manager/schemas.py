@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_serializer, model_validator
 
 from ..backup import BackupInfo, BackupTarget, TargetType
 from ..cluster.topology import NodeRole, Topology
@@ -48,6 +48,16 @@ class NicIn(BaseModel):
 
 
 class DiskOut(BaseModel):
+    @model_serializer(mode="wrap")
+    def serialize_identity(self, handler):
+        data = handler(self)
+        if not self.resource:
+            data.pop("resource", None)
+            data.pop("cluster_id", None)
+        return data
+
+    resource: str = ""
+    cluster_id: str = ""
     size_gb: int
     backend: str
     pool: str
@@ -97,6 +107,8 @@ class VMHardware(BaseModel):
 
 
 class VMCreate(VMHardware):
+    distributed_disks: bool = False
+    distributed_rf: Literal[2, 3] = 2
     name: str = Field(pattern=VM_NAME_PATTERN)
     vcpus: int = Field(default=1, ge=1, le=256)
     memory_mb: int = Field(default=1024, ge=128)
@@ -122,6 +134,8 @@ class VMCreate(VMHardware):
                 k: getattr(self, k)
                 for k in (*ADVANCED_FIELDS, "machine_type", "secure_boot", "boot", "autostart")
             },
+            distributed_disks=self.distributed_disks,
+            distributed_rf=self.distributed_rf,
             name=self.name,
             vcpus=self.vcpus,
             memory_mb=self.memory_mb,
@@ -174,7 +188,13 @@ class VMOut(VMHardware):
             firmware=spec.firmware,
             disks=[
                 DiskOut(
-                    size_gb=d.size_gb, backend=d.backend, pool=d.pool, used_gb=d.used_gb, bus=d.bus
+                    size_gb=d.size_gb,
+                    backend=d.backend,
+                    pool=d.pool,
+                    used_gb=d.used_gb,
+                    bus=d.bus,
+                    resource=d.resource,
+                    cluster_id=d.cluster_id,
                 )
                 for d in spec.disks
             ],
