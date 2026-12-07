@@ -52,6 +52,7 @@ def test_join_attach_retry_idempotent_and_remove_acl(tmp_path, monkeypatch):
         if unavailable[0]:
             raise RuntimeError("gateway unavailable")
         changes.append((name, address, remove))
+        return {"persisted": ["node1", "node2"], "live_applied": "node1", "pending": []}
 
     monkeypatch.setattr(StorageController, "update_clients", acl)
     client = TestClient(create_app(env.cluster, virtual_storage_path=tmp_path / "virtual.json"))
@@ -202,7 +203,6 @@ def test_leader_requires_shared_filesystem(tmp_path, monkeypatch, fstype, allowe
         lambda *args, **kw: SimpleNamespace(returncode=0, stdout=fstype),
     )
     leader = Leadership(tmp_path / "state", "node3", "172.16.12.101", require_shared=True)
-    assert leader.available is allowed
     assert leader.try_acquire() is allowed
     if not allowed:
         assert not leader.shared.exists()
@@ -212,12 +212,19 @@ def test_leader_requires_shared_filesystem(tmp_path, monkeypatch, fstype, allowe
         os.close(leader.fd)
 
 
-def test_active_steps_down_when_shared_mount_is_lost(tmp_path, monkeypatch):
+def test_active_keeps_running_through_a_slow_mount_check(tmp_path, monkeypatch):
+    # Live: an exportfs during a node join made findmnt slow on the active
+    # manager, which stepped down and lost the join. Only acquisition checks it.
     leader = Leadership(tmp_path, "node1", "172.16.12.104", require_shared=True)
+    monkeypatch.setattr(leader, "on_shared_mount", lambda: True)
+    assert leader.try_acquire()
     monkeypatch.setattr(leader, "on_shared_mount", lambda: False)
     stopped = []
     Replicator(leader, [], on_replaced=lambda: stopped.append(True)).step()
-    assert stopped == [True]
+    assert stopped == []
+    import os
+
+    os.close(leader.fd)
 
 
 def test_ha_requires_one_target_with_all_disk_pools(tmp_path):
@@ -277,3 +284,23 @@ def test_leader_does_not_trust_an_inherited_lock_on_a_local_mount(tmp_path, monk
     monkeypatch.setattr(leader, "on_shared_mount", lambda: False)
     assert not leader.try_acquire()
     assert not (tmp_path / "leader.json").exists()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        {"live_applied": None, "pending": []},
+        {"live_applied": "node1", "pending": [{"error": "maintenance window"}]},
+    ],
+)
+def test_attachment_requires_confirmed_live_acl(tmp_path, monkeypatch, result):
+    env = Env(tmp_path)
+    third(env)
+    assert join(env.client, "node3", "compute", ADDRESS).status_code == 201
+    controller = StorageController(env.cluster, tmp_path / "runtime")
+    monkeypatch.setattr(controller, "status", storage_state)
+    monkeypatch.setattr(StorageController, "update_clients", lambda *args, **kwargs: result)
+    attached = controller.attach_storage(env.cluster.member("node3"))
+    assert attached["status"] == "storage not attached"
+    assert "ACL reconciliation is pending" in attached["error"]
