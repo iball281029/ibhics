@@ -59,6 +59,7 @@ from ..manager.schemas import (
 from ..storage_acl import ACLUpdateIn, GatewayACLIn, node_acl
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
 from ..storage_node import NodeProvisionIn, provision
+from ..storage_scaleout import SatelliteIn, satellite_disks
 
 
 class PoolOut(NodePoolOut):
@@ -280,7 +281,8 @@ def create_agent_app(
     def storage_readiness() -> dict:
         from ..storage_software import software_status
 
-        return software_status(str(role))
+        satellite = role == NodeRole.COMPUTE and any(storage_root.glob("satellite-*.json"))
+        return software_status("satellite" if satellite else str(role))
 
     @api.get("/virtual-storage/job")
     def storage_job() -> dict | None:
@@ -345,7 +347,21 @@ def create_agent_app(
                     )
                 except Exception:
                     error = "Storage controller status is unavailable"
-            return {"created": created, "resource": resource, "error": error}
+            controller = StorageController(None, path.parent)
+            return {
+                "created": created,
+                "resource": resource,
+                "error": error,
+                "scaleout": controller._catalog(),
+            }
+
+        @api.get("/virtual-storage/manager-jobs")
+        def storage_manager_jobs() -> list[dict]:
+            from ..storage_jobs import StorageJobs
+
+            return StorageJobs(
+                storage_root.with_name("virtual-storage-runtime") / "manager-jobs"
+            ).history()
 
         @api.get("/pci")
         def pci_inventory() -> dict:
@@ -448,6 +464,22 @@ def create_agent_app(
                 "cache-mode",
                 body.model_dump(),
                 lambda report: set_cache_mode(body, root=storage_root, report=report),
+            )
+
+        @api.post("/virtual-storage/satellite", status_code=status.HTTP_202_ACCEPTED)
+        def storage_satellite(body: SatelliteIn) -> dict:
+            from ..storage_software import prepare_software
+
+            if not body.confirm_wipe or body.selection.node != name:
+                raise ValueError("Explicit confirmation and matching compute node required")
+            return storage_jobs.start(
+                "satellite-" + body.action,
+                body.model_dump(),
+                lambda report: (
+                    prepare_software("satellite", False, storage_root, report)
+                    if body.action == "software"
+                    else satellite_disks(driver, body, node=name, root=storage_root, report=report)
+                ),
             )
 
         @api.post("/virtual-storage/provision", status_code=status.HTTP_202_ACCEPTED)

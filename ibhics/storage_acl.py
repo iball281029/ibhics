@@ -111,6 +111,9 @@ def node_acl(body: GatewayACLIn):
     target = clientspec(body.address)
     path = config_path(body.name)
     if body.action == "inspect":
+        # A satellite or diskless client can have a DRBD role without hosting a
+        # gateway promoter. Only gateway holders may participate in ACL writes.
+        exports(path.read_bytes().decode())
         return {"role": role(body.name)}
     rows = exports(path.read_bytes().decode())
     template = rows[0][1]
@@ -163,4 +166,4 @@ class ACLUpdateIn(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
     address: str
     remove: bool = False
-    nodes: list[ACLPeer] = Field(min_length=2, max_length=2)
+    nodes: list[ACLPeer] = Field(min_length=2, max_length=64)

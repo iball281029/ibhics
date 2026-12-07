@@ -39,7 +39,7 @@ def storage_state():
     }
 
 
-def test_join_attach_retry_idempotent_and_remove_acl(tmp_path, monkeypatch):
+def test_join_only_then_explicit_attach_retry_idempotent_and_remove_acl(tmp_path, monkeypatch):
     env = Env(tmp_path)
     node3 = third(env)
     state = storage_state()
@@ -58,7 +58,12 @@ def test_join_attach_retry_idempotent_and_remove_acl(tmp_path, monkeypatch):
     client = TestClient(create_app(env.cluster, virtual_storage_path=tmp_path / "virtual.json"))
     response = join(client, "node3", "compute", ADDRESS)
     assert response.status_code == 201
-    assert response.json()["storage"]["status"] == "storage not attached"
+    assert response.json()["storage"]["status"] == "not attached"
+    assert changes == []
+    assert not any(p.name == "virtualstorage" for p in node3.list_pools())
+    # Join itself never invokes ACL reconciliation or storage preparation.
+    response = client.post("/api/v1/cluster/nodes/node3/attach-storage")
+    assert response.json()["status"] == "storage not attached"
     members = client.get("/api/v1/cluster").json()["members"]
     assert (
         next(m for m in members if m["name"] == "node3")["storage"]["error"]

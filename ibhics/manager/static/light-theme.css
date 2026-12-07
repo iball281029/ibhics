@@ -147,12 +147,12 @@
 :root[data-theme="light"] :is(#page-migrate,dialog.mg-dialog) .badge:is(.queued,.waiting,.uploading) {color:var(--warn);background:#a95c0712}
 :root[data-theme="light"] :is(#page-migrate,dialog.mg-dialog) .badge:is(.failed,.offline,.cancelled) {color:var(--bad);background:#c5365312}
 
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) {--vs-text:var(--text);--vs-dim:var(--muted);--vs-cyan:var(--accent);color:var(--text)}
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) :is(header,footer,.wiz-steps,.tabs,.type-card,.pv-cache,.vs-node-head,.vs-protection,.card) {background:var(--panel);border-color:var(--line);color:var(--text)}
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) :is(h3,b,summary) {color:var(--text)}
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) :is(.type-card:has(input:checked),.tabs button.active) {background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) :is(.vs-erase,#vs-review) {background:#fff2f5;border-color:var(--bad);color:var(--bad)}
-:root[data-theme="light"] :is(#virtual-storage-dialog,#pool-dialog,#pool-view) :is(input,select,textarea,button,.btn):focus-visible {outline-color:var(--brand)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) {--vs-text:var(--text);--vs-dim:var(--muted);--vs-cyan:var(--accent);color:var(--text)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) :is(header,footer,.wiz-steps,.tabs,.type-card,.pv-cache,.vs-node-head,.vs-protection,.card) {background:var(--panel);border-color:var(--line);color:var(--text)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) :is(h3,b,summary) {color:var(--text)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) :is(.type-card:has(input:checked),.tabs button.active) {background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) :is(.vs-erase,#vs-review) {background:#fff2f5;border-color:var(--bad);color:var(--bad)}
+:root[data-theme="light"] :is(#virtual-storage-dialog,#vs-add-dialog,#pool-dialog,#pool-view) :is(input,select,textarea,button,.btn):focus-visible {outline-color:var(--brand)}
 /* Controls on module pages override their original dark skins. */
 :root[data-theme="light"] :is(#page-backup,#page-compute,#page-migrate,#page-cluster,#page-system) :is(button,.button,.btn) {
   background:#fff;

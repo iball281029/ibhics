@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 asset_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 role=${1:?compute or witness required}
-[[ $role == compute || $role == witness ]] || exit 2
+[[ $role == compute || $role == witness || $role == satellite ]] || exit 2
 controller=${2:-no}
 [[ $controller == no || ( $controller == yes && $role == compute ) ]] || exit 2
 [[ $(id -u) == 0 ]] || { echo 'Run as root'; exit 1; }
@@ -27,6 +27,7 @@ printf '%s\n' 'deb [signed-by=/usr/share/keyrings/ibhics-linbit.gpg] https://pac
 apt-get update
 packages=("linux-headers-$(uname -r)" build-essential dkms dbus drbd-utils=9.35.0-1
           linstor-common=1.35.3-1 linstor-satellite=1.35.3-1)
+if [[ $role == satellite ]]; then packages+=(lvm2 mdadm); fi
 if [[ $role == compute ]]; then
     packages+=(drbd-reactor=1.12.0-1 resource-agents nfs-kernel-server samba xfsprogs lvm2 mdadm
                iptables iputils-arping)
@@ -55,7 +56,7 @@ if [[ $role == compute ]]; then
     # The new lifecycle applies at the next gateway start; never restart live NFS here.
     systemctl daemon-reload
 fi
-if [[ ! -f /etc/linstor/linstor_satellite.toml ]]; then
+if [[ $role != satellite && ! -f /etc/linstor/linstor_satellite.toml ]]; then
     install -d /etc/linstor /etc/drbd-reactor.d
     cat >/etc/linstor/linstor_satellite.toml <<'EOF'
 # ibHiCS-managed gateway service configuration distribution

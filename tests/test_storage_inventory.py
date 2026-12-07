@@ -108,3 +108,55 @@ def test_file_path_prefix_does_not_confuse_two_pool_names():
     pool = [{"name": "data", "target": mount}]
     refs = [{"owner": "other", "path": mount + "-other/vm.qcow2"}]
     assert parse_inventory(data, pool, refs)["disks"][0]["selectable"]
+
+
+def test_boot_partition_and_labels_are_visible():
+    part = {
+        "path": "/dev/sda1",
+        "name": "sda1",
+        "type": "part",
+        "fstype": "vfat",
+        "label": "EFI",
+        "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+    }
+    row = parse_inventory({"blockdevices": [disk("/dev/sda", [part])]}, [], [])["disks"][0]
+    assert not row["selectable"]
+    assert "OS boot partition" in row["reasons"]
+    assert "1 partition (vfat)" in row["contents"] and "EFI" in row["contents"]
+
+
+def test_inventory_reports_wipefs_only_signatures_and_pool_sources():
+    import json
+    from types import SimpleNamespace
+
+    from ibhics.hypervisor.storage_inventory import inventory
+
+    class Pool:
+        def name(self):
+            return "old-pool"
+
+        def XMLDesc(self, _):
+            return '<pool type="logical"><source><device path="/dev/sdb"/></source></pool>'
+
+    conn = SimpleNamespace(listAllStoragePools=lambda: [Pool()], listAllDomains=lambda: [])
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[0] == "lsblk":
+            value = {"blockdevices": [disk("/dev/sda"), disk("/dev/sdb")]}
+        elif args[0] == "pvs":
+            value = {"report": [{"pv": []}]}
+        elif args[0] == "wipefs":
+            assert args[1] == "--json"
+            value = {"signatures": [{"type": "gpt", "label": "Sangfor"}]}
+        elif args[0] == "ip":
+            value = []
+        else:
+            raise AssertionError(args)
+        return SimpleNamespace(stdout=json.dumps(value))
+
+    rows = inventory(SimpleNamespace(_conn=conn), run=run)["disks"]
+    assert "gpt label=Sangfor" in rows[0]["contents"]
+    assert rows[0]["selectable"]
+    assert rows[1]["referenced_pools"] == ["old-pool"]

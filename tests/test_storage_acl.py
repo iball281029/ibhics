@@ -389,3 +389,11 @@ def test_failed_atomic_replace_preserves_existing_file(node, monkeypatch):
     assert managed.read_text() == original
     assert list(managed.parent.iterdir()) == [managed]
     assert path.read_text() == CONFIG and commands == []
+
+
+def test_satellite_without_gateway_config_cannot_participate_in_acl(node):
+    path, managed, commands, roles = node
+    path.rename(path.with_suffix(".saved"))
+    with pytest.raises(FileNotFoundError):
+        acl.node_acl(request("inspect"))
+    assert not commands and not managed.exists()

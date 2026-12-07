@@ -225,6 +225,75 @@ window.VirtualStorageUI = (() => {
       await render();
     } catch (err) { fail(err); event.target.disabled = false; }
   });
+  const addDialog = $("#vs-add-dialog"), addForm = $("#vs-add-form");
+  let addStep = 0, addInventory = [], addSelection = null, addNode = null;
+  const availableDisk = d => d.selectable && !d.mounts?.length && !d.reclaim_pools?.length && !d.referenced_pools?.length;
+  function addError(message = "") {
+    $("#vs-add-error").textContent = message; $("#vs-add-error").hidden = !message;
+  }
+  function addPage() {
+    $("#vs-add-steps").textContent = ["1 · Node → Disks → Confirm", "2 · Node → Disks → Confirm", "3 · Node → Disks → Confirm"][addStep];
+    $("#vs-add-back").disabled = addStep === 0;
+    $("#vs-add-next").textContent = addStep === 2 ? "Confirm and add" : "Next";
+    const host = $("#vs-add-body");
+    if (addStep === 0) {
+      const stored = new Set([...(latest?.created?.spec?.nodes || []).map(n => n.node), ...(latest?.capacity?.nodes || []).map(n => n.node)]);
+      const candidates = (latest?.nodes || []).filter(n => n.role === "compute" && n.healthy && !stored.has(n.name));
+      host.innerHTML = `<label>Compute node<select name="node" required>${candidates.map(n => `<option value="${esc(n.name)}">${esc(n.display_name || n.name)}</option>`).join("")}</select></label><p class="hint">Joining the cluster does not prepare storage. Choose an online compute node to add storage disks.</p>`;
+      $("#vs-add-next").disabled = !candidates.length;
+    } else if (addStep === 1) {
+      host.innerHTML = `<h3>${esc(addNode.display_name || addNode.name)}</h3><div class="table-wrap"><table><thead><tr><th>Use as</th><th>Disk</th><th>Capacity</th><th>Contents / protection</th></tr></thead><tbody>${addNode.disks.map(d => `<tr class="${availableDisk(d) ? "" : "vs-protected"}"><td><select data-add-disk="${esc(d.path)}" ${availableDisk(d) ? "" : "disabled"}><option value="">${availableDisk(d) ? "Do not use" : "Protected"}</option>${availableDisk(d) ? `<option value="data">Data</option>${d.media === "ssd" ? '<option value="cache">SSD cache</option>' : ""}` : ""}</select></td><td>${esc(d.path)}<small>${esc(d.model)} · ${esc(d.serial)}</small></td><td>${num(d.size_gib)} GiB</td><td>${esc(d.contents || d.reasons.join("; ") || (d.referenced_pools?.length ? "Pool: " + d.referenced_pools.join(", ") : "Empty"))}</td></tr>`).join("")}</tbody></table></div><p class="hint">SSD cache uses writethrough and does not add data capacity. Old signatures and partitions require explicit erasure confirmation. OS, mounted, pool and VM disks are protected.</p>`;
+      for (const picker of host.querySelectorAll("[data-add-disk]")) {
+        picker.value = addSelection?.data.includes(picker.dataset.addDisk) ? "data" : addSelection?.cache.includes(picker.dataset.addDisk) ? "cache" : "";
+      }
+    } else {
+      const raw = addNode.disks.filter(d => addSelection.data.includes(d.path)).reduce((sum, d) => sum + d.size_gib, 0);
+      const dirty = addNode.disks.filter(d => [...addSelection.data, ...addSelection.cache].includes(d.path) && d.contents);
+      host.innerHTML = `<h3>Confirm ${esc(addNode.display_name || addNode.name)}</h3><p>Data: ${esc(addSelection.data.join(", "))} · ${num(raw)} GiB raw</p><p>SSD cache: ${esc(addSelection.cache.join(", ") || "None")} · writethrough</p><p class="hint">The agent rechecks disk identity and safety before creating the thin pool. The existing gateway resource and filesystem size remain unchanged.</p>${dirty.length ? `<div class="vs-wipe-warning" role="alert"><strong>Existing data will be permanently erased. Rollback cannot restore it.</strong><ul>${dirty.map(d => `<li>${esc(d.path)}: ${esc(d.contents)}</li>`).join("")}</ul><label>Type node name ${esc(addNode.name)} to erase old data<input name="wipe_confirm_text" autocomplete="off" required></label></div>` : ""}<label><input type="checkbox" name="confirm_wipe" required> I confirm these disks may be erased and initialized for storage. Erased data cannot be restored by rollback.</label>`;
+    }
+  }
+  $("#vs-add-node").addEventListener("click", () => {
+    addStep = 0; addSelection = null; addError(); addPage(); addDialog.showModal();
+  });
+  addDialog.querySelectorAll("[data-add-close]").forEach(button => button.addEventListener("click", () => addDialog.close()));
+  $("#vs-add-back").addEventListener("click", () => { if (addStep) { addStep--; addError(); addPage(); } });
+  addForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!addForm.reportValidity()) return;
+    const next = $("#vs-add-next"); next.disabled = true; addError();
+    try {
+      if (addStep === 0) {
+        const name = addForm.elements.node.value;
+        addInventory = (await api("/virtual-storage/inventory")).nodes;
+        addNode = addInventory.find(n => n.name === name);
+        if (!addNode || addNode.error) throw new Error(addNode?.error || "Node inventory unavailable");
+        addSelection = null; addStep = 1; addPage();
+      } else if (addStep === 1) {
+        const picks = [...$("#vs-add-body").querySelectorAll("[data-add-disk]")];
+        addSelection = {node: addNode.name, fingerprint: addNode.fingerprint,
+          data: picks.filter(p => p.value === "data").map(p => p.dataset.addDisk),
+          cache: picks.filter(p => p.value === "cache").map(p => p.dataset.addDisk)};
+        if (!addSelection.data.length) throw new Error("Select at least one data disk");
+        if (addSelection.data.length > 8 || addSelection.cache.length > 2) throw new Error("Select up to 8 data disks and 2 SSD cache disks");
+        addStep = 2; addPage();
+      } else {
+        const wipeText = addForm.elements.wipe_confirm_text?.value || "";
+        if (addForm.elements.wipe_confirm_text && wipeText !== addNode.name) throw new Error("Type the exact node name to confirm erasure");
+        await post("/virtual-storage/nodes", {selection: addSelection, confirm_wipe: addForm.elements.confirm_wipe.checked, wipe_confirm_text: wipeText});
+        addDialog.close(); toast("Adding storage node. Follow the steps in Tasks.");
+        await load("storageJobs"); renderTasks(); await render();
+      }
+    } catch (err) { addError(err.message); }
+    finally { next.disabled = false; }
+  });
+  $("#virtual-storage-status").addEventListener("change", async event => {
+    if (event.target.id !== "vs-replicas") return;
+    const control = event.target; control.disabled = true;
+    try {
+      await api("/virtual-storage/replication", {method: "PUT", body: JSON.stringify({replicas: Number(control.value)})});
+      await render();
+    } catch (err) { fail(err); control.disabled = false; }
+  });
   const reported = (value, suffix = "") => value == null || value === "" ? "Not reported" : `${esc(String(value))}${suffix}`;
   const metric = (label, value) => value == null || value === "Not reported" ? "" : `<div><small>${esc(label)}</small><b>${value}</b></div>`;
   function gauge(value, label, detail = "", suffix = "%") {
@@ -251,7 +320,8 @@ window.VirtualStorageUI = (() => {
     });
   }
   function topologyScene(data, pool) {
-    const nodes = storageDataNodes(data);
+    const selected = new Set([...(data.created?.spec?.nodes || []).map(n => n.node), ...(data.capacity?.nodes || []).map(n => n.node)]);
+    const nodes = selected.size ? data.nodes.filter(n => selected.has(n.name)) : storageDataNodes(data);
     const witness = data.nodes.find((n) => n.role === "witness");
     const spec = data.created?.spec;
     const connected = replicationConnected(data);
@@ -273,7 +343,7 @@ window.VirtualStorageUI = (() => {
     const cacheReported = caches.some((c) => c.mode || Number.isFinite(c.dirty_bytes));
     const short = (value) => value.length > 24 ? `${value.slice(0, 23)}…` : value;
     const items = [
-      ...[0, 1].map((i) => ({name: `Node${i + 1}`, detail: nodes[i]?.display_name || nodes[i]?.name || '—',
+      ...Array.from({length: Math.max(2, nodes.length)}, (_, i) => i).map((i) => ({name: `Node${i + 1}`, detail: nodes[i]?.display_name || nodes[i]?.name || '—',
         status: status(nodes[i]), tone: health(nodes[i]), icon: 'rack', tab: 'mirror'})),
       {name: 'Arbiter', detail: witness?.display_name || witness?.name || '—', status: status(witness), tone: health(witness), icon: 'quorum', tab: 'mirror'},
       {name: 'SSD cache', detail: caches.length ? `${caches.length} cache ${caches.length === 1 ? 'device' : 'devices'}` : '—',
@@ -297,7 +367,7 @@ window.VirtualStorageUI = (() => {
         </g>
         <g class="vs-ring-rotation" role="group" tabindex="0" aria-label="Rotate storage ring with left and right arrows">
         ${items.map((item, i) => {
-          const angle = (-90 + i * 60) * Math.PI / 180;
+          const angle = (-90 + i * 360 / items.length) * Math.PI / 180;
           return `<a id="vs-ring-${i}" href="#storage/virtual/${item.tab}" data-ring-index="${i}" class="vs-ring-node vs-tone-${item.tone}" transform="translate(${420 + Math.cos(angle) * 244} ${364 + Math.sin(angle) * 244})" aria-label="${esc(`${item.name}: ${item.detail}, ${item.status}. Open ${item.tab}`)}">
             <circle cy="-24" r="40" class="vs-node-pad"/><g class="vs-node-icon" transform="translate(0 -24)" aria-hidden="true">${icons[item.icon]}</g>
             <text y="33" class="vs-node-name">${item.name}</text><text y="50" class="vs-node-detail">${esc(short(item.detail))}</text><text y="66" class="vs-node-status">${item.status}</text></a>`;
@@ -390,6 +460,17 @@ window.VirtualStorageUI = (() => {
       <div class="mirror-footer"><span><i class="mirror-link-light ${s.online ? "good" : "attention"}" aria-hidden="true"></i>Storage ${s.online ? "online" : "availability not confirmed"}</span><span>Updates automatically</span></div>
     </section>`;
   }
+  function storageCapacity(data, running) {
+    const c = data.capacity;
+    if (!c) return "";
+    const value = n => Number.isFinite(n) ? `${num(n)} GiB` : "Not reported";
+    const count = new Set([...(data.created?.spec?.nodes || []).map(n => n.node), ...c.nodes.map(n => n.node)]).size;
+    return `<div class="vs-overview">${metric("Raw data capacity", value(c.raw_data_gib))}${metric(`Usable placement capacity · RF${c.replicas}`, value(c.usable_by_rf[String(c.replicas)]))}${metric("Legacy filesystem", value(c.legacy_size_gib))}</div>
+      <p class="hint">Usable placement capacity includes all data providers after local reserves and replication. It is a total placement bound, not free space or an enlarged filesystem. The legacy gateway stays RF2 at ${value(c.legacy_size_gib)}. Individual disk placement depends on node free space; SSD cache adds no capacity.</p>
+      <div class="table-wrap"><table><thead><tr><th>Storage node</th><th>Raw data</th><th>Provider usable</th></tr></thead><tbody>${c.nodes.map(n => `<tr><td>${esc(nodeName(n.node))}</td><td>${value(n.raw_data_gib)}</td><td>${value(n.usable_gib)}</td></tr>`).join("")}</tbody></table></div>
+      <p>RF2: ${value(c.usable_by_rf["2"])} · RF3: ${count >= 3 ? value(c.usable_by_rf["3"]) : "Requires 3 storage nodes"}</p>
+      ${isAdmin() ? `<label>Replication factor<select id="vs-replicas" ${running ? "disabled" : ""}><option value="2" ${c.replicas === 2 ? "selected" : ""}>RF2</option><option value="3" ${c.replicas === 3 ? "selected" : ""} ${count < 3 ? "disabled" : ""}>RF3</option></select></label>` : ""}`;
+  }
   function workspace(data, pool, running, prepared) {
     const spec = data.created?.spec, status = data.resource?.status;
     const summary = `<div class="vs-overview">${metric("Virtual Storage", reported(pool?.display_name || spec?.name))}${metric("Storage VIP", reported(spec?.virtual_ip))}${metric("Active node", reported(status?.primary ? nodeName(status.primary) : null))}${metric("Usable capacity", spec ? `${esc(spec.size_gib.toLocaleString())} GiB` : "Not reported")}</div>`;
@@ -397,10 +478,10 @@ window.VirtualStorageUI = (() => {
       ? pool.allocation_gb / pool.capacity_gb * 100 : null;
     const capacity = `<div class="vs-capacity-layout"><article class="vs-replica">${gauge(usedPercent, "Filesystem used")}</article><div class="vs-overview">${metric("Used", pool?.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : null)}${metric("Available", pool?.available_gb != null ? `${num(pool.available_gb)} GB` : null)}${metric("Total capacity", pool?.capacity_gb != null ? `${num(pool.capacity_gb)} GB` : null)}</div></div><p class="hint">Usage is the exported filesystem capacity. Thin pool utilization and growth history are not reported by the current API.</p>`;
     const panels = {
-      overview: `${topologyScene(data, pool)}${summary}${pool ? `<div class="vs-overview">${metric("Used", pool.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : "Not reported")}${metric("Available", pool.available_gb != null ? `${num(pool.available_gb)} GB` : "Not reported")}${metric("Shared by", pool.members.map((m) => esc(nodeName(m.node))).join(", "))}</div>` : ""}${!spec ? `<p class="hint">${prepared ? "Choose the disks on both nodes, review what will be erased, then create your shared storage." : "Prepare the storage components first, then select the data disks and optional SSD cache yourself."}</p>` : ""}`,
+      overview: `${topologyScene(data, pool)}${summary}${storageCapacity(data, running)}${pool ? `<div class="vs-overview">${metric("Used", pool.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : "Not reported")}${metric("Available", pool.available_gb != null ? `${num(pool.available_gb)} GB` : "Not reported")}${metric("Shared by", pool.members.map((m) => esc(nodeName(m.node))).join(", "))}</div>` : ""}${!spec ? `<p class="hint">${prepared ? "Choose the disks on both nodes, review what will be erased, then create your shared storage." : "Prepare the storage components first, then select the data disks and optional SSD cache yourself."}</p>` : ""}`,
       mirror: replication(data),
       cache: `<h3>SSD acceleration</h3>${cacheGauges(data)}${cacheControls(data, running) || '<p class="hint">No SSD cache reported for this Virtual Storage.</p>'}`,
-      capacity: `<h3>Capacity telemetry</h3>${capacity}`,
+      capacity: `<h3>Capacity telemetry</h3>${storageCapacity(data, running)}${capacity}`,
       files: `<h3>Shared filesystem</h3><p class="hint">${pool ? `Shared by ${pool.members.map((m) => esc(nodeName(m.node))).join(", ")}` : "Storage pool is not available for browsing."}</p>${pool ? '<button id="vs-browse" data-vs-browse class="primary">Browse files</button>' : ""}`,
       settings: `<h3>Storage identity</h3>${summary}${pool && isAdmin() ? '<button id="vs-rename" data-vs-rename>Rename</button>' : ""}${spec ? '<p class="hint">Additional Virtual Storage is not enabled on this installation yet.</p>' : ""}`,
     };
@@ -423,6 +504,8 @@ window.VirtualStorageUI = (() => {
       const topology = data.nodes.filter((n) => n.role === "compute").length >= 2 && data.nodes.filter((n) => n.role === "witness" && n.healthy).length === 1;
       $("#vs-prepare").hidden = !!data.created || prepared;
       $("#vs-prepare").disabled = running || !topology;
+      $("#vs-add-node").hidden = !data.created;
+      $("#vs-add-node").disabled = running;
       $("#vs-create").hidden = false;
       $("#vs-create").disabled = !!data.created || running || !prepared || !topology;
       $("#vs-create").title = data.created
@@ -434,10 +517,10 @@ window.VirtualStorageUI = (() => {
       const focus = box.contains(document.activeElement) ? document.activeElement : null;
       const focusId = focus?.id;
       const previousScene = document.getElementById("vs-topology");
-      box.innerHTML = `<div class="vs-section-head"><span class="badge ${data.phase === "ready" ? "online" : "warning"}">${esc(label)}</span><small>RF2 / SHARED STORAGE</small></div>
+      box.innerHTML = `<div class="vs-section-head"><span class="badge ${data.phase === "ready" ? "online" : "warning"}">${esc(label)}</span><small>RF${data.capacity?.replicas || 2} / SHARED STORAGE</small></div>
         ${window.cacheHealthHTML?.() || ""}
         ${data.phase === "syncing" ? '<p class="hint">Storage is serving data while the second copy synchronizes. Full redundancy is not ready yet.</p>' : ""}
-        ${running ? `<div class="vs-job" role="status"><b>${data.job.kind === "cache-mode" ? "Changing SSD cache" : data.job.kind === "software" ? "Preparing storage software" : "Creating Virtual Storage"}</b><p>${esc(data.job.step)}</p><div class="vs-working" aria-label="Operation in progress"></div><small>This operation continues if you close the page.</small></div>` : ""}
+        ${running ? `<div class="vs-job" role="status"><b>${data.job.kind === "add-storage-node" ? "Adding storage node" : data.job.kind === "storage-rf" ? "Saving replication factor" : data.job.kind === "cache-mode" ? "Changing SSD cache" : data.job.kind === "software" ? "Preparing storage software" : "Creating Virtual Storage"}</b><p>${esc(data.job.step)}</p><div class="vs-working" aria-label="Operation in progress"></div><small>This operation continues if you close the page.</small></div>` : ""}
         ${["failed", "interrupted"].includes(data.job?.state) ? `<div class="vs-erase"><b>Operation ${esc(data.job.state)}</b><p>${esc(data.job.error)}</p><small>Inspect the recorded operation before retrying. Disk erasure is never replayed automatically.</small></div>` : ""}
         ${data.error ? `<p class="vs-erase">${esc(data.error)}</p>` : ""}
         ${workspace(data, pool, running, prepared)}`;

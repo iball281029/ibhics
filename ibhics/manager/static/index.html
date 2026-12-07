@@ -297,7 +297,7 @@
         <button id="storage-tab-shares" role="tab" aria-selected="false" tabindex="-1" aria-controls="storage-panel-shares" data-storage-tab="shares">File shares</button>
       </nav>
       <section class="sheet vs-command" id="storage-panel-virtual" data-storage-panel="virtual" role="tabpanel" aria-labelledby="storage-tab-virtual">
-        <div class="page-head"><h1>Virtual Storage</h1><span class="sub">Two data replicas + Arbiter</span><span class="spacer"></span><a class="btn small" href="#cluster">Manage cluster</a><button id="vs-prepare" class="admin-only" disabled>Prepare storage</button><button id="vs-create" class="primary admin-only" disabled>+ Add Virtual Storage</button></div>
+        <div class="page-head"><h1>Virtual Storage</h1><span class="sub">Storage nodes · RF2 / RF3</span><span class="spacer"></span><a class="btn small" href="#cluster">Manage cluster</a><button id="vs-prepare" class="admin-only" disabled>Prepare storage</button><button id="vs-add-node" class="admin-only" hidden>Add node / disks</button><button id="vs-create" class="primary admin-only" disabled>+ Add Virtual Storage</button></div>
         <nav id="vs-tabs" role="tablist" aria-label="Virtual Storage sections"><button id="vs-tab-overview" role="tab" aria-controls="vs-panel-overview" aria-selected="true" tabindex="0" data-vs-tab="overview">Overview</button><button id="vs-tab-mirror" role="tab" aria-controls="vs-panel-mirror" aria-selected="false" tabindex="-1" data-vs-tab="mirror">Mirror</button><button id="vs-tab-cache" role="tab" aria-controls="vs-panel-cache" aria-selected="false" tabindex="-1" data-vs-tab="cache">Cache</button><button id="vs-tab-capacity" role="tab" aria-controls="vs-panel-capacity" aria-selected="false" tabindex="-1" data-vs-tab="capacity">Capacity</button><button id="vs-tab-files" role="tab" aria-controls="vs-panel-files" aria-selected="false" tabindex="-1" data-vs-tab="files">Files</button><button id="vs-tab-settings" role="tab" aria-controls="vs-panel-settings" aria-selected="false" tabindex="-1" data-vs-tab="settings">Settings</button></nav>
         <div id="virtual-storage-status">Checking storage readiness…</div>
       </section>
@@ -1246,6 +1246,13 @@
   </form>
 </dialog>
 
+<dialog id="vs-add-dialog" class="wizard">
+  <form id="vs-add-form">
+    <header><h2>Add node / disks</h2><button type="button" data-add-close aria-label="Close">×</button></header>
+    <div class="body"><p id="vs-add-steps" class="hint"></p><div id="vs-add-body"></div><p id="vs-add-error" class="vs-erase" role="alert" hidden></p></div>
+    <footer><button type="button" id="vs-add-back">Back</button><button type="button" data-add-close>Cancel</button><button type="submit" id="vs-add-next" class="primary">Next</button></footer>
+  </form>
+</dialog>
 <dialog id="virtual-storage-dialog" class="wizard">
   <form method="dialog" id="virtual-storage-form">
     <header><h3>Create Virtual Storage</h3><button value="cancel" formnovalidate>×</button></header>

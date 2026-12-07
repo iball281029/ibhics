@@ -40,6 +40,11 @@ def software_status(role: str, controller: bool = False) -> dict:
                 missing.append(service + " is not running")
         except (OSError, subprocess.TimeoutExpired):
             missing.append(service + " status is unavailable")
+    if role == "satellite":
+        for binary in ("lvs", "pvs", "vgcreate"):
+            if not shutil.which(binary):
+                missing.append(binary + " is not installed")
+        return {**probe, "software_ready": not missing, "missing_components": missing}
     try:
         conf = tomllib.loads(Path("/etc/linstor/linstor_satellite.toml").read_text())
         permitted = conf.get("files", {}).get("allowExtFiles", [])
@@ -56,7 +61,7 @@ def software_status(role: str, controller: bool = False) -> dict:
 
 
 def prepare_software(role: str, controller: bool, root: Path, report) -> dict:
-    if role not in ("compute", "witness") or (controller and role != "compute"):
+    if role not in ("compute", "witness", "satellite") or (controller and role != "compute"):
         raise ValueError("Invalid storage software role")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     log = root / "software.log"

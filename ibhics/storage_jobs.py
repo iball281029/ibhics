@@ -45,6 +45,18 @@ class StorageJobs:
                 )
         return job
 
+    def history(self) -> list[dict]:
+        rows = {}
+        for path in self.root.glob("*.json"):
+            if path.name == "current.json":
+                continue
+            row = json.loads(path.read_text())
+            rows[row["id"]] = row
+        current = self.current()
+        if current:
+            rows[current["id"]] = current
+        return sorted(rows.values(), key=lambda row: row["created"], reverse=True)
+
     def start(self, kind: str, payload: dict, work) -> dict:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock = (self.root / "run.lock").open("a")
