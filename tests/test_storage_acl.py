@@ -1,10 +1,8 @@
-"""Gateway 2.3 ACL updates, with fake controller, DRBD roles and node commands."""
+"""Non-disruptive gateway ACL persistence and Primary-only live updates."""
 
-import base64
 import subprocess
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,179 +25,216 @@ CONFIG = (
 ADDRESS = "172.16.12.101"
 
 
-@pytest.mark.parametrize("newline", ["\n", "\r\n"])
-def test_edit_preserves_format_and_is_idempotent(newline):
-    original = CONFIG.replace("\n", newline)
-    updated = acl.edit_clients(original, ADDRESS)
-    inserted = original.splitlines(keepends=True)[4].replace("export_1_0", "export_1_5")
-    inserted = inserted.replace("172.16.12.104/32", ADDRESS + "/32")
-    assert updated == original.replace(
-        original.splitlines(keepends=True)[6], inserted + original.splitlines(keepends=True)[6]
-    )
-    assert acl.edit_clients(updated, ADDRESS) == updated
-    assert acl.edit_clients(updated, ADDRESS, remove=True) == original
-    assert acl.edit_clients(original, ADDRESS, remove=True) == original
-
-
-def test_cannot_remove_last_client():
-    one = acl.edit_clients(CONFIG, "172.16.12.103", remove=True)
-    with pytest.raises(ValueError, match="last gateway client"):
-        acl.edit_clients(one, "172.16.12.104", remove=True)
-
-
 @pytest.fixture
 def node(tmp_path, monkeypatch):
     path = tmp_path / "gateway.toml"
-    content = acl.edit_clients(CONFIG, ADDRESS)
-    path.write_text(content)
+    path.write_text(CONFIG)
+    managed = tmp_path / "exports.d" / "ibhics-virtualstorage-clients.exports"
     monkeypatch.setattr(acl, "config_path", lambda name: path)
-    commands = []
-    roles = ["Primary"]
+    monkeypatch.setattr(acl, "clients_path", lambda name: managed)
+    commands, roles = [], ["Primary"]
 
     def run(args):
         commands.append(args)
+        assert args[0] in {"drbdadm", "exportfs"}
+        assert args[0] != "exportfs" or args[1] in {"-o", "-u", "-s"}
         if args[0] == "drbdadm":
             return roles.pop(0) if len(roles) > 1 else roles[0]
         return ""
 
     monkeypatch.setattr(acl, "run", run)
-    return path, content, commands, roles
+    return path, managed, commands, roles
+
+
+def request(action, address=ADDRESS, remove=False):
+    return acl.GatewayACLIn(name="virtualstorage", address=address, remove=remove, action=action)
+
+
+def test_persist_atomic_mode_idempotent_and_preserves_other_clients(node, monkeypatch):
+    path, managed, commands, roles = node
+    original = acl.Path.replace
+    replacements = []
+
+    def replace(source, target):
+        assert source.parent == managed.parent and source != managed
+        assert source.stat().st_mode & 0o777 == 0o644
+        replacements.append(source.read_text())
+        return original(source, target)
+
+    monkeypatch.setattr(acl.Path, "replace", replace)
+    for _ in range(2):
+        assert acl.node_acl(request("persist")) == {"persisted": True, "pending": []}
+    expected = (
+        "/srv/gateway-exports/virtualstorage 172.16.12.101/32"
+        "(rw,all_squash,anonuid=0,anongid=0,fsid=abc-123)\n"
+    )
+    assert managed.read_text() == expected
+    assert replacements == [expected, expected]
+    acl.node_acl(request("persist", "192.0.2.1"))
+    acl.node_acl(request("persist", remove=True))
+    assert ADDRESS not in managed.read_text() and "192.0.2.1/32" in managed.read_text()
+    assert path.read_text() == CONFIG
+    assert commands == []
+    assert list(managed.parent.iterdir()) == [managed]
 
 
 @pytest.mark.parametrize("remove", [False, True])
 def test_primary_live_apply_never_reloads(node, remove):
-    path, content, commands, roles = node
-    if remove:
-        content = CONFIG
-        path.write_text(content)
-    result = acl.node_acl(
-        acl.GatewayACLIn(
-            name="virtualstorage",
-            address=ADDRESS,
-            action="apply",
-            digest=acl.digest(content),
-            remove=remove,
-        )
-    )
-    assert result == {"role": "Primary", "live_applied": True}
-    if remove:
-        assert commands[-1] == [
-            "exportfs",
-            "-u",
-            ADDRESS + "/32:/srv/gateway-exports/virtualstorage",
-        ]
-    else:
-        assert commands[-1] == [
+    path, managed, commands, roles = node
+    acl.node_acl(request("persist", remove=remove))
+    assert acl.node_acl(request("apply", remove=remove))["live_applied"]
+    assert commands[-1] == (
+        ["exportfs", "-u", ADDRESS + "/32:/srv/gateway-exports/virtualstorage"]
+        if remove
+        else [
             "exportfs",
             "-o",
             "rw,all_squash,anonuid=0,anongid=0,fsid=abc-123",
             ADDRESS + "/32:/srv/gateway-exports/virtualstorage",
         ]
-    assert not any(c[0] == "systemctl" for c in commands)
+    )
+    assert path.read_text() == CONFIG
 
 
-def test_secondary_waits_for_exact_file_then_rechecks_role(node, monkeypatch):
-    path, content, commands, roles = node
+def test_secondary_persists_without_live_commands(node):
+    path, managed, commands, roles = node
     roles[:] = ["Secondary"]
-    path.write_text(CONFIG)
-    sleeps = []
-
-    def distribute(delay):
-        sleeps.append(delay)
-        assert not commands
-        path.write_text(content)
-
-    monkeypatch.setattr(acl.time, "sleep", distribute)
-    assert acl.node_acl(
-        acl.GatewayACLIn(
-            name="virtualstorage", address=ADDRESS, action="apply", digest=acl.digest(content)
-        )
-    ) == {"role": "Secondary", "reloaded": True}
-    assert sleeps == [0.2]
-    assert commands == [
-        ["drbdadm", "role", "virtualstorage"],
-        ["drbdadm", "role", "virtualstorage"],
-        ["systemctl", "reload", "drbd-reactor"],
-    ]
+    assert acl.node_acl(request("inspect")) == {"role": "Secondary"}
+    acl.node_acl(request("persist"))
+    assert managed.exists()
+    with pytest.raises(RuntimeError, match="no longer DRBD Primary"):
+        acl.node_acl(request("apply"))
+    assert all(c[0] == "drbdadm" for c in commands)
 
 
-def test_secondary_never_reloads_if_promoted(node):
-    path, content, commands, roles = node
-    roles[:] = ["Secondary", "Primary"]
+def test_role_change_blocks_live_apply(node):
+    path, managed, commands, roles = node
+    roles[:] = ["Primary", "Secondary"]
     with pytest.raises(RuntimeError, match="role changed"):
-        acl.node_acl(
-            acl.GatewayACLIn(
-                name="virtualstorage", address=ADDRESS, action="apply", digest=acl.digest(content)
+        acl.node_acl(request("apply"))
+    assert all(c[0] == "drbdadm" for c in commands)
+
+
+def test_client_in_toml_can_persist_but_removal_requires_maintenance(node):
+    path, managed, commands, roles = node
+    address = "172.16.12.104"
+    assert acl.node_acl(request("persist", address))["pending"] == []
+    assert acl.node_acl(request("apply", address))["live_applied"]
+    commands.clear()
+    result = acl.node_acl(request("persist", address, True))
+    assert "maintenance window" in result["pending"][0]["error"]
+    assert managed.read_text() == ""
+    assert not acl.node_acl(request("apply", address, True))["live_applied"]
+    assert commands == [] and path.read_text() == CONFIG
+
+
+@pytest.mark.parametrize("still_exported", [False, "172.16.12.101/32", "172.16.12.101"])
+def test_remove_already_absent_is_idempotent(node, monkeypatch, still_exported):
+    original_run = acl.run
+
+    def run(args):
+        if args[:2] == ["exportfs", "-u"]:
+            raise subprocess.CalledProcessError(1, args)
+        if args == ["exportfs", "-s"]:
+            return (
+                f"/srv/gateway-exports/virtualstorage {still_exported}(rw)\n"
+                if still_exported
+                else ""
             )
-        )
-    assert not any(c[0] in {"systemctl", "exportfs"} for c in commands)
+        return original_run(args)
+
+    monkeypatch.setattr(acl, "run", run)
+    if still_exported:
+        with pytest.raises(subprocess.CalledProcessError):
+            acl.node_acl(request("apply", remove=True))
+    else:
+        assert acl.node_acl(request("apply", remove=True))["live_applied"]
 
 
-def test_stale_file_does_not_run_commands(node, monkeypatch):
-    path, content, commands, roles = node
-    path.write_text(CONFIG)
-    monkeypatch.setattr(acl.time, "sleep", lambda delay: None)
-    with pytest.raises(RuntimeError, match="not reached"):
-        acl.node_acl(
-            acl.GatewayACLIn(
-                name="virtualstorage", address=ADDRESS, action="apply", digest=acl.digest(content)
-            )
-        )
-    assert commands == []
+@pytest.mark.parametrize("remove", [False, True])
+def test_controller_orders_all_inspects_then_all_persists_then_primary(
+    tmp_path, monkeypatch, remove
+):
+    import ibhics.storage_cluster as sc
 
+    def forbidden(*args, **kwargs):
+        pytest.fail("ACL must never contact LINSTOR or run controller commands")
 
-@pytest.mark.parametrize(
-    "remove,already", [(False, False), (True, False), (False, True), (True, True)]
-)
-def test_controller_persists_then_reconciles_both_nodes(tmp_path, monkeypatch, remove, already):
-    present = remove != already
-    state = [acl.edit_clients(CONFIG, ADDRESS) if present else CONFIG]
+    monkeypatch.setattr(sc.httpx, "Client", forbidden)
+    monkeypatch.setattr(sc.subprocess, "run", forbidden)
+    nodes = [SimpleNamespace(name=n, local=False) for n in ["secondary", "primary"]]
     events = []
 
-    def handle(request):
-        assert request.url.host == "127.0.0.1" and request.url.port == 3370
-        assert (
-            request.url.raw_path
-            == b"/v1/files/%2Fetc%2Fdrbd-reactor.d%2Flinstor-gateway-nfs-virtualstorage.toml"
-        )
-        events.append(request.method)
-        if request.method == "PUT":
-            import json
+    def remote(member, method, path, json, **kwargs):
+        assert method == "POST" and path == "/virtual-storage/client-acl"
+        assert "digest" not in json and json["remove"] == remove
+        action = json["action"]
+        events.append((member.name, action))
+        if action == "inspect":
+            return {"role": "Primary" if member.name == "primary" else "Secondary"}
+        if action == "persist":
+            return {"persisted": True, "pending": []}
+        assert member.name == "primary"
+        return {"live_applied": True}
 
-            state[0] = base64.b64decode(json.loads(request.content)["content"]).decode()
-        return httpx.Response(200, json={"content": base64.b64encode(state[0].encode()).decode()})
+    monkeypatch.setattr(sc, "remote", remote)
+    controller = StorageController(None, tmp_path)
+    for _ in range(2):
+        events.clear()
+        assert controller.update_clients("virtualstorage", ADDRESS, remove, nodes) == {
+            "persisted": ["secondary", "primary"],
+            "live_applied": "primary",
+            "pending": [],
+        }
+        assert events == [
+            ("secondary", "inspect"),
+            ("primary", "inspect"),
+            ("secondary", "persist"),
+            ("primary", "persist"),
+            ("primary", "apply"),
+        ]
 
-    original = httpx.Client
-    monkeypatch.setattr(
-        "ibhics.storage_cluster.httpx.Client",
-        lambda **kw: original(transport=httpx.MockTransport(handle), **kw),
-    )
-    nodes = [
-        SimpleNamespace(name="secondary", local=False),
-        SimpleNamespace(name="primary", local=False),
-    ]
+
+@pytest.mark.parametrize("failure", ["inspect", "persist", "apply", "maintenance", "split"])
+def test_partial_failure_and_retry(tmp_path, monkeypatch, failure):
+    nodes = [SimpleNamespace(name=n, local=False) for n in ["primary", "secondary"]]
+    events, unavailable = [], [True]
 
     def remote(member, method, path, json, **kwargs):
-        assert path == "/virtual-storage/client-acl"
-        events.append((member.name, json["action"]))
-        role = "Primary" if member.name == "primary" else "Secondary"
-        if json["action"] == "inspect":
-            return {"role": role}
-        assert json["digest"] == acl.digest(state[0])
-        return {"role": role, "live_applied" if role == "Primary" else "reloaded": True}
+        action = json["action"]
+        events.append((member.name, action))
+        if unavailable[0] and action == failure:
+            raise RuntimeError("Unavailable")
+        if action == "inspect":
+            return {
+                "role": "Primary"
+                if member.name == "primary" or (unavailable[0] and failure == "split")
+                else "Secondary"
+            }
+        if action == "persist":
+            return {
+                "persisted": True,
+                "pending": [{"error": "maintenance window"}]
+                if unavailable[0] and failure == "maintenance"
+                else [],
+            }
+        return {"live_applied": True}
 
     monkeypatch.setattr("ibhics.storage_cluster.remote", remote)
-    result = StorageController(None, tmp_path).update_clients(
-        "virtualstorage", ADDRESS, remove, nodes
-    )
-    assert result["persisted"] and result["live_applied"] == "primary"
-    assert result["reloaded"] == ["secondary"]
-    assert events[: 1 if already else 2] == (["GET"] if already else ["GET", "PUT"])
-    assert events[-2:] == [("primary", "apply"), ("secondary", "apply")]
-    assert (ADDRESS + "/32" in state[0]) != remove
-    assert result["pending"] == [
-        {"node": "primary", "reason": "Promoter uses new config on next restart"}
-    ]
+    controller = StorageController(None, tmp_path)
+    result = controller.update_clients("virtualstorage", ADDRESS, nodes=nodes)
+    assert result["live_applied"] is None and any("error" in p for p in result["pending"])
+    if failure in {"inspect", "split"}:
+        assert result["persisted"] == []
+    if failure != "apply":
+        assert not any(action == "apply" for _, action in events)
+    unavailable[0] = False
+    result = controller.update_clients("virtualstorage", ADDRESS, nodes=nodes)
+    assert result == {
+        "persisted": ["primary", "secondary"],
+        "live_applied": "primary",
+        "pending": [],
+    }
 
 
 def test_agent_acl_is_authenticated_and_narrow(tmp_path, monkeypatch):
@@ -215,42 +250,9 @@ def test_agent_acl_is_authenticated_and_narrow(tmp_path, monkeypatch):
         assert client.post(route, json=body | invalid, headers=headers).status_code == 422
 
 
-@pytest.mark.parametrize("still_exported", [False, "172.16.12.101/32", "172.16.12.101"])
-def test_remove_already_absent_is_idempotent(node, monkeypatch, still_exported):
-    path, content, commands, roles = node
-    path.write_text(CONFIG)
-    original_run = acl.run
-
-    def run(args):
-        if args[:2] == ["exportfs", "-u"]:
-            raise subprocess.CalledProcessError(1, args)
-        if args == ["exportfs", "-s"]:
-            return (
-                f"/srv/gateway-exports/virtualstorage {still_exported}(rw)\n"
-                if still_exported
-                else ""
-            )
-        return original_run(args)
-
-    monkeypatch.setattr(acl, "run", run)
-    body = acl.GatewayACLIn(
-        name="virtualstorage",
-        address=ADDRESS,
-        remove=True,
-        action="apply",
-        digest=acl.digest(CONFIG),
-    )
-    if still_exported:
-        with pytest.raises(subprocess.CalledProcessError):
-            acl.node_acl(body)
-    else:
-        assert acl.node_acl(body)["live_applied"]
-    assert not any(c[0] == "systemctl" for c in commands)
-
-
 def test_controller_agent_preserves_nodes_and_result(tmp_path, monkeypatch):
     app = create_agent_app("node1", NodeRole.COMPUTE, "secret", FakeDriver(), storage_root=tmp_path)
-    expected = {"persisted": True, "live_applied": "node1", "reloaded": ["node2"], "pending": []}
+    expected = {"persisted": ["node1", "node2"], "live_applied": "node1", "pending": []}
 
     def update(self, name, address, remove=False, nodes=None):
         assert (name, address, remove) == ("virtualstorage", ADDRESS, False)
@@ -273,59 +275,6 @@ def test_controller_agent_preserves_nodes_and_result(tmp_path, monkeypatch):
     )
     assert result.status_code == 200
     assert result.json() == expected
-
-
-@pytest.mark.parametrize("failure", ["primary", "secondary", "inspect"])
-def test_partial_failure_can_retry_without_second_put(tmp_path, monkeypatch, failure):
-    state = [CONFIG]
-    puts = []
-    unavailable = [True]
-
-    def handle(request):
-        if request.method == "PUT":
-            import json
-
-            puts.append(request.content)
-            state[0] = base64.b64decode(json.loads(request.content)["content"]).decode()
-        return httpx.Response(200, json={"content": base64.b64encode(state[0].encode()).decode()})
-
-    original = httpx.Client
-    monkeypatch.setattr(
-        "ibhics.storage_cluster.httpx.Client",
-        lambda **kw: original(transport=httpx.MockTransport(handle), **kw),
-    )
-    nodes = [
-        SimpleNamespace(name="primary", local=False),
-        SimpleNamespace(name="secondary", local=False),
-    ]
-    calls = []
-
-    def remote(member, method, path, json, **kwargs):
-        action = json["action"]
-        calls.append((member.name, action))
-        if unavailable[0] and (
-            (failure == "inspect" and action == "inspect")
-            or (failure == member.name and action == "apply")
-        ):
-            raise RuntimeError("Unavailable")
-        return {"role": "Primary" if member.name == "primary" else "Secondary"} | (
-            {}
-            if action == "inspect"
-            else {"live_applied" if member.name == "primary" else "reloaded": True}
-        )
-
-    monkeypatch.setattr("ibhics.storage_cluster.remote", remote)
-    controller = StorageController(None, tmp_path)
-    result = controller.update_clients("virtualstorage", ADDRESS, nodes=nodes)
-    assert result["persisted"]
-    assert any("error" in p for p in result["pending"])
-    if failure == "primary":
-        assert ("secondary", "apply") not in calls
-    unavailable[0] = False
-    result = controller.update_clients("virtualstorage", ADDRESS, nodes=nodes)
-    assert result["live_applied"] == "primary" and result["reloaded"] == ["secondary"]
-    assert not any("error" in p for p in result["pending"])
-    assert len(puts) == 1
 
 
 def test_client_acl_sends_cluster_token_for_members_without_their_own(monkeypatch, tmp_path):
@@ -364,3 +313,79 @@ def test_client_acl_sends_cluster_token_for_members_without_their_own(monkeypatc
         {"name": "node1", "address": "http://192.0.2.1:8007", "token": "t1"},
         {"name": "node2", "address": "http://192.0.2.2:8007", "token": "cluster-secret"},
     ]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_controller_with_real_node_operations(tmp_path, monkeypatch, remove):
+    import ibhics.storage_cluster as sc
+
+    current = ["secondary"]
+    nodes = [
+        SimpleNamespace(name="secondary", local=True),
+        SimpleNamespace(name="primary", local=False),
+    ]
+    configs, managed, commands = {}, {}, []
+    for member in nodes:
+        root = tmp_path / member.name
+        root.mkdir()
+        configs[member.name] = root / "gateway.toml"
+        # Each node's export template is read locally.
+        configs[member.name].write_text(CONFIG.replace("abc-123", member.name))
+        managed[member.name] = root / "exports.d" / "ibhics-virtualstorage-clients.exports"
+    monkeypatch.setattr(acl, "config_path", lambda name: configs[current[0]])
+    monkeypatch.setattr(acl, "clients_path", lambda name: managed[current[0]])
+
+    def run(args):
+        commands.append((current[0], args))
+        if args[0] == "drbdadm":
+            return "Primary" if current[0] == "primary" else "Secondary"
+        assert current[0] == "primary" and args[0] == "exportfs"
+        assert args[1] == ("-u" if remove else "-o")
+        assert all(p.exists() for p in managed.values())
+        if not remove:
+            assert "fsid=primary" in args[2]
+        return ""
+
+    def remote(member, method, path, json, **kwargs):
+        assert path == "/virtual-storage/client-acl"
+        current[0] = member.name
+        try:
+            return acl.node_acl(acl.GatewayACLIn(**json))
+        finally:
+            current[0] = "secondary"
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("LINSTOR access is forbidden")
+
+    monkeypatch.setattr(acl, "run", run)
+    monkeypatch.setattr(sc, "remote", remote)
+    monkeypatch.setattr(sc.httpx, "Client", forbidden)
+    controller = StorageController(None, tmp_path)
+    for _ in range(2):
+        result = controller.update_clients("virtualstorage", ADDRESS, remove, nodes)
+        assert result == {
+            "persisted": ["secondary", "primary"],
+            "live_applied": "primary",
+            "pending": [],
+        }
+    assert all(args[0] == "drbdadm" for node, args in commands if node == "secondary")
+    for name, path in configs.items():
+        assert path.read_text() == CONFIG.replace("abc-123", name)
+        content = managed[name].read_text()
+        assert content == "" if remove else f"fsid={name}" in content
+
+
+def test_failed_atomic_replace_preserves_existing_file(node, monkeypatch):
+    path, managed, commands, roles = node
+    acl.node_acl(request("persist"))
+    original = managed.read_text()
+
+    def fail(*args):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(acl.Path, "replace", fail)
+    with pytest.raises(OSError, match="rename failed"):
+        acl.node_acl(request("persist", "192.0.2.1"))
+    assert managed.read_text() == original
+    assert list(managed.parent.iterdir()) == [managed]
+    assert path.read_text() == CONFIG and commands == []

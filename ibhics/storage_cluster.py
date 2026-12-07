@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import ipaddress
 import json
 import os
@@ -11,14 +10,14 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 import httpx
 
 from .cluster.topology import NodeRole
 from .hypervisor import PoolSpec, PoolType
 from .hypervisor.storage_inventory import inventory
-from .storage_acl import GatewayACLIn, config_path, digest, edit_clients, node_acl
+from .storage_acl import GatewayACLIn, node_acl
 from .storage_cache import CacheModeIn, cache_status, set_cache_mode
 from .storage_create import RF2_CREATION_POLICY, StorageCreateSpec, review_disks
 from .storage_jobs import StorageJobs
@@ -390,35 +389,13 @@ class StorageController:
         return [self.cluster.member(n["node"]) for n in created["spec"]["nodes"]]
 
     def update_clients(self, name, address, remove=False, nodes=None):
-        """Persist the ACL, apply on Primary and refresh only Secondary promoters.
-
-        Retries always reconcile node state, including when the external file is
-        already updated by a previous, partially successful request.
-        """
+        """Inspect all roles, persist on every node, then apply on Primary only."""
         body = GatewayACLIn(name=name, address=address, remove=remove)
-        path = str(config_path(name))
         with self._acl_lock:
             nodes = self._acl_nodes(name) if nodes is None else nodes
             if len(nodes) != 2 or len({n.name for n in nodes}) != 2:
                 raise ValueError("Exactly two distinct storage nodes are required")
-            # prepare.sh pins both the gateway and controller to localhost:3370.
-            with httpx.Client(base_url="http://127.0.0.1:3370", timeout=20) as client:
-                endpoint = "/v1/files/" + quote(path, safe="")
-                response = client.get(endpoint)
-                response.raise_for_status()
-                content = base64.b64decode(response.json()["content"], validate=True).decode()
-                updated = edit_clients(content, address, remove)
-                if updated != content:
-                    response = client.put(
-                        endpoint,
-                        json={
-                            "path": path,
-                            "content": base64.b64encode(updated.encode()).decode(),
-                        },
-                    )
-                    response.raise_for_status()
-            body.action, body.digest = "apply", digest(updated)
-            result = {"persisted": True, "live_applied": None, "reloaded": [], "pending": []}
+            result = {"persisted": [], "live_applied": None, "pending": []}
 
             def call(member, request):
                 if member.local:
@@ -431,7 +408,7 @@ class StorageController:
                     timeout=45,
                 )
 
-            # Inspect all roles before applying; live ACL must precede Secondary reloads.
+            # Do not modify any node until every role has been inspected.
             roles = {}
             for member in nodes:
                 try:
@@ -444,24 +421,37 @@ class StorageController:
             if len(primary) != 1:
                 result["pending"].append({"error": "Cannot identify exactly one Primary; retry"})
                 return result
-            ordered = primary + [n for n in nodes if roles.get(n.name) == "Secondary"]
-            for member in ordered:
+            if result["pending"] or any(r not in {"Primary", "Secondary"} for r in roles.values()):
+                if not result["pending"]:
+                    result["pending"].append({"error": "Invalid DRBD role; retry"})
+                return result
+            for member in nodes:
                 try:
-                    applied = call(member, body)
-                    if applied.get("live_applied"):
-                        result["live_applied"] = member.name
-                        result["pending"].append(
-                            {
-                                "node": member.name,
-                                "reason": "Promoter uses new config on next restart",
-                            }
-                        )
-                    if applied.get("reloaded"):
-                        result["reloaded"].append(member.name)
+                    persisted = call(member, body.model_copy(update={"action": "persist"}))
+                    if not persisted.get("persisted"):
+                        raise RuntimeError("Node did not confirm ACL persistence")
+                    result["persisted"].append(member.name)
+                    result["pending"].extend(
+                        dict(p, node=member.name) for p in persisted.get("pending", [])
+                    )
                 except Exception as exc:
                     result["pending"].append({"node": member.name, "error": str(exc)})
-                    if member in primary:
-                        break
+            if result["pending"]:
+                return result
+            member = primary[0]
+            try:
+                applied = call(member, body.model_copy(update={"action": "apply"}))
+                result["pending"].extend(
+                    dict(p, node=member.name) for p in applied.get("pending", [])
+                )
+                if applied.get("live_applied"):
+                    result["live_applied"] = member.name
+                elif not result["pending"]:
+                    result["pending"].append(
+                        {"node": member.name, "error": "Primary did not confirm live ACL apply"}
+                    )
+            except Exception as exc:
+                result["pending"].append({"node": member.name, "error": str(exc)})
             return result
 
     def _client_acl(self, member, state, remove=False):
@@ -493,10 +483,12 @@ class StorageController:
                     ],
                 },
             )
-        if result is not None and (
-            not result.get("live_applied") or any("error" in p for p in result["pending"])
+        if (
+            not result
+            or not result.get("live_applied")
+            or any("error" in p for p in result.get("pending", []))
         ):
-            raise RuntimeError(f"Storage ACL reconciliation is pending: {result['pending']}")
+            raise RuntimeError(f"Storage ACL reconciliation is pending: {result}")
 
     def attachment_status(self, name):
         path = self.root / "attachments.json"

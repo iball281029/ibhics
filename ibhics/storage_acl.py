@@ -1,12 +1,13 @@
-"""Narrow, role-checked operations for a gateway's LINSTOR external file."""
+"""Persist gateway clients separately and apply live ACLs only on DRBD Primary."""
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
+import os
 import re
 import subprocess
-import time
+import tempfile
+import threading
 import tomllib
 from pathlib import Path
 
@@ -18,8 +19,7 @@ class GatewayACLIn(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
     address: str
     remove: bool = False
-    action: str = Field(default="inspect", pattern=r"^(inspect|apply)$")
-    digest: str = Field(default="", pattern=r"^([a-f0-9]{64})?$")
+    action: str = Field(default="inspect", pattern=r"^(inspect|persist|apply)$")
 
 
 def config_path(name):
@@ -54,33 +54,45 @@ def exports(content):
     return rows
 
 
-def edit_clients(content, address, remove=False):
-    target = clientspec(address)
-    rows = exports(content)
-    matching = {i for i, match in rows if match[2] == target}
-    lines = content.splitlines(keepends=True)
-    if remove:
-        if len(matching) == len(rows):
-            raise ValueError("Cannot remove the last gateway client")
-        return "".join(line for i, line in enumerate(lines) if i not in matching)
-    if matching:
-        return content
-    first_index, first = rows[0]
-    line = lines[first_index]
-    new_id = max(int(match[1]) for _, match in rows) + 1
-    # Replace only ID and client; preserve whitespace, quoting, CRLF and options.
-    line = line[: first.start(2)] + target + line[first.end(2) :]
-    line = line[: first.start(1)] + str(new_id) + line[first.end(1) :]
-    if not line.rstrip().endswith(","):
-        line = line.rstrip("\r\n") + "," + ("\r\n" if line.endswith("\r\n") else "\n")
-    lines.insert(rows[-1][0] + 1, line)
-    result = "".join(lines)
-    exports(result)
-    return result
+_persist_lock = threading.Lock()
 
 
-def digest(content):
-    return hashlib.sha256(content.encode()).hexdigest()
+def clients_path(name):
+    GatewayACLIn(name=name, address="127.0.0.1")
+    return Path(f"/etc/exports.d/ibhics-{name}-clients.exports")
+
+
+def persist_clients(name, target, directory, fsid, options, remove):
+    """Update only our managed file, publishing complete contents atomically."""
+    path = clients_path(name)
+    with _persist_lock:
+        clients = set()
+        if path.exists():
+            for line in path.read_text().splitlines():
+                match = re.fullmatch(r"\S+ (\S+)\([^\s]+\)", line)
+                if not match:
+                    raise ValueError("Unsupported managed clients export format")
+                clients.add(match[1])
+        if remove:
+            clients.discard(target)
+        else:
+            clients.add(target)
+        content = "".join(
+            f"{directory} {client}({options},fsid={fsid})\n" for client in sorted(clients)
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(content)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o644)
+                os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
 
 
 def run(args):
@@ -100,28 +112,22 @@ def node_acl(body: GatewayACLIn):
     path = config_path(body.name)
     if body.action == "inspect":
         return {"role": role(body.name)}
-    if not body.digest:
-        raise ValueError("Expected config digest is required")
-    for attempt in range(11):
-        try:
-            # read_bytes preserves CRLF, so the controller's digest matches exactly.
-            content = path.read_bytes().decode()
-            if digest(content) == body.digest:
-                break
-        except FileNotFoundError:
-            pass
-        if attempt == 10:
-            raise RuntimeError("Gateway config has not reached this satellite")
-        time.sleep(0.2)
-    rows = exports(content)
-    matches = [match for _, match in rows if match[2] == target]
-    if bool(matches) == body.remove:
-        raise ValueError("Persisted gateway client does not match requested operation")
+    rows = exports(path.read_bytes().decode())
+    template = rows[0][1]
+    directory, fsid, options = template[3], template[4], template[5]
+    in_reactor = any(match[2] == target for _, match in rows)
+    pending = (
+        [{"error": "Client remains in reactor TOML; removal requires a maintenance window"}]
+        if body.remove and in_reactor
+        else []
+    )
+    if body.action == "persist":
+        persist_clients(body.name, target, directory, fsid, options, body.remove)
+        return {"persisted": True, "pending": pending}
+    if pending:
+        return {"live_applied": False, "pending": pending}
     current_role = role(body.name)
     if current_role == "Primary":
-        # A removed entry is gone from the file; use the same export's remaining template.
-        template = matches[0] if matches else rows[0][1]
-        directory, fsid, options = template[3], template[4], template[5]
         if body.remove:
             command = ["exportfs", "-u", f"{target}:{directory}"]
         else:
@@ -143,11 +149,7 @@ def node_acl(body: GatewayACLIn):
             if entry.search(live) or role(body.name) != "Primary":
                 raise
         return {"role": "Primary", "live_applied": True}
-    # Recheck after file polling/parsing, immediately before invoking systemctl.
-    if role(body.name) != "Secondary":
-        raise RuntimeError("DRBD role changed before secondary reload; retry")
-    run(["systemctl", "reload", "drbd-reactor"])
-    return {"role": "Secondary", "reloaded": True}
+    raise RuntimeError("Node is no longer DRBD Primary; retry")
 
 
 class ACLPeer(BaseModel):

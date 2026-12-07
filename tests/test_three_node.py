@@ -52,6 +52,7 @@ def test_join_attach_retry_idempotent_and_remove_acl(tmp_path, monkeypatch):
         if unavailable[0]:
             raise RuntimeError("gateway unavailable")
         changes.append((name, address, remove))
+        return {"persisted": ["node1", "node2"], "live_applied": "node1", "pending": []}
 
     monkeypatch.setattr(StorageController, "update_clients", acl)
     client = TestClient(create_app(env.cluster, virtual_storage_path=tmp_path / "virtual.json"))
@@ -283,3 +284,23 @@ def test_leader_does_not_trust_an_inherited_lock_on_a_local_mount(tmp_path, monk
     monkeypatch.setattr(leader, "on_shared_mount", lambda: False)
     assert not leader.try_acquire()
     assert not (tmp_path / "leader.json").exists()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        {"live_applied": None, "pending": []},
+        {"live_applied": "node1", "pending": [{"error": "maintenance window"}]},
+    ],
+)
+def test_attachment_requires_confirmed_live_acl(tmp_path, monkeypatch, result):
+    env = Env(tmp_path)
+    third(env)
+    assert join(env.client, "node3", "compute", ADDRESS).status_code == 201
+    controller = StorageController(env.cluster, tmp_path / "runtime")
+    monkeypatch.setattr(controller, "status", storage_state)
+    monkeypatch.setattr(StorageController, "update_clients", lambda *args, **kwargs: result)
+    attached = controller.attach_storage(env.cluster.member("node3"))
+    assert attached["status"] == "storage not attached"
+    assert "ACL reconciliation is pending" in attached["error"]
