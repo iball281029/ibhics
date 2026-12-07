@@ -153,6 +153,13 @@ class MigrationManager:
         dst_pools = {p.name: p for p in target.driver.list_pools()}
         needs_copy: dict[str, int] = {}
         for disk in vm.spec.disks:
+            if disk.resource:
+                # Provider checks the target's configured cluster before any move.
+                from .cluster_storage import disk_identity
+
+                if disk_identity(disk)[1] != "shared":
+                    raise InvalidState("Distributed disk is missing cluster identity")
+                continue
             dst = dst_pools.get(disk.pool)
             if dst is None or not dst.active:
                 raise InvalidState(
@@ -203,6 +210,8 @@ class MigrationManager:
                 if pool not in pools or not pools[pool].active:
                     raise InvalidState(f"{plan.target.name} has no active storage pool {pool!r}")
             moving = any(disks[i].pool != p for i, p in disk_pools.items())
+            if moving and any(d.resource for d in disks):
+                raise InvalidState("Distributed disk moves: not supported yet")
             if moving and plan.source.driver.list_snapshots(uuid):
                 raise InvalidState(
                     f"{plan.vm.spec.name} has snapshots: delete them before moving its disks"
@@ -268,6 +277,8 @@ class MigrationManager:
             return
         job.state = "running"
         try:
+            if any(d.resource for d in plan.vm.spec.disks):
+                plan.target.driver.prepare_distributed(plan.source.driver.vm_definition(job.uuid))
             job.step = "Preparing UEFI and seed files"
             files = plan.source.driver.migration_files(job.uuid)
             staged = plan.target.driver.stage_migration_files(files) if files else []

@@ -40,6 +40,8 @@ def file_name(vm_name: str) -> str:
 
 def volume_name(vm_name: str, index: int, disk: DiskSpec) -> str:
     # Block volumes are raw; file images use qcow2 so they stay thin and support snapshots.
+    if disk.resource:
+        return disk.resource
     suffix = "" if disk.backend == "block" else ".qcow2"
     return f"{file_name(vm_name)}-disk{index}{suffix}"
 
@@ -94,7 +96,10 @@ def disk_element(disk: DiskSpec, volume: str, dev: str, iothread: str | None = N
         driver.set("io", "native")
         if iothread is not None:
             driver.set("iothread", iothread)
-    if block:
+    if disk.resource:
+        ET.SubElement(disk_el, "source", dev=f"/dev/drbd/by-res/{disk.resource}/0")
+        ET.SubElement(disk_el, "serial").text = disk.resource
+    elif block:
         ET.SubElement(disk_el, "source", dev=f"/dev/{vg_name(disk.pool)}/{volume}")
     else:
         ET.SubElement(disk_el, "source", pool=disk.pool, volume=volume)
@@ -328,7 +333,12 @@ def build_domain_xml(spec: VMSpec, uuid: str | None = None) -> str:
         # SATA disks (older Windows with no virtio driver) come after the two CD drives.
         dev = f"vd{DISK_DEVS[index]}" if disk.bus == "virtio" else f"sd{DISK_DEVS[index + 2]}"
         devices.append(disk_element(disk, volume, dev, iothread="1"))
-        ET.SubElement(meta, f"{{{META_NS}}}disk", dev=dev, pool=disk.pool, volume=volume)
+        identity = (
+            {"resource": disk.resource, "cluster_id": disk.cluster_id} if disk.resource else {}
+        )
+        ET.SubElement(
+            meta, f"{{{META_NS}}}disk", dev=dev, pool=disk.pool, volume=volume, **identity
+        )
 
     # A CD drive is always there (empty without an ISO), so a disc such as the guest
     # tools can go in later, even while the VM runs.

@@ -1289,8 +1289,29 @@ def create_app(
     # Storage pools live on each node. Shared storage (NFS, a shared LUN) is added
     # to every node that should reach it, under the same pool name.
 
+    def distributed_capacity():
+        from ..hypervisor.distributed import CONFIG, Provider
+
+        if not CONFIG.exists():
+            return None
+        try:
+            return Provider().capacity(storage_controller._catalog()["replicas"])
+        except Exception:
+            return None  # Unknown distributed capacity must not enlarge the datastore.
+
+    def combined_pool(pool, extra):
+        if pool.name == "virtualstorage" and extra:
+            return replace(
+                pool,
+                capacity_gb=pool.capacity_gb + extra["capacity_gib"],
+                available_gb=pool.available_gb + extra["available_gib"],
+                allocation_gb=pool.allocation_gb + extra["allocated_gib"],
+            )
+        return pool
+
     @api.get("/pools", response_model=list[PoolOut])
     def list_pools() -> list[PoolOut]:
+        extra = distributed_capacity()
         result = []
         for member in cluster.compute_members():
             try:
@@ -1299,6 +1320,7 @@ def create_app(
                 member.last_error = str(exc)
                 continue
             for pool in pools:
+                pool = combined_pool(pool, extra)
                 out = PoolOut.from_info(pool, member.name)
                 out.storage_id, out.scope = storage_identity(member.name, pool)
                 if member.local:
@@ -1308,6 +1330,7 @@ def create_app(
 
     @api.get("/storage", response_model=list[ClusterStorageOut])
     def list_storage() -> list[ClusterStorageOut]:
+        extra = distributed_capacity()
         rows = []
         for member in cluster.compute_members():
             try:
@@ -1318,7 +1341,7 @@ def create_app(
             for pool in pools:
                 if member.local:
                     pool = replace(pool, display_name=pool_labels.get(pool.name))
-                rows.append((member.name, pool))
+                rows.append((member.name, combined_pool(pool, extra)))
         return [ClusterStorageOut(**asdict(storage)) for storage in group_pools(rows)]
 
     @api.patch("/storage/{storage_id:path}")
@@ -1628,6 +1651,8 @@ def create_app(
         if body.driver_iso is None and "windows" in body.os_type.lower():
             if Path(GUEST_TOOLS_ISO).is_file():
                 body.driver_iso = GUEST_TOOLS_ISO
+        if body.distributed_disks:
+            body.distributed_rf = storage_controller._catalog()["replicas"]
         return VMOut.from_info(member.driver.create_vm(body.to_spec()), member.name)
 
     # Inventory: what the guests report about themselves (qemu-guest-agent).

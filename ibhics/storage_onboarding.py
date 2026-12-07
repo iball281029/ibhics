@@ -53,7 +53,21 @@ class StorageOnboarding:
             n["node"] in rows for n in created["spec"]["nodes"]
         )
         sizes = [n["usable_gib"] for n in rows.values()]
+        distributed = None
+        from .hypervisor.distributed import CONFIG, Provider
+
+        if CONFIG.exists():
+            try:
+                distributed = Provider().capacity(state["replicas"])
+            except Exception:
+                pass  # Report unknown; never substitute modeled raw space for free space.
         return {
+            "distributed": distributed,
+            "combined_capacity_gib": (
+                created["spec"].get("size_gib", 0) + distributed["capacity_gib"]
+            )
+            if distributed
+            else None,
             "replicas": state["replicas"],
             "nodes": list(rows.values()),
             "complete": complete,

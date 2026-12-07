@@ -48,6 +48,8 @@ class DiskSpec:
     # Reported, not requested: space the disk takes in its pool. Below size_gb for thin
     # disks (qcow2); on thick LVM it equals the size.
     used_gb: float | None = None
+    resource: str = ""
+    cluster_id: str = ""
 
 
 @dataclass
@@ -94,6 +96,8 @@ class VMSpec:
     # Boot devices in order: "hd", "cdrom", "network". None: the CD first when an ISO is
     # set at creation, then the disk.
     boot: list[str] | None = None
+    distributed_disks: bool = False
+    distributed_rf: int = 2
     autostart: bool = False  # start with the node
     # A template is a stopped VM kept as the master copy new VMs are deployed from; it
     # cannot be powered on. linked_to: the template whose disks a linked clone's are based
@@ -255,6 +259,8 @@ def clone_spec(source: VMSpec, clone: CloneSpec, source_uuid: str = "") -> VMSpe
 
 def snapshot_allowed(spec: VMSpec, backends: list[str]) -> None:
     """Shared rules: snapshots live inside qcow2 images, and never on templates."""
+    if any(d.resource for d in spec.disks):
+        raise InvalidState("Distributed disk snapshots: not supported yet")
     if spec.template:
         raise InvalidState("templates do not take snapshots: linked clones depend on their disks")
     if any(b != "file" for b in backends):
@@ -722,6 +728,13 @@ class HypervisorDriver(abc.ABC):
         """Write files from `migration_files` here before a VM arrives. Refuses paths
         that another VM on this node uses. Returns the paths written."""
         return []
+
+    def prepare_distributed(self, definition: str) -> None:
+        """Prepare shared block devices before a migration; legacy drivers do nothing."""
+        from .distributed import disks_from_xml
+
+        if disks_from_xml(definition):
+            raise InvalidState("Distributed disks are unavailable on this driver")
 
     def refresh_pools(self, names: list[str]) -> None:
         """Re-read these pools: a shared pool lists a volume another node made only after

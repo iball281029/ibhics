@@ -465,7 +465,7 @@ window.VirtualStorageUI = (() => {
     if (!c) return "";
     const value = n => Number.isFinite(n) ? `${num(n)} GiB` : "Not reported";
     const count = new Set([...(data.created?.spec?.nodes || []).map(n => n.node), ...c.nodes.map(n => n.node)]).size;
-    return `<div class="vs-overview">${metric("Raw data capacity", value(c.raw_data_gib))}${metric(`Usable placement capacity · RF${c.replicas}`, value(c.usable_by_rf[String(c.replicas)]))}${metric("Legacy filesystem", value(c.legacy_size_gib))}</div>
+    return `<div class="vs-overview">${metric("Raw data capacity", value(c.raw_data_gib))}${metric(`Usable placement capacity · RF${c.replicas}`, value(c.usable_by_rf[String(c.replicas)]))}${metric("Legacy filesystem", value(c.legacy_size_gib))}${metric(`Combined virtualstorage · RF${c.replicas}`, value(c.combined_capacity_gib))}${metric("Distributed allocatable", value(c.distributed?.available_gib))}</div>
       <p class="hint">Usable placement capacity includes all data providers after local reserves and replication. It is a total placement bound, not free space or an enlarged filesystem. The legacy gateway stays RF2 at ${value(c.legacy_size_gib)}. Individual disk placement depends on node free space; SSD cache adds no capacity.</p>
       <div class="table-wrap"><table><thead><tr><th>Storage node</th><th>Raw data</th><th>Provider usable</th></tr></thead><tbody>${c.nodes.map(n => `<tr><td>${esc(nodeName(n.node))}</td><td>${value(n.raw_data_gib)}</td><td>${value(n.usable_gib)}</td></tr>`).join("")}</tbody></table></div>
       <p>RF2: ${value(c.usable_by_rf["2"])} · RF3: ${count >= 3 ? value(c.usable_by_rf["3"]) : "Requires 3 storage nodes"}</p>

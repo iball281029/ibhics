@@ -624,6 +624,13 @@ def create_agent_app(
         def clone_vm(uuid: str, body: CloneIn) -> VMOut:
             return VMOut.from_info(driver.clone_vm(uuid, body.to_clone()))
 
+        @api.post("/vms/prepare-distributed", status_code=status.HTTP_204_NO_CONTENT)
+        def prepare_distributed(body: dict) -> None:
+            definition = body.get("definition")
+            if not isinstance(definition, str) or not definition:
+                raise ValueError("definition is required")
+            driver.prepare_distributed(definition)
+
         @api.get("/vms/{uuid}/definition")
         def vm_definition(uuid: str) -> dict:
             return {"definition": driver.vm_definition(uuid)}

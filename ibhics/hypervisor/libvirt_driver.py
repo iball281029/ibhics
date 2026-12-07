@@ -13,14 +13,14 @@ import time
 import uuid as uuidlib
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape, quoteattr
 from xml.sax.saxutils import escape as xml_escape
 
-from . import customize, edge, hybrid, pci, terminal, vmstats
+from . import customize, distributed, edge, hybrid, pci, terminal, vmstats
 from .base import (
     ADVANCED_FIELDS,
     VIDEO_MODELS,
@@ -281,15 +281,38 @@ class LibvirtDriver(HypervisorDriver):
             raise VMExists(f"VM named {spec.name!r} already exists")
 
         created = []
+        defining = False
         try:
             for index, disk in enumerate(spec.disks):
-                pool = self._pool(disk.pool)
-                disk.backend = _backend(pool)
-                created.append(pool.createXML(build_volume_xml(spec.name, index, disk), 0))
+                if disk.resource or disk.cluster_id:
+                    raise InvalidState("New VMs cannot adopt existing distributed disks")
+                if spec.distributed_disks and disk.pool == "virtualstorage":
+                    provider = distributed.Provider()
+                    vol = provider.create(disk.size_gb, spec.distributed_rf)
+                    disk.resource, disk.cluster_id = vol.resource, provider.cluster_id
+                    disk.backend = "block"
+                    created.append(vol)
+                else:
+                    pool = self._pool(disk.pool)
+                    disk.backend = _backend(pool)
+                    created.append(pool.createXML(build_volume_xml(spec.name, index, disk), 0))
+            defining = True
             dom = self._conn.defineXML(build_domain_xml(spec))
-        except Exception:
+        except Exception as exc:
+            resources = [vol.resource for vol in created if isinstance(vol, distributed.Volume)]
+            if resources and defining:
+                # A timed-out define may have succeeded. Retain all disks, including
+                # legacy disks in mixed-provider VMs, until the domain is inspected.
+                raise InvalidState(
+                    f"VM definition uncertain; retained distributed disks {resources}: {exc}"
+                ) from exc
             for vol in created:
-                vol.delete(0)
+                try:
+                    vol.delete(0)
+                except Exception as cleanup:
+                    raise InvalidState(
+                        f"VM create failed: {exc}; disk cleanup needs inspection: {cleanup}"
+                    ) from exc
             raise
         if spec.autostart:
             dom.setAutostart(1)
@@ -319,6 +342,9 @@ class LibvirtDriver(HypervisorDriver):
     def update_vm(self, uuid: str, edit: VMEdit) -> VMInfo:
         dom = self._lookup(uuid)
         current = self._info(dom)
+        if any(d.resource for d in current.spec.disks) and edit.disks is not None:
+            if any(d.index is None for d in edit.disks):
+                raise InvalidState("Adding distributed disks to existing VMs: not supported yet")
         new = edit.apply_to(current.spec)
         running = dom.isActive()
         self.validate_hardware(new, current.spec)
@@ -452,9 +478,11 @@ class LibvirtDriver(HypervisorDriver):
                 if el.get("uuid") not in retained:
                     pci.remove_mdevs([Path("/sys/bus/mdev/devices") / el.get("uuid")])
         for vol, dev, size in resize:
+            if isinstance(vol, distributed.Volume):
+                vol.resize(size, 0)
             if running:
                 dom.blockResize(dev, size, libvirt.VIR_DOMAIN_BLOCK_RESIZE_BYTES)
-            else:
+            elif not isinstance(vol, distributed.Volume):
                 vol.resize(size, 0)
         if hot_cpus:
             dom.setVcpusFlags(hot_cpus, libvirt.VIR_DOMAIN_AFFECT_LIVE)
@@ -485,9 +513,9 @@ class LibvirtDriver(HypervisorDriver):
                     _move_live_nic(dom, el, live)
                 else:
                     dom.updateDeviceFlags(ET.tostring(el, encoding="unicode"), live)
-        for el, pool, volume in removed:
+        for el, _pool, volume in removed:
             if volume and id(el) not in busy:
-                self._pool(pool).storageVolLookupByName(volume).delete(0)
+                self._volume(el).delete(0)
         if edit.autostart is not None:
             dom.setAutostart(int(edit.autostart))
         return self._info(self._lookup(uuid))
@@ -495,6 +523,11 @@ class LibvirtDriver(HypervisorDriver):
     def _edit_disks(
         self, root, meta, name, current, edit, attach, detach, resize, created, iothread=None
     ):
+        identities = distributed.disks_from_xml(root)
+        if identities:
+            provider = distributed.Provider()
+            for resource, cluster_id in identities:
+                provider.lookup(resource, cluster_id)
         devices = root.find("devices")
         disks = devices.findall("disk[@device='disk']")
         keep = {d.index for d in edit.disks if d.index is not None}
@@ -573,10 +606,12 @@ class LibvirtDriver(HypervisorDriver):
             except (TypeError, AttributeError):
                 paused = False
             if paused:
+                self._guard_distributed_start(ET.fromstring(dom.XMLDesc(0)))
                 dom.resume()
                 return self._info(dom)
             raise InvalidState("VM is already running")
         root = ET.fromstring(dom.XMLDesc(0))
+        self._guard_distributed_start(root)
         if template_facts(root)[0]:
             raise InvalidState(
                 "this is a template, which does not run: deploy a VM from it, or convert it "
@@ -689,13 +724,19 @@ class LibvirtDriver(HypervisorDriver):
             raise InvalidState("stop the VM before deleting it")
         self._refuse_if_linked(uuid, "deleting the template")
         root = ET.fromstring(dom.XMLDesc(0))
+        identities = distributed.disks_from_xml(root)
+        if identities:
+            provider = distributed.Provider()
+            for resource, cluster_id in identities:
+                provider.lookup(resource, cluster_id)
+                provider._unused(resource)
         self._remove_managed_mdevs(root)
         seed = Path(self.seed_dir) / f"{file_name(dom.name())}-seed.iso"
         seed.unlink(missing_ok=True)
         for disk in root.findall("./devices/disk[@device='disk']"):
             pool, volume = disk_source(root, disk)
             if volume:
-                self._conn.storagePoolLookupByName(pool).storageVolLookupByName(volume).delete(0)
+                self._volume(disk).delete(0)
         # Internal snapshots live in the images just deleted; drop libvirt's record of them.
         dom.undefineFlags(
             libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
@@ -713,6 +754,7 @@ class LibvirtDriver(HypervisorDriver):
     def create_snapshot(
         self, uuid: str, name: str, description: str = "", restart: bool = False
     ) -> SnapshotInfo:
+        self._distributed_unsupported(uuid, "snapshots")
         check_snapshot_name(name)
         dom = self._lookup(uuid)
         info = self._info(dom)
@@ -827,6 +869,7 @@ class LibvirtDriver(HypervisorDriver):
         return dict(self._moves.get(uuid, {}))
 
     def move_disks(self, uuid: str, moves: dict[int, str]) -> VMInfo:
+        self._distributed_unsupported(uuid, "disk moves")
         clones = self.linked_clones(uuid)
         if clones:
             raise InvalidState(f"linked clones still use these disks: {', '.join(clones)}")
@@ -1149,6 +1192,7 @@ class LibvirtDriver(HypervisorDriver):
         return self._info(dom)
 
     def revert_snapshot(self, uuid: str, name: str) -> VMInfo:
+        self._distributed_unsupported(uuid, "snapshots")
         dom = self._lookup(uuid)
         if template_facts(ET.fromstring(dom.XMLDesc(0)))[0]:
             raise InvalidState("a template's snapshots cannot be reverted to")
@@ -1158,6 +1202,7 @@ class LibvirtDriver(HypervisorDriver):
         return self._info(dom)
 
     def delete_snapshot(self, uuid: str, name: str) -> None:
+        self._distributed_unsupported(uuid, "snapshots")
         dom = self._lookup(uuid)
         snapshot = self._snapshot(dom, name)
         _drop_checkpoints(dom)
@@ -1219,6 +1264,7 @@ class LibvirtDriver(HypervisorDriver):
 
     def clone_vm(self, uuid: str, clone: CloneSpec) -> VMInfo:
         clone.validate()
+        self._distributed_unsupported(uuid, "cloning")
         try:
             self._conn.lookupByName(clone.name)
         except libvirt.libvirtError:
@@ -1758,6 +1804,9 @@ class LibvirtDriver(HypervisorDriver):
             flags |= libvirt.VIR_MIGRATE_OFFLINE
         root = ET.fromstring(dom.XMLDesc(0))
         disks = root.findall("./devices/disk[@device='disk']")
+        identities = distributed.disks_from_xml(root)
+        if identities and copy_storage:
+            raise InvalidState("Distributed disks are shared; storage copying is unsupported")
         volumes = [self._volume(d) for d in disks] if copy_storage else []
         params = {}
         if flags & getattr(libvirt, "VIR_MIGRATE_TLS", 0):
@@ -1773,7 +1822,9 @@ class LibvirtDriver(HypervisorDriver):
         try:
             if copy_storage:
                 precreated = self._precreate_block_disks(dest_uri, root, disks, volumes)
-            dom.migrateToURI3(dest_uri, params, flags)
+            hook = distributed.Provider().migration(identities) if identities else nullcontext()
+            with hook:
+                dom.migrateToURI3(dest_uri, params, flags)
         except libvirt.libvirtError as exc:
             for vol in precreated:
                 try:
@@ -1816,6 +1867,25 @@ class LibvirtDriver(HypervisorDriver):
         except libvirt.libvirtError:
             return False
         return True
+
+    def _guard_distributed_start(self, root):
+        identities = distributed.disks_from_xml(root)
+        if identities:
+            provider = distributed.Provider()
+            for resource, cluster_id in identities:
+                provider.attach(resource, cluster_id)
+                provider.guard(resource, cluster_id)
+
+    def _distributed_unsupported(self, uuid, operation):
+        if distributed.disks_from_xml(self._lookup(uuid).XMLDesc(0)):
+            raise InvalidState(f"Distributed disk {operation}: not supported yet")
+
+    def prepare_distributed(self, definition: str) -> None:
+        identities = distributed.disks_from_xml(definition)
+        if identities:
+            provider = distributed.Provider()
+            for resource, cluster_id in identities:
+                provider.attach(resource, cluster_id)
 
     def vm_definition(self, uuid: str) -> str:
         return self._lookup(uuid).XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
@@ -2048,6 +2118,7 @@ class LibvirtDriver(HypervisorDriver):
 
     @contextmanager
     def export_disks(self, uuid: str) -> Iterator[list[Path]]:
+        self._distributed_unsupported(uuid, "backup")
         dom = self._lookup(uuid)
         disks = ET.fromstring(dom.XMLDesc(0)).findall("./devices/disk[@device='disk']")
         base = self._backup_staging(disks)
@@ -2086,6 +2157,7 @@ class LibvirtDriver(HypervisorDriver):
     def export_backup(self, uuid, parent=None):
         from .backup_cbt import capture
 
+        self._distributed_unsupported(uuid, "backup")
         return capture(self, uuid, parent)
 
     def _backup_staging(self, disks) -> Path:
@@ -2121,6 +2193,7 @@ class LibvirtDriver(HypervisorDriver):
         )
 
     def import_disk(self, uuid: str, index: int, raw_image: Path) -> None:
+        self._distributed_unsupported(uuid, "restore into existing disks")
         dom = self._lookup(uuid)
         if dom.isActive():
             raise InvalidState("stop the VM before overwriting its disks")
@@ -2151,6 +2224,12 @@ class LibvirtDriver(HypervisorDriver):
 
     def _volume(self, disk):
         source = disk.find("source")
+        path = source.get("dev", "") if source is not None else ""
+        if path.startswith("/dev/drbd/by-res/"):
+            resource = path.removeprefix("/dev/drbd/by-res/").removesuffix("/0")
+            provider = distributed.Provider()
+            provider.lookup(resource)
+            return distributed.Volume(provider, resource)
         if source is not None and source.get("volume"):
             return self._pool(source.get("pool")).storageVolLookupByName(source.get("volume"))
         # <source dev> (LVM) or <source file>: a disk moved or added by hand (virsh).
@@ -2444,8 +2523,19 @@ def _spec_from_xml(xml: str) -> VMSpec:
     for disk in root.findall("./devices/disk[@device='disk']"):
         driver = disk.find("driver")
         backend = "block" if driver is not None and driver.get("type") == "raw" else "file"
+        dev = disk.find("target")
+        entry = next(
+            (
+                e
+                for e in root.findall(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}disk")
+                if dev is not None and e.get("dev") == dev.get("dev")
+            ),
+            None,
+        )
         disks.append(
             DiskSpec(
+                resource=entry.get("resource", "") if entry is not None else "",
+                cluster_id=entry.get("cluster_id", "") if entry is not None else "",
                 size_gb=0,  # capacity lives on the volume, not in the domain XML
                 backend=backend,
                 pool=disk_source(root, disk)[0],

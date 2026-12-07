@@ -249,6 +249,13 @@ class RemoteDriver(HypervisorDriver):
         resp = self._client.request("POST", f"/vms/{uuid}/migrate/abort", timeout=30)
         return resp.status_code < 400 and bool(resp.json().get("aborted"))
 
+    def prepare_distributed(self, definition: str) -> None:
+        self._ok(
+            self._client.request(
+                "POST", "/vms/prepare-distributed", json={"definition": definition}, timeout=None
+            )
+        )
+
     def vm_definition(self, uuid: str) -> str:
         resp = self._client.request("GET", f"/vms/{uuid}/definition", timeout=30)
         return self._ok(resp, uuid).json()["definition"]
