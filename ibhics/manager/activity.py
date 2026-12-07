@@ -48,6 +48,8 @@ ACTIONS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/nodes/{name}/pools"): ("Storage", "Add storage"),
     ("DELETE", "/nodes/{name}/pools/{pool}"): ("Storage", "Remove storage"),
     ("PATCH", "/nodes/{name}/pools/{pool}"): ("Storage", "Rename storage"),
+    ("POST", "/virtual-storage/nodes"): ("Storage", "Add storage node / disks"),
+    ("PUT", "/virtual-storage/replication"): ("Storage", "Change storage RF"),
     ("POST", "/virtual-storage/create"): ("Storage", "Create Virtual Storage"),
     ("POST", "/virtual-storage/cache"): ("Storage", "Change SSD cache"),
     ("POST", "/backup/targets"): ("Backup", "Add repository"),

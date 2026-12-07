@@ -22,6 +22,7 @@ from .storage_cache import CacheModeIn, cache_status, set_cache_mode
 from .storage_create import RF2_CREATION_POLICY, StorageCreateSpec, review_disks
 from .storage_jobs import StorageJobs
 from .storage_node import NodeProvisionIn, provision
+from .storage_onboarding import StorageOnboarding
 from .storage_software import prepare_software, software_status
 
 
@@ -52,7 +53,7 @@ def inventories(cluster) -> dict:
     return result
 
 
-class StorageController:
+class StorageController(StorageOnboarding):
     _acl_lock = threading.Lock()
 
     def __init__(self, cluster, root: Path):
@@ -350,7 +351,14 @@ class StorageController:
         resource = next(r for r in self._gateway() if r["name"] == spec.name)
         if resource["status"].get("service") != "Started":
             raise RuntimeError("Storage export is not running; inspect service status")
-        result = {"spec": spec.model_dump(), "addresses": review["addresses"], "export": export}
+        result = {
+            "spec": spec.model_dump(),
+            "addresses": review["addresses"],
+            "export": export,
+            "capacity_nodes": [
+                {k: n[k] for k in ("node", "raw_data_gib", "usable_gib")} for n in review["nodes"]
+            ],
+        }
         temporary = self.root / "created.tmp"
         temporary.write_text(json.dumps(result))
         temporary.chmod(0o600)
@@ -393,8 +401,8 @@ class StorageController:
         body = GatewayACLIn(name=name, address=address, remove=remove)
         with self._acl_lock:
             nodes = self._acl_nodes(name) if nodes is None else nodes
-            if len(nodes) != 2 or len({n.name for n in nodes}) != 2:
-                raise ValueError("Exactly two distinct storage nodes are required")
+            if len(nodes) < 2 or len({n.name for n in nodes}) != len(nodes):
+                raise ValueError("At least two distinct gateway resource nodes are required")
             result = {"persisted": [], "live_applied": None, "pending": []}
 
             def call(member, request):
@@ -534,7 +542,9 @@ class StorageController:
             return
         state = self.status()
         if state["created"]:
-            if member.name in {n["node"] for n in state["created"]["spec"]["nodes"]}:
+            data_nodes = {n["node"] for n in state["created"]["spec"]["nodes"]}
+            data_nodes.update(state.get("scaleout", self._catalog())["nodes"])
+            if member.name in data_nodes:
                 raise ValueError("A Virtual Storage data node cannot be removed")
             self._client_acl(member, state, remove=True)
 
@@ -543,6 +553,7 @@ class StorageController:
         created = json.loads(path.read_text()) if path.exists() else None
         resource = None
         error = None
+        scaleout = self._catalog()
         if created:
             try:
                 resource = next(
@@ -565,6 +576,7 @@ class StorageController:
                         continue
                     created = peer_created
                     resource, error = peer.get("resource"), peer.get("error")
+                    scaleout = peer.get("scaleout", {"replicas": 2, "nodes": {}})
                     owner = member.name
                     break
                 except Exception:
@@ -575,15 +587,20 @@ class StorageController:
             "error": error,
             "job": self.jobs.current(),
             "controller_node": owner if created else None,
+            "scaleout": scaleout,
         }
 
     def cache(self):
-        created = self.status()["created"]
+        status = self.status()
+        created = status["created"]
         if not created:
             return []
         name = created["spec"]["name"]
         rows = []
-        for selection in created["spec"]["nodes"]:
+        selections = created["spec"]["nodes"] + [
+            row["selection"] for row in status.get("scaleout", self._catalog())["nodes"].values()
+        ]
+        for selection in selections:
             if not selection["cache"]:
                 continue
             member = self.cluster.member(selection["node"])

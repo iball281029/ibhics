@@ -48,6 +48,7 @@ from ..storage import VirtualStoragePlan, save_plan
 from ..storage_cache import CacheModeIn
 from ..storage_cluster import StorageController, inventories
 from ..storage_create import StorageCreateConfirm, StorageCreateSpec
+from ..storage_scaleout import AddNodeIn, RFIn
 from ..storage_software import software_status
 from . import datastore
 from .auth import Auth, AuthError, Forbidden, Role, User
@@ -182,6 +183,8 @@ ADMIN_ROUTES = {
     ("POST", f"{API}/virtual-storage/software"),
     ("POST", f"{API}/virtual-storage/review"),
     ("POST", f"{API}/virtual-storage/create"),
+    ("POST", f"{API}/virtual-storage/nodes"),
+    ("PUT", f"{API}/virtual-storage/replication"),
     ("POST", f"{API}/virtual-storage/cache"),
     ("PUT", f"{API}/virtual-storage/plan"),
     ("PATCH", f"{API}/nodes/{{name}}/pools/{{pool}}"),
@@ -1028,7 +1031,7 @@ def create_app(
             # The node joins either way; a failure is shown under migration certificates.
             with contextlib.suppress(Exception):
                 migration_tls.enroll(member.name)
-        storage = storage_controller.attach_storage(member)
+        storage = {"status": "not attached"}
         return MemberOut(
             storage=storage,
             name=member.name,
@@ -1523,8 +1526,21 @@ def create_app(
             "active": active,
             "activation_supported": True,
             "cache": storage_controller.cache(),
+            "capacity": storage_controller.capacity_status(
+                runtime["created"], runtime.get("scaleout")
+            ),
             **runtime,
         }
+
+    @api.get("/virtual-storage/jobs")
+    def virtual_storage_jobs() -> list[dict]:
+        from ..storage_cluster import remote
+
+        runtime = storage_controller.status()
+        owner = runtime.get("controller_node")
+        if owner and not cluster.member(owner).local:
+            return remote(cluster.member(owner), "GET", "/virtual-storage/manager-jobs")
+        return storage_controller.jobs.history()
 
     @api.get("/virtual-storage/inventory")
     def virtual_storage_inventory() -> dict:
@@ -1541,6 +1557,22 @@ def create_app(
     @api.post("/virtual-storage/create", status_code=status.HTTP_202_ACCEPTED)
     def virtual_storage_create(body: StorageCreateConfirm) -> dict:
         return storage_controller.create(body.token, body.confirm_name, body.confirm_wipe)
+
+    @api.post("/virtual-storage/nodes", status_code=status.HTTP_202_ACCEPTED)
+    def virtual_storage_add_node(body: AddNodeIn) -> dict:
+        selection = body.selection
+        return storage_controller.add_storage_node(
+            selection.node,
+            selection.data,
+            selection.cache,
+            fingerprint=selection.fingerprint,
+            confirm_wipe=body.confirm_wipe,
+            wipe_confirm_text=body.wipe_confirm_text,
+        )
+
+    @api.put("/virtual-storage/replication", status_code=status.HTTP_202_ACCEPTED)
+    def virtual_storage_replication(body: RFIn) -> dict:
+        return storage_controller.set_replication(body.replicas)
 
     @api.post("/virtual-storage/cache", status_code=status.HTTP_202_ACCEPTED)
     def virtual_storage_cache(body: CacheModeIn) -> dict:

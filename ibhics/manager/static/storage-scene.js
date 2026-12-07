@@ -10,8 +10,9 @@
       return host.isConnected && !document.hidden && page?.classList.contains('active') && !host.closest('[hidden]');
     }
     function position() {
-      host.querySelectorAll('[data-ring-index]').forEach((node) => {
-        const radians = (angle - 90 + Number(node.dataset.ringIndex) * 60) * Math.PI / 180;
+      const nodes = host.querySelectorAll('[data-ring-index]');
+      nodes.forEach((node) => {
+        const radians = (angle - 90 + Number(node.dataset.ringIndex) * 360 / nodes.length) * Math.PI / 180;
         node.setAttribute('transform', `translate(${420 + Math.cos(radians) * 244} ${364 + Math.sin(radians) * 244})`);
       });
     }

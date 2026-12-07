@@ -250,3 +250,117 @@ window.StorageScene.mount(null);assert.equal(frames.size,0);
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_scaleout_capacity_and_three_node_topology():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required")
+    source = (STATIC / "virtual-storage.js").read_text()
+    components = source.split("  const reported =", 1)[1].split("  async function render()", 1)[0]
+    code = (
+        """
+const assert = require('node:assert/strict');
+const esc = s => String(s ?? '').replaceAll('<', '&lt;');
+const num = String, nodeName = String, isAdmin = () => true;
+const activeTab = 'overview', cacheControls = () => '';
+"""
+        + "const reported ="
+        + components
+        + """
+const data = {created:{spec:{name:'virtualstorage',size_gib:50,nodes:[{node:'one'},{node:'two'}]}},
+  nodes:[{name:'one'},{name:'two'},{name:'three'}], cache:[],
+  capacity:{replicas:2,raw_data_gib:400,usable_by_rf:{2:160,3:80},legacy_size_gib:50,
+    nodes:[{node:'one',raw_data_gib:100,usable_gib:80},{node:'two',raw_data_gib:100,usable_gib:80}]}};
+let html = storageCapacity(data,false);
+assert(html.includes('value="3"  disabled'));
+assert(html.includes('Legacy filesystem')); assert(html.includes('50 GiB'));
+assert(html.includes('160 GiB')); assert(html.includes('not free space'));
+assert.equal((topologyScene(data,null).match(/data-ring-index=/g)||[]).length,6);
+data.capacity.nodes.push({node:'three',raw_data_gib:200,usable_gib:180});
+html = storageCapacity(data,false);
+assert(!html.includes('value="3"  disabled'));
+assert(html.includes('80 GiB')); assert(html.includes('three'));
+assert.equal((topologyScene(data,null).match(/data-ring-index=/g)||[]).length,7);
+assert.equal(storageDataNodes(data).length,2); // gateway still has exactly two holders
+assert(storageCapacity(data,true).includes('id="vs-replicas" disabled'));
+data.capacity.replicas=3;
+assert(storageCapacity(data,false).includes('RF3'));
+assert(storageCapacity(data,false).includes('value="3" selected'));
+"""
+    )
+    result = subprocess.run(["node", "-e", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_add_node_wizard_requires_disk_selection_and_confirmation():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required")
+    source = (STATIC / "virtual-storage.js").read_text()
+    wizard = source.split("  const addDialog =", 1)[1].split("  const reported =", 1)[0]
+    code = (
+        r"""
+const assert = require('node:assert/strict');
+const els = new Map(), calls = [];
+const element = () => ({hidden:false,disabled:false,textContent:'',innerHTML:'',events:{},
+  addEventListener(k,f){this.events[k]=f;},querySelectorAll(){return [];},
+  showModal(){this.open=true;},close(){this.open=false;}});
+const $ = name => {if(!els.has(name))els.set(name,element());return els.get(name);};
+const latest = {created:{spec:{nodes:[{node:'one'},{node:'two'}]}},nodes:[
+  {name:'one',role:'compute',healthy:true},{name:'two',role:'compute',healthy:true},
+  {name:'three',role:'compute',healthy:true},{name:'offline',role:'compute',healthy:false}]};
+const inventory = {name:'three',fingerprint:'a'.repeat(64),disks:[
+  {path:'/dev/sda',selectable:true,contents:'',mounts:[],reclaim_pools:[],media:'hdd',size_gib:200,reasons:[]},
+  {path:'/dev/sdb',selectable:true,contents:'',mounts:[],reclaim_pools:[],media:'ssd',size_gib:30,reasons:[]},
+  {path:'/dev/sdc',selectable:true,contents:'xfs',mounts:[],reclaim_pools:[],media:'hdd',size_gib:200,reasons:[]}]};
+const esc = s=>String(s??''),num=String;
+const api = async () => ({nodes:[inventory]});
+const post = async (path,body)=>calls.push({path,body});
+const load=async()=>{},renderTasks=()=>{},render=async()=>{},toast=()=>{},fail=e=>{throw e;};
+$('#vs-add-form').elements={node:{value:'three'},confirm_wipe:{checked:false}};
+$('#vs-add-form').reportValidity=()=>true;
+"""
+        + "const addDialog ="
+        + wizard
+        + r"""
+(async()=>{
+  $('#vs-add-node').events.click();
+  assert($('#vs-add-dialog').open);
+  assert($('#vs-add-body').innerHTML.includes('value="three"'));
+  assert(!$('#vs-add-body').innerHTML.includes('value="one"'));
+  assert(!$('#vs-add-body').innerHTML.includes('value="offline"'));
+  const submit = () => $('#vs-add-form').events.submit({preventDefault(){}});
+  await submit();
+  assert.equal(addStep,1);
+  assert($('#vs-add-body').innerHTML.includes('Old signatures'));
+  assert(availableDisk(inventory.disks[2]));
+  await submit();
+  assert.equal(addStep,1); assert($('#vs-add-error').textContent.includes('at least one'));
+  $('#vs-add-body').querySelectorAll=()=>[
+    {dataset:{addDisk:'/dev/sda'},value:'data'},{dataset:{addDisk:'/dev/sdb'},value:'cache'}];
+  await submit(); assert.equal(addStep,2);
+  assert($('#vs-add-body').innerHTML.includes('writethrough'));
+  assert($('#vs-add-body').innerHTML.includes('type="checkbox"'));
+  $('#vs-add-form').reportValidity=()=>$('#vs-add-form').elements.confirm_wipe.checked;
+  await submit(); assert.equal(calls.length,0);
+  $('#vs-add-form').elements.confirm_wipe.checked=true;
+  await submit(); assert.equal(calls.length,1);
+  assert.equal(calls[0].path,'/virtual-storage/nodes');
+  assert.deepEqual(calls[0].body,{selection:{node:'three',fingerprint:'a'.repeat(64),data:['/dev/sda'],cache:['/dev/sdb']},confirm_wipe:true,wipe_confirm_text:''});
+  assert(!$('#vs-add-dialog').open);
+  $('#vs-add-node').events.click();
+  await submit();
+  $('#vs-add-body').querySelectorAll=()=>[{dataset:{addDisk:'/dev/sdc'},value:'data'}];
+  await submit();
+  assert($('#vs-add-body').innerHTML.includes('vs-wipe-warning'));
+  assert($('#vs-add-body').innerHTML.includes('/dev/sdc: xfs'));
+  assert($('#vs-add-body').innerHTML.includes('Rollback cannot restore'));
+  $('#vs-add-form').elements.wipe_confirm_text={value:'wrong'};
+  await submit(); assert.equal(calls.length,1);
+  $('#vs-add-form').elements.wipe_confirm_text.value='three';
+  await submit(); assert.equal(calls.length,2);
+  assert.equal(calls[1].body.wipe_confirm_text,'three');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    )
+    result = subprocess.run(["node", "-e", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

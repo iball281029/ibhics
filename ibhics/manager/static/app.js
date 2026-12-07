@@ -565,7 +565,9 @@ const loaders = {
       api(`/nodes/${enc(m.name)}/summary`).then((s) => [m.name, s]).catch(() => null)));
     state.summaries = Object.fromEntries(got.filter(Boolean));
   },
+  storageJobs: async () => { state.storageJobs = await api("/virtual-storage/jobs"); },
   settingsTasks: async () => {
+    await loaders.storageJobs();
     state.applicationJobs = (await api("/settings")).jobs || [];
     state.approvalJobs = state.me ? (await api("/approvals")).requests : [];
   },
@@ -584,6 +586,7 @@ const load = (...names) => Promise.all(names.map((n) => {
 // VM moves. Running ones show their current step and how far along they are.
 function allTasks() {
   const tasks = [
+    ...(state.storageJobs || []).map(j => ({kind:"Storage", title:j.kind === "add-storage-node" ? "Add storage node" : j.kind, id:`storage-${j.id}`, sub:j.payload?.node || "Virtual Storage", state:j.state === "interrupted" ? "failed" : j.state, step:j.step, created:j.created, finished:j.finished, error:j.error})),
     ...(state.applicationJobs || []).map(j => ({kind:"Application " + j.kind, title:j.id, id:j.id, sub:(j.nodes || []).join(" → "), state:j.state, step:j.detail, created:j.created, help:j.help, error:j.state === "failed" || j.state === "interrupted" ? j.detail : ""})),
     ...(state.approvalJobs || []).map(j => ({kind:"Approval", title:j.path, id:j.id, sub:`Requested by ${j.requester}${j.approver ? " · reviewed by " + j.approver : ""}`, state:j.state === "pending" ? "queued" : j.state === "executed" ? "done" : j.state, step:j.state === "pending" ? "รออนุมัติจาก admin อีกคน" : j.state, created:j.created})),
     ...state.imports.map((j) => ({

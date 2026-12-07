@@ -54,7 +54,6 @@ def _provision(driver, body, root, run, report):
     # All validation, including pool references, precedes the first mutation.
     current = inventory(driver, run=run)
     reviewed = review_node(body.selection, current, body.size_gib)
-    thin_mib, metadata_mib = thin_geometry([d["size_gib"] for d in reviewed["data"]])
     vg = "ibhv-" + body.name
     existing = command(["vgs", "--noheadings", "-o", "vg_name"]).split()
     if vg in existing:
@@ -97,10 +96,24 @@ def _provision(driver, body, root, run, report):
     for path in paths:
         command(["blockdev", "--rereadpt", path])
     command(["udevadm", "settle"])
+    command(["pvcreate", "-ff", "-y", *body.selection.data, *body.selection.cache])
+    command(["vgcreate", vg, *body.selection.data, *body.selection.cache])
+    create_thin(body, reviewed, command, report)
+    return {
+        "node": body.selection.node,
+        "volume_group": vg,
+        "thin_pool": "thin",
+        "provider": f"{vg}/thin",
+        "cache_mode": "writethrough" if body.selection.cache else None,
+    }
+
+
+def create_thin(body, reviewed, command, report):
+    """Shared LVM layout; cache never contributes data capacity."""
+    thin_mib, metadata_mib = thin_geometry([d["size_gib"] for d in reviewed["data"]])
+    vg = "ibhv-" + body.name
     data = list(body.selection.data)
     report(f"Creating thin storage on {body.selection.node}")
-    command(["pvcreate", "-ff", "-y", *data, *body.selection.cache])
-    command(["vgcreate", vg, *data, *body.selection.cache])
     cache = list(body.selection.cache)
     if cache:
         # Thin metadata is small and synchronously written: on the SSD it keeps HDD
@@ -157,10 +170,3 @@ def _provision(driver, body, root, run, report):
             ]
         )
     command(["vgcfgbackup", vg])
-    return {
-        "node": body.selection.node,
-        "volume_group": vg,
-        "thin_pool": "thin",
-        "provider": f"{vg}/thin",
-        "cache_mode": "writethrough" if body.selection.cache else None,
-    }

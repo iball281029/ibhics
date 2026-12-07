@@ -60,6 +60,12 @@ def parse_inventory(
         if any(d.get("type") == "mpath" for d in children):
             reasons.add("Multipath storage is not a local data disk")
         for d in children:
+            if str(d.get("parttype", "")).lower() in {
+                "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+                "21686148-6449-6e6f-744e-656564454649",
+                "0xef",
+            }:
+                reasons.add("OS boot partition")
             vg = lv_vg(d.get("name", ""))
             if d.get("type") == "lvm" and (OWN_VG.match(vg) or vg.startswith("ibhv-")):
                 reasons.add("System or existing ibHiCS LVM volume")
@@ -104,7 +110,13 @@ def parse_inventory(
                 "model": (disk.get("model") or "").strip(),
                 "serial": (disk.get("serial") or "").strip(),
                 "media": "hdd" if _rotational(disk) else "ssd",
-                "contents": _describe(disk),
+                "contents": _describe(disk)
+                + (
+                    "; labels: "
+                    + ", ".join(sorted({d["label"] for d in children if d.get("label")}))
+                    if any(d.get("label") for d in children)
+                    else ""
+                ),
                 "mounts": mounts,
                 "reclaim_pools": sorted(pool_names),
                 "required_disks": sorted(required),
@@ -136,7 +148,13 @@ def inventory(driver, run=subprocess.run) -> dict:
     conn = getattr(driver, "_conn", None)
     if conn is None:
         raise ValueError("Physical disk inventory requires the libvirt driver")
-    result = run(LSBLK, capture_output=True, text=True, check=True, timeout=15)
+    result = run(
+        [*LSBLK[:-1], LSBLK[-1] + ",LABEL,PARTTYPE"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
     pools = []
     for pool in conn.listAllStoragePools():
         root = ET.fromstring(pool.XMLDesc(0))
@@ -144,6 +162,15 @@ def inventory(driver, run=subprocess.run) -> dict:
         if target:
             pools.append({"name": pool.name(), "target": target, "type": root.get("type")})
     references = []
+    pool_devices = []
+    pool_vgs = {}
+    for pool in conn.listAllStoragePools():
+        root = ET.fromstring(pool.XMLDesc(0))
+        if root.get("type") == "logical" and root.findtext("source/name"):
+            pool_vgs[root.findtext("source/name")] = pool.name()
+        for device in root.findall("source/device"):
+            if device.get("path"):
+                pool_devices.append((os.path.realpath(device.get("path")), pool.name()))
     images: set[tuple[str, str]] = set()
     for dom in conn.listAllDomains():
         xmls = [dom.XMLDesc(2)]  # VIR_DOMAIN_XML_INACTIVE: configured disks too
@@ -203,9 +230,46 @@ def inventory(driver, run=subprocess.run) -> dict:
         check=True,
         timeout=15,
     )
-    result = parse_inventory(
-        json.loads(result.stdout), pools, references, json.loads(physical.stdout)
-    )
+    block = json.loads(result.stdout)
+    result = parse_inventory(block, pools, references, json.loads(physical.stdout))
+    for group in json.loads(physical.stdout).get("report", []):
+        for pv in group.get("pv", []):
+            vg = pv.get("vg_name", "").strip()
+            if vg in pool_vgs:
+                pool_devices.append((os.path.realpath(pv["pv_name"].strip()), pool_vgs[vg]))
+    by_path = {d["path"]: d for d in result["disks"]}
+    for top in block.get("blockdevices", []):
+        if top.get("path") not in by_path:
+            continue
+        paths = {os.path.realpath(d["path"]) for d in _walk(top)}
+        owners = sorted({owner for source, owner in pool_devices if source in paths})
+        if owners:
+            # Scale-out never reclaims libvirt pools. Legacy creation retains its
+            # existing explicit reclaim flow and does not use this extra field.
+            by_path[top["path"]]["referenced_pools"] = owners
+        found = []
+        for dev in _walk(top):
+            if dev.get("type") not in ("disk", "part"):
+                continue
+            probe = run(
+                ["wipefs", "--json", dev["path"]],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            for signature in json.loads(probe.stdout).get("signatures", []):
+                found.append(
+                    dev["path"]
+                    + ": "
+                    + str(signature.get("type", "unknown"))
+                    + (" label=" + str(signature["label"]) if signature.get("label") else "")
+                )
+        if found:
+            row = by_path[top["path"]]
+            row["contents"] = "; ".join(filter(None, [row["contents"], *found]))
+    snapshot = json.dumps(result["disks"], sort_keys=True, separators=(",", ":")).encode()
+    result["fingerprint"] = hashlib.sha256(snapshot).hexdigest()
     interfaces = run(
         ["ip", "-j", "-4", "address", "show"],
         capture_output=True,
