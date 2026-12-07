@@ -202,7 +202,6 @@ def test_leader_requires_shared_filesystem(tmp_path, monkeypatch, fstype, allowe
         lambda *args, **kw: SimpleNamespace(returncode=0, stdout=fstype),
     )
     leader = Leadership(tmp_path / "state", "node3", "172.16.12.101", require_shared=True)
-    assert leader.available is allowed
     assert leader.try_acquire() is allowed
     if not allowed:
         assert not leader.shared.exists()
@@ -212,12 +211,19 @@ def test_leader_requires_shared_filesystem(tmp_path, monkeypatch, fstype, allowe
         os.close(leader.fd)
 
 
-def test_active_steps_down_when_shared_mount_is_lost(tmp_path, monkeypatch):
+def test_active_keeps_running_through_a_slow_mount_check(tmp_path, monkeypatch):
+    # Live: an exportfs during a node join made findmnt slow on the active
+    # manager, which stepped down and lost the join. Only acquisition checks it.
     leader = Leadership(tmp_path, "node1", "172.16.12.104", require_shared=True)
+    monkeypatch.setattr(leader, "on_shared_mount", lambda: True)
+    assert leader.try_acquire()
     monkeypatch.setattr(leader, "on_shared_mount", lambda: False)
     stopped = []
     Replicator(leader, [], on_replaced=lambda: stopped.append(True)).step()
-    assert stopped == [True]
+    assert stopped == []
+    import os
+
+    os.close(leader.fd)
 
 
 def test_ha_requires_one_target_with_all_disk_pools(tmp_path):

@@ -326,3 +326,41 @@ def test_partial_failure_can_retry_without_second_put(tmp_path, monkeypatch, fai
     assert result["live_applied"] == "primary" and result["reloaded"] == ["secondary"]
     assert not any("error" in p for p in result["pending"])
     assert len(puts) == 1
+
+
+def test_client_acl_sends_cluster_token_for_members_without_their_own(monkeypatch, tmp_path):
+    # Live: the manager's own node has no per-member token, so the Secondary's
+    # agent rejected the empty one and the ACL was never reloaded there.
+    from types import SimpleNamespace
+
+    import ibhics.storage_cluster as sc
+
+    members = {
+        "node1": SimpleNamespace(
+            name="node1", address="http://192.0.2.1:8007", agent_token="t1", local=False
+        ),
+        "node2": SimpleNamespace(name="node2", address=None, agent_token="", local=True),
+        "node3": SimpleNamespace(
+            name="node3", address="http://192.0.2.3:8007", agent_token="", local=False
+        ),
+    }
+    cluster = SimpleNamespace(
+        member=lambda n: members[n], local_agent="http://192.0.2.2:8007", _token="cluster-secret"
+    )
+    sent = {}
+
+    def fake_remote(member, method, path, **kw):
+        sent.update(kw["json"])
+        return {"live_applied": "node1", "pending": []}
+
+    monkeypatch.setattr(sc, "remote", fake_remote)
+    controller = sc.StorageController(cluster, tmp_path)
+    state = {
+        "controller_node": "node1",
+        "created": {"spec": {"name": "vs", "nodes": [{"node": "node1"}, {"node": "node2"}]}},
+    }
+    controller._client_acl(members["node3"], state)
+    assert sent["nodes"] == [
+        {"name": "node1", "address": "http://192.0.2.1:8007", "token": "t1"},
+        {"name": "node2", "address": "http://192.0.2.2:8007", "token": "cluster-secret"},
+    ]

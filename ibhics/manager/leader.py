@@ -80,12 +80,6 @@ class Leadership:
     @property
     def available(self) -> bool:
         try:
-            if self.require_shared and not self.on_shared_mount():
-                logging.getLogger(__name__).warning(
-                    "Shared state %s is not on a verified shared mount; remaining standby",
-                    self.shared,
-                )
-                return False
             if not self.shared.is_dir() and self.shared.parent.is_dir():
                 self.shared.mkdir(mode=0o700)  # first use, on a mounted share
             return self.shared.is_dir() and os.access(self.shared, os.W_OK)
@@ -93,7 +87,13 @@ class Leadership:
             return False
 
     def try_acquire(self) -> bool:
-        if self.require_shared and not self.available:
+        # Verify the mount only when taking the lock. While active, a slow
+        # findmnt during an NFS hiccup must not make the manager step down.
+        if self.require_shared and not (self.on_shared_mount() and self.available):
+            logging.getLogger(__name__).warning(
+                "Shared state %s is not on a verified shared mount; remaining standby",
+                self.shared,
+            )
             return False
         if self.fd is not None:
             return True
@@ -228,9 +228,7 @@ class Replicator(threading.Thread):
 
     def step(self) -> None:
         if not self.leader.available:
-            if self.leader.require_shared:
-                self.on_replaced()
-            return
+            return  # shared storage away: keep running on local state
         if not self.leader.still_leader():
             self.on_replaced()
             return

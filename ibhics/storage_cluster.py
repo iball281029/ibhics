@@ -485,7 +485,9 @@ class StorageController:
                         {
                             "name": n.name,
                             "address": n.address or self.cluster.local_agent,
-                            "token": n.agent_token,
+                            # A member without its own token uses the cluster token,
+                            # exactly like its agent client does.
+                            "token": n.agent_token or getattr(self.cluster, "_token", ""),
                         }
                         for n in nodes
                     ],
