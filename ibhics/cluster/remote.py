@@ -134,7 +134,12 @@ class RemoteDriver(HypervisorDriver):
         return info_from_json(self._ok(self._client.request("GET", f"/vms/{uuid}"), uuid).json())
 
     def create_vm(self, spec: VMSpec) -> VMInfo:
-        resp = self._client.request("POST", "/vms", json=spec_to_json(spec))
+        resp = self._client.request(
+            "POST",
+            "/vms",
+            json=spec_to_json(spec),
+            **({"timeout": None} if spec.distributed_disks else {}),
+        )
         if resp.status_code == 409:
             raise VMExists(resp.json().get("detail", "VM already exists"))
         if resp.status_code == 422:
@@ -149,7 +154,13 @@ class RemoteDriver(HypervisorDriver):
         return info_from_json(self._ok(resp, uuid).json())
 
     def update_vm(self, uuid: str, edit: VMEdit) -> VMInfo:
-        resp = self._client.request("PATCH", f"/vms/{uuid}", json=edit_to_json(edit))
+        distributed = any(d.distributed for d in edit.disks or [])
+        resp = self._client.request(
+            "PATCH",
+            f"/vms/{uuid}",
+            json=edit_to_json(edit),
+            **({"timeout": None} if distributed else {}),
+        )
         return info_from_json(self._ok(resp, uuid).json())
 
     def start_vm(self, uuid: str) -> VMInfo:

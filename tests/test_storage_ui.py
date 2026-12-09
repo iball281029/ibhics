@@ -270,11 +270,16 @@ const activeTab = 'overview', cacheControls = () => '';
 const data = {created:{spec:{name:'virtualstorage',size_gib:50,nodes:[{node:'one'},{node:'two'}]}},
   nodes:[{name:'one'},{name:'two'},{name:'three'}], cache:[],
   capacity:{replicas:2,raw_data_gib:400,usable_by_rf:{2:160,3:80},legacy_size_gib:50,
+    combined_capacity_gib:160,used_gib:30,available_gib:130,
     nodes:[{node:'one',raw_data_gib:100,usable_gib:80},{node:'two',raw_data_gib:100,usable_gib:80}]}};
 let html = storageCapacity(data,false);
 assert(html.includes('value="3"  disabled'));
-assert(html.includes('Legacy filesystem')); assert(html.includes('50 GiB'));
-assert(html.includes('160 GiB')); assert(html.includes('not free space'));
+assert(!html.includes('Legacy filesystem')); assert(html.includes('30 GiB'));
+assert(html.includes('160 GiB')); assert(html.includes('130 GiB'));
+assert(html.includes('One shared pool'));
+data.capacity.combined_capacity_gib = null;
+assert(storageCapacity(data,false).includes('Unknown'));
+data.capacity.combined_capacity_gib = 160;
 assert.equal((topologyScene(data,null).match(/data-ring-index=/g)||[]).length,6);
 data.capacity.nodes.push({node:'three',raw_data_gib:200,usable_gib:180});
 html = storageCapacity(data,false);

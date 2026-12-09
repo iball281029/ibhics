@@ -1,103 +1,114 @@
-# Distributed VM disks (vstore3.81, experimental)
+# Distributed VM disks (vstore3.85, review pending)
 
-This change is for review and isolated laboratory testing. It does not migrate
-existing NFS VMs. The new-VM checkbox is off by default. No deployment, real-node
-validation or production approval is implied by the mocked tests.
+This branch presents one Virtual Storage pool across storage nodes. It does not
+migrate existing VMs, change the gateway resource, change physical disk onboarding
+or alter NFS exports. Completion of local tests is not deployment approval.
 
-## Configuration and selection
+## Automatic discovery and authenticated commands
 
-Each participating compute (including the manager) needs an operator-provisioned
-`/etc/ibhics/distributed-disks.json`, for example:
+An operator-created distributed-disks.json is no longer required. On the controller,
+the provider reads virtual-storage-runtime/created.json and scaleout.json. On other
+computes it reads the existing cluster.json membership and obtains the controller's
+created/scaleout view through authenticated GET /virtual-storage/manager-status.
+The node must belong to the original data nodes or the satellite catalog. Command
+line node names and the manager state-file option are honored. This relies on the
+existing membership replication; stale or unavailable membership fails closed.
 
-```json
-{
-  "controller": "http://linstor-controller:3370",
-  "cluster_id": "1b3a67a4-6670-43ea-9292-e88f2f8cffdd",
-  "node": "registered-satellite-name"
-}
-```
+Cluster ownership uses spec.cluster_id when present, otherwise a deterministic
+UUIDv5 of the immutable creation specification. All nodes therefore derive the
+same identity without choosing an operator UUID. Do not edit the creation spec
+or change this derivation after allocating disks. A pre-existing optional
+/etc/ibhics/distributed-disks.json is still read first; arbitrary old ownership
+UUIDs are not automatically adopted by the controller proxy. Review such files
+and existing resource ownership before upgrading a phase-2 test installation.
+Only loopback LINSTOR controller URLs are accepted.
 
-Use one unique UUID per LINSTOR controller cluster, identically configured on all
-its computes. This identity is stored in resource ownership properties and domain
-metadata; it is not automatically discovered from the controller DB. Changing the
-UUID makes existing disks inaccessible through this provider. Controller
-connectivity/authentication and satellite registration must already be configured.
-The provider requires local `linstor`, `drbdsetup` and `udevadm` tools. This change
-does not install or configure those prerequisites on running nodes.
+Only the controller executes LINSTOR CLI commands, against 127.0.0.1:3370.
+Other nodes send structured args and a machine-readable flag through the existing
+X-Ibhics-Token authenticated agent API, POST /virtual-storage/linstor. No shell is
+used. The endpoint requires local creation state, checks exact command shapes,
+ibvm-<32 lowercase hex> IDs, fixed RF2/RF3 groups and storage pool, known storage
+nodes, owner UUID and allowed policy values. It rejects gateway resource names,
+node/storage-pool mutations, arbitrary properties, arbitrary options, and extra
+arguments. Existing disk mutations also verify ownership. It does not expose
+LINSTOR REST on the LAN or install the LINSTOR CLI on satellites.
 
-Create a VM with `distributed_disks: true` or select **Distributed disks for new
-VMs** in the wizard. Only its `virtualstorage` disks select LINSTOR. Other pools
-keep their existing provider. The manager overrides the request RF with
-`virtual-storage-runtime/scaleout.json`'s `replicas` (default 2). Calling an agent
-directly is a trusted internal operation and must supply that RF explicitly.
+Diskless attachment is requested through the controller too; udevadm settle and
+drbdsetup status run locally on the compute hosting the VM. CLI completion does
+not replace device readiness or quorum checks. The controller and each compute
+must already have the existing LINSTOR/DRBD software appropriate to their roles.
 
-The provider creates `ibhics-vmdisks-rf2` / `ibhics-vmdisks-rf3` placement groups
-with pool `ibhv-virtualstorage`, avoiding races between different default RFs.
-Existing groups must have matching ownership, storage pool and place count.
-Each disk gets an immutable `ibvm-<uuid>` resource ID, raw block XML source
-`/dev/drbd/by-res/<id>/0`, serial, and cluster/resource metadata. A compute with no
-replica gets a diskless resource. A libvirt storage volume is never created for
-these disks. Renaming a VM preserves its disk ID.
+## Selection and lifecycle
 
-## Safety and lifecycle
+When the catalog has a satellite, omitted distributed_disks defaults to true for
+new VMs. The wizard checks Use shared pool automatically. Explicit false retains
+file disks. Only disks selecting virtualstorage use the distributed provider;
+other pools retain their existing behavior. The manager uses the controller's
+catalog RF (default RF2), including when the manager runs on another node.
 
-Resource policy is explicit: protocol C, auto-promote yes, majority quorum,
-on-no-quorum and on-no-data-accessible io-error, auto quorum io-error with an
-automatic diskless tiebreaker, and single-primary by default. QEMU's existing
-stop-on-disk-error policy remains in effect. Start/resume requires verified local
-quorum, accessible UpToDate data, matching cluster ownership and no visible peer
-primary. HA uses the same start guard after preparing the destination's device.
-Unknown or unsafe status blocks restart rather than forcing promotion. RF2 needs
-an eligible, reachable tiebreaker to remain available after one replica fails.
+New disks added to an existing VM follow the same rule. Disk edit requests can
+use distributed: false to keep a file disk. The choice and catalog RF survive
+agent transport. Existing disks keep their identities and sources. Uncertain VM
+edits retain newly allocated distributed resources and report their IDs for
+inspection rather than deleting potentially referenced storage.
 
-Migration prepares destination devices before invoking libvirt and treats the
-cluster/resource disk identity as shared. The source temporarily enables
-allow-two-primaries in a context manager and restores `no` on success, failure or
-cancellation. Cleanup failure is surfaced explicitly and subsequent guarded starts
-are blocked. After an ambiguous migration failure, inspect both domains and DRBD
-roles before retrying. An abrupt manager/agent crash during the dual-primary
-window still requires operator reconciliation; there is no durable migration
-journal or controller HA in this phase. Do not enable this feature for production
-until that failure mode and the laboratory cases below have been reviewed.
+Each disk uses an ibvm-<uuid> resource in an immutable ibhics-vmdisks-rf2 or rf3
+group, with block source /dev/drbd/by-res/<id>/0 and ownership metadata. Resource
+policy remains protocol C, majority quorum, io-error on lost quorum/data access,
+auto-promote, an automatic diskless tiebreaker, and single-primary by default.
+HA destination preparation and migration use the same provider on any data node.
+A restart requires local quorum, accessible UpToDate data and no visible peer
+Primary. Migration temporarily permits dual-primary and restores single-primary
+on success or failure. An abrupt crash during this window still needs operator
+reconciliation; this branch does not provide a durable migration journal.
 
-Resize grows the LINSTOR volume definition before notifying a running QEMU.
-Shrink is rejected. Delete requires verified unused state on every resource
-attachment; unknown/disconnected state fails closed. Detach removes only an unused
-local diskless attachment, never a diskful replica. Successful migration retains
-the source's unused diskless attachment; cleanup is conservative and explicit.
-A failed or timed-out create reports its resource ID and retains uncertain
-controller state for inspection. Inventory owned `ibvm-*` definitions before
-retrying; this phase does not automatically reconcile orphan resources.
+Import/P2V/V2V remain on their existing file paths. Conversion, sparse output,
+cleanup and cancellation have not been validated for raw DRBD targets. Backups,
+snapshots, cloning, moves and restore into distributed disks remain unsupported.
+These limitations must be reviewed before making the new default a release.
 
-Snapshots, backups, cloning, disk moves and restoring into distributed disks are
-blocked with **not supported yet**. Adding disks to an existing distributed VM is
-also deferred. Existing legacy snapshots/backups and NFS disk creation retain
-their original paths.
+## One capacity figure
 
-## Capacity
+Logical total is storage_scaleout.capacity(provider thin totals after each
+provider's replication reserve, selected RF). Each node is counted once; the
+provider list must match the data-node catalog. NFS filesystem size and allocated
+VM disk sizes are never added to this total. For three equal ~6.55 TiB thin pools
+at RF2, the displayed total is approximately 9.8 TiB after reserves.
 
-`virtualstorage` remains one datastore. The manager adds distributed logical
-allocated size plus placement-bounded free capacity to the measured legacy pool.
-LINSTOR free provider capacity already excludes legacy allocated extents, so the
-legacy gateway is not counted twice. Replicated mount capacities are grouped once.
-The selected RF comes from the catalog; changing RF affects new allocations and
-the free-capacity estimate, not existing replica counts. Raw/theoretical phase-1
-bounds remain separate from actual distributed allocatable space. If controller
-telemetry/configuration is unavailable, no additional free capacity is advertised.
-Thin-pool metadata exhaustion, backend overcommit and placement fragmentation
-still require laboratory validation and monitoring.
+Used is one active NFS mount's measured allocation plus the logical allocated
+sizes of owned distributed volumes. It is allocation accounting, not guest-used
+filesystem telemetry. Available is max(0, total - used). Shared mount rows are
+grouped once. Missing controller/provider/usage telemetry produces null / Unknown,
+not an assumed zero or the old gateway capacity. Without scale-out or an explicit
+distributed configuration the original pool path and filesystem figures remain.
+RF changes govern new disks; existing resources are not re-replicated. Mixed RF,
+fragmentation and thin metadata utilization still need real-node validation;
+reported logical free space is not a guarantee that every individual placement
+will fit. Controller command failures continue to block allocations safely.
 
-## Required laboratory review before enabling beyond test VMs
+## Laboratory smoke test for the reviewer (not executed by this worker)
 
-- Verify installed LINSTOR CLI JSON keys, command syntax, ownership properties and
-  generated DRBD configuration; mocked subprocess tests do not validate binaries.
-- RF2/RF3 placement, compute-only diskless attach, resize and safe deletion.
-- Running/stopped migration, cancellation, destination refusal, timeout and crash
-  during dual-primary; inspect both roles and actual guest writes afterward.
-- Loss of each replica, witness and controller; network partition, suspended/paused
-  I/O, stale replicas and recovery. Confirm no simultaneous writable primaries.
-- Compare NFS + distributed accounting against real thin-pool free extents for
-  mixed RF2/RF3 allocations. Confirm legacy VM create/backup/migration unchanged.
+1. Record the eight existing VMs, their disk sources, running states, NFS exports,
+   gateway resource and current thin telemetry. Verify the controller REST listener
+   remains on loopback and every compute has current cluster membership.
+2. Open Virtual Storage on the active manager (.103). Check one total near 9.8 TiB,
+   used = measured NFS usage + allocated ibvm volumes, and identical figures in
+   Storage and the VM pool chooser. Check node3 has a virtualstorage pool choice
+   through the existing storage-client attachment path.
+3. Create a small disposable test VM selecting virtualstorage and leaving the
+   shared-pool checkbox selected, on each of Node1, Node2 and Node3. Inspect XML
+   block source/ownership, RF2 replicas, device readiness and guest write/read.
+   Confirm satellites do not execute linstor and requests use controller agent auth.
+4. Add a small disk to the disposable VM, confirm RF and ownership, restart it,
+   then migrate it across all three computes while checking guest writes and
+   restoration of single-primary policy. Exercise HA only in an isolated test
+   after reviewing quorum/fencing, never by disrupting the eight running VMs.
+5. Create a separate disposable VM with the checkbox cleared and confirm its disk
+   stays in the existing NFS filesystem. Confirm existing VM XML is unchanged.
+6. Test unauthorized/unsupported proxy calls are rejected; simulate controller
+   unavailability in isolation and confirm unknown capacity and blocked allocation.
+   Verify membership refresh after scale-out increases total without double counts.
+7. Review controller failure/recovery, RF3, mixed RF, partition/stale replica,
+   cleanup after timeout and interrupted dual-primary separately before release.
 
-The test command log and results for this worktree are recorded in
-`storage-scaleout-phase2-report.md` after validation finishes.
+No lab commands, deploy, commit, push or data deletion were performed for this work.

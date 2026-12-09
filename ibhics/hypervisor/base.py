@@ -449,6 +449,8 @@ class DiskEdit:
     size_gb: int
     index: int | None = None
     pool: str = "default"
+    distributed: bool = False
+    distributed_rf: int = 2
 
 
 @dataclass

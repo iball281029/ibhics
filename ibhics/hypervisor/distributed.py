@@ -1,9 +1,4 @@
-"""Opt-in LINSTOR VM disks. No commands run unless a distributed disk is selected.
-
-Each compute needs /etc/ibhics/distributed-disks.json with controller (LINSTOR
-URL), cluster_id (operator-assigned UUID, identical on all nodes) and node (the
-registered satellite name). This is separate from the legacy NFS resource.
-"""
+"""LINSTOR VM disks, discovered automatically through authenticated compute agents."""
 
 from __future__ import annotations
 
@@ -75,7 +70,11 @@ def disks_from_xml(definition):
 class Provider:
     def __init__(self, config=None, run=None):
         try:
-            self.config = json.loads(CONFIG.read_text()) if config is None else config
+            if config is None:
+                from ..storage_distributed import discover_config
+
+                config = json.loads(CONFIG.read_text()) if CONFIG.exists() else discover_config()
+            self.config = config
         except (OSError, ValueError) as exc:
             raise InvalidState("Distributed disks are not configured on this compute") from exc
         self.run = subprocess.run if run is None else run
@@ -83,10 +82,31 @@ class Provider:
         self.node = self.config["node"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}", self.node):
             raise InvalidState("Invalid LINSTOR satellite name")
-        if not re.fullmatch(r"https?://[a-zA-Z0-9.:[\]-]+(?::[0-9]+)?", self.config["controller"]):
-            raise InvalidState("Configure an explicit LINSTOR controller URL")
+        if self.config["controller"] not in (
+            "http://127.0.0.1:3370",
+            "http://localhost:3370",
+            "http://[::1]:3370",
+        ):
+            raise InvalidState("LINSTOR REST must stay on loopback; use the authenticated agent")
 
     def command(self, *args, machine=False):
+        if self.config.get("agent"):
+            from ..cluster.remote import AgentClient
+
+            client = AgentClient(self.config["agent"], self.config["token"], timeout=190)
+            try:
+                response = client.request(
+                    "POST",
+                    "/virtual-storage/linstor",
+                    json={"args": list(args), "machine": machine},
+                )
+                if response.status_code != 200:
+                    raise InvalidState(
+                        f"LINSTOR controller refused command: {response.text[-2000:]}"
+                    )
+                return response.json()["result"]
+            finally:
+                client._http.close()
         cmd = ["linstor", "--controllers", self.config["controller"]]
         if machine:
             cmd += ["--machine-readable"]
@@ -209,11 +229,10 @@ class Provider:
             raise InvalidState("No accessible UpToDate replica; restart blocked")
 
     def capacity(self, rf):
-        """Additional allocatable logical GiB, excluding legacy reserved extents.
+        """Logical thin-pool total after reserves and distinct-node replication."""
+        import math
 
-        LINSTOR's free_capacity already excludes the legacy gateway resource. Use
-        distinct nodes and free space, never add modeled raw legacy bytes again.
-        """
+        from ..storage_create import replication_reserve_mib
         from ..storage_scaleout import capacity
 
         rows = self.command("storage-pool", "list", machine=True)
@@ -221,13 +240,21 @@ class Provider:
         for row in rows:
             if row.get("storage_pool_name") != POOL:
                 continue
-            free = row.get("free_capacity")
-            if not isinstance(free, (int, float)) or free < 0:
-                raise InvalidState("LINSTOR free capacity is unknown")
+            total = row.get("total_capacity")
+            if (
+                isinstance(total, bool)
+                or not isinstance(total, (int, float))
+                or not math.isfinite(total)
+                or total < 0
+            ):
+                raise InvalidState("LINSTOR total capacity is unknown")
             if row["node_name"] in nodes:
                 raise InvalidState("Duplicate LINSTOR storage provider")
-            nodes[row["node_name"]] = free / 1024**2
-        available = capacity(list(nodes.values()), rf)
+            thin_mib = total / 1024
+            nodes[row["node_name"]] = max(0, thin_mib - replication_reserve_mib(thin_mib)) / 1024
+        if self.config.get("nodes") and set(nodes) != set(self.config["nodes"]):
+            raise InvalidState("LINSTOR storage provider telemetry is incomplete")
+        total = capacity(list(nodes.values()), rf)
         allocated = 0
         for row in self.command("resource-definition", "list", machine=True):
             if row.get("props", {}).get(OWNER) != self.cluster_id:
@@ -236,9 +263,9 @@ class Provider:
             volumes = self.command("volume-definition", "list", row["name"], machine=True)
             allocated += sum(v["size_kib"] for v in volumes) / 1024**2
         return {
-            "available_gib": available,
+            "available_gib": max(0, total - allocated),
             "allocated_gib": allocated,
-            "capacity_gib": available + allocated,
+            "capacity_gib": total,
             "replicas": rf,
         }
 

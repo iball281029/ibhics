@@ -311,6 +311,8 @@ class DiskEditIn(BaseModel):
     size_gb: int = Field(ge=1)
     index: int | None = Field(default=None, ge=0, description="existing disk; empty = new")
     pool: str = "default"
+    distributed: bool | None = None
+    distributed_rf: Literal[2, 3] = 2
 
 
 class NicEditIn(BaseModel):
@@ -355,7 +357,9 @@ class VMEditIn(BaseModel):
     def to_edit(self) -> VMEdit:
         data = self.model_dump()
         if self.disks is not None:
-            data["disks"] = [DiskEdit(**d) for d in data["disks"]]
+            data["disks"] = [
+                DiskEdit(**{**d, "distributed": bool(d["distributed"])}) for d in data["disks"]
+            ]
         if self.nics is not None:
             data["nics"] = [NicEdit(**n) for n in data["nics"]]
         return VMEdit(**data)
@@ -682,9 +686,9 @@ class NodePoolOut(BaseModel):
     display_name: str = ""
     type: PoolType
     active: bool
-    capacity_gb: float
-    allocation_gb: float
-    available_gb: float
+    capacity_gb: float | None
+    allocation_gb: float | None
+    available_gb: float | None
     source: str
     hybrid: bool = False
     cache: dict | None = None
@@ -704,9 +708,9 @@ class StorageAttachmentOut(BaseModel):
     node: str
     pool: str
     active: bool
-    capacity_gb: float
-    allocation_gb: float
-    available_gb: float
+    capacity_gb: float | None
+    allocation_gb: float | None
+    available_gb: float | None
 
 
 class ClusterStorageOut(BaseModel):
@@ -717,9 +721,9 @@ class ClusterStorageOut(BaseModel):
     source: str
     display_name: str
     active: bool
-    capacity_gb: float
-    allocation_gb: float
-    available_gb: float
+    capacity_gb: float | None
+    allocation_gb: float | None
+    available_gb: float | None
     hybrid: bool
     attachments: list[StorageAttachmentOut]
 

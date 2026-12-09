@@ -264,6 +264,7 @@ def manager(empty, tmp_path, monkeypatch):
     second = SimpleNamespace(name="node2", local=False)
     cluster = SimpleNamespace(
         require_quorum=lambda: None,
+        compute_members=lambda: [],
         is_healthy=lambda _: True,
         member=lambda n: {"node1": owner, "node2": second, "node3": member}[n],
     )
@@ -771,7 +772,9 @@ def test_manager_checks_and_forwards_old_data_confirmation(manager, empty, monke
 @pytest.mark.parametrize("unavailable", [False, True])
 def test_old_created_capacity_uses_agents_and_retains_all_nodes(tmp_path, monkeypatch, unavailable):
     members = {n: SimpleNamespace(name=n, local=n == "two") for n in ("one", "two", "three")}
-    cluster = SimpleNamespace(member=members.__getitem__, is_healthy=lambda _: True)
+    cluster = SimpleNamespace(
+        member=members.__getitem__, is_healthy=lambda _: True, compute_members=lambda: []
+    )
     controller = StorageController(cluster, tmp_path)
     created = {
         "spec": {

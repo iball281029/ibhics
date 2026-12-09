@@ -463,20 +463,20 @@ window.VirtualStorageUI = (() => {
   function storageCapacity(data, running) {
     const c = data.capacity;
     if (!c) return "";
-    const value = n => Number.isFinite(n) ? `${num(n)} GiB` : "Not reported";
+    const value = n => Number.isFinite(n) ? `${num(n)} GiB` : "Unknown";
     const count = new Set([...(data.created?.spec?.nodes || []).map(n => n.node), ...c.nodes.map(n => n.node)]).size;
-    return `<div class="vs-overview">${metric("Raw data capacity", value(c.raw_data_gib))}${metric(`Usable placement capacity · RF${c.replicas}`, value(c.usable_by_rf[String(c.replicas)]))}${metric("Legacy filesystem", value(c.legacy_size_gib))}${metric(`Combined virtualstorage · RF${c.replicas}`, value(c.combined_capacity_gib))}${metric("Distributed allocatable", value(c.distributed?.available_gib))}</div>
-      <p class="hint">Usable placement capacity includes all data providers after local reserves and replication. It is a total placement bound, not free space or an enlarged filesystem. The legacy gateway stays RF2 at ${value(c.legacy_size_gib)}. Individual disk placement depends on node free space; SSD cache adds no capacity.</p>
+    return `<div class="vs-overview">${metric(`Virtual Storage · RF${c.replicas}`, value(c.combined_capacity_gib))}${metric("Used", value(c.used_gib))}${metric("Available", value(c.available_gib))}</div>
+      <p class="hint">One shared pool across storage nodes, after reserves and replication. Usage includes existing data and allocated VM disks. SSD cache adds no capacity.</p>
       <div class="table-wrap"><table><thead><tr><th>Storage node</th><th>Raw data</th><th>Provider usable</th></tr></thead><tbody>${c.nodes.map(n => `<tr><td>${esc(nodeName(n.node))}</td><td>${value(n.raw_data_gib)}</td><td>${value(n.usable_gib)}</td></tr>`).join("")}</tbody></table></div>
       <p>RF2: ${value(c.usable_by_rf["2"])} · RF3: ${count >= 3 ? value(c.usable_by_rf["3"]) : "Requires 3 storage nodes"}</p>
       ${isAdmin() ? `<label>Replication factor<select id="vs-replicas" ${running ? "disabled" : ""}><option value="2" ${c.replicas === 2 ? "selected" : ""}>RF2</option><option value="3" ${c.replicas === 3 ? "selected" : ""} ${count < 3 ? "disabled" : ""}>RF3</option></select></label>` : ""}`;
   }
   function workspace(data, pool, running, prepared) {
     const spec = data.created?.spec, status = data.resource?.status;
-    const summary = `<div class="vs-overview">${metric("Virtual Storage", reported(pool?.display_name || spec?.name))}${metric("Storage VIP", reported(spec?.virtual_ip))}${metric("Active node", reported(status?.primary ? nodeName(status.primary) : null))}${metric("Usable capacity", spec ? `${esc(spec.size_gib.toLocaleString())} GiB` : "Not reported")}</div>`;
+    const summary = `<div class="vs-overview">${metric("Virtual Storage", reported(pool?.display_name || spec?.name))}${metric("Storage VIP", reported(spec?.virtual_ip))}${metric("Active node", reported(status?.primary ? nodeName(status.primary) : null))}${metric("Usable capacity", Number.isFinite(pool?.capacity_gb) ? `${num(pool.capacity_gb)} GiB` : "Not reported")}</div>`;
     const usedPercent = pool?.capacity_gb > 0 && Number.isFinite(pool.allocation_gb)
       ? pool.allocation_gb / pool.capacity_gb * 100 : null;
-    const capacity = `<div class="vs-capacity-layout"><article class="vs-replica">${gauge(usedPercent, "Filesystem used")}</article><div class="vs-overview">${metric("Used", pool?.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : null)}${metric("Available", pool?.available_gb != null ? `${num(pool.available_gb)} GB` : null)}${metric("Total capacity", pool?.capacity_gb != null ? `${num(pool.capacity_gb)} GB` : null)}</div></div><p class="hint">Usage is the exported filesystem capacity. Thin pool utilization and growth history are not reported by the current API.</p>`;
+    const capacity = `<div class="vs-capacity-layout"><article class="vs-replica">${gauge(usedPercent, "Pool used")}</article><div class="vs-overview">${metric("Used", pool?.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : null)}${metric("Available", pool?.available_gb != null ? `${num(pool.available_gb)} GB` : null)}${metric("Total capacity", pool?.capacity_gb != null ? `${num(pool.capacity_gb)} GB` : null)}</div></div><p class="hint">Usage includes existing data and allocated VM disks.</p>`;
     const panels = {
       overview: `${topologyScene(data, pool)}${summary}${storageCapacity(data, running)}${pool ? `<div class="vs-overview">${metric("Used", pool.allocation_gb != null ? `${num(pool.allocation_gb)} GB` : "Not reported")}${metric("Available", pool.available_gb != null ? `${num(pool.available_gb)} GB` : "Not reported")}${metric("Shared by", pool.members.map((m) => esc(nodeName(m.node))).join(", "))}</div>` : ""}${!spec ? `<p class="hint">${prepared ? "Choose the disks on both nodes, review what will be erased, then create your shared storage." : "Prepare the storage components first, then select the data disks and optional SSD cache yourself."}</p>` : ""}`,
       mirror: replication(data),

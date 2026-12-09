@@ -98,6 +98,8 @@ def main() -> None:
     parser.add_argument("--tls-key", default=os.environ.get("IBHICS_TLS_KEY"))
     parser.add_argument("--heartbeat", type=float, default=5.0, help="seconds between checks")
     args = parser.parse_args()
+    os.environ["IBHICS_NODE_NAME"] = args.node_name
+    os.environ["IBHICS_STATE_FILE"] = str(args.state_file)
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key go together")
 
