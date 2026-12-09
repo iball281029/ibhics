@@ -537,3 +537,39 @@ def test_data_pv_lost_during_splitcache_never_reaches_forced_vgreduce():
     assert not row["bypassed"]
     assert row["last_action"]["action"] == "bypass_failed"
     assert not any(c[0] == "vgreduce" for c in machine.calls)
+
+
+@pytest.mark.parametrize("assigned,probe_fails", [(False, False), (True, False), (False, True)])
+def test_satellite_cache_without_resources_has_real_health(assigned, probe_fails):
+    machine = Machine("ibhv")
+
+    def run(args):
+        if args[:2] == ["drbdadm", "status"]:
+            if probe_fails:
+                raise RuntimeError("DRBD probe failed")
+            return ""
+        if assigned and args[0] == "lvs":
+            return report(
+                "lv",
+                machine.lvs()
+                + [
+                    {
+                        "lv_name": "volume_00000",
+                        "vg_name": machine.vg,
+                        "segtype": "thin",
+                    }
+                ],
+            )
+        return machine(args)
+
+    snapshot = cache_guard.CacheGuard(run, None, clock=lambda: 123).run_once()
+    row = snapshot["caches"][0]
+    assert snapshot["checked_at"] == 123 and snapshot["error"] is None
+    assert row["state"] == "ok" and row["kind"] == "virtual"
+    assert bool(row["probe_errors"]) == (assigned or probe_fails)
+    if not assigned and not probe_fails:
+        assert row["drbd"]["disk"] == "Unassigned"
+        assert row["drbd"]["peer_up_to_date"] is False
+        assert any(c[0] == "smartctl" for c in machine.calls)
+        assert any(c[0] == "dmsetup" for c in machine.calls)
+    assert not machine.mutations

@@ -475,6 +475,12 @@ def create_agent_app(
 
             return inventory(driver)
 
+        @api.get("/virtual-storage/capacity/{pool}")
+        def storage_capacity(pool: str) -> dict:
+            from ..storage_capacity import node_capacity
+
+            return node_capacity(pool)
+
         @api.get("/virtual-storage/cache/{pool}")
         def storage_cache(pool: str) -> dict:
             return cache_status(pool)

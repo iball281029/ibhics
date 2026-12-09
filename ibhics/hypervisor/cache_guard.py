@@ -92,7 +92,7 @@ def require_writeback_redundancy(run, paths):
         raise ValueError(WRITEBACK_ERROR)
 
 
-def drbd_state(run, resource):
+def drbd_state(run, resource, *, allow_unassigned=False):
     """Resolve generated LINSTOR names by their lower LV, never by a guessed name."""
     text = run(["drbdadm", "status"])
     headers = list(re.finditer(r"^([A-Za-z0-9_.+-]+)\s+role:", text, re.M))
@@ -117,6 +117,8 @@ def drbd_state(run, resource):
         )
         matches.append({"resource": name, "disk": disk, "peer_up_to_date": peer})
     if not matches:
+        if allow_unassigned:
+            return {"disk": "Unassigned", "peer_up_to_date": False, "resources": []}
         raise RuntimeError("No DRBD resource mapped to " + vg + "; peer safety is unknown")
     disk = next(
         (m["disk"] for m in matches if m["disk"] in ("Diskless", "Failed")), matches[0]["disk"]
@@ -372,7 +374,13 @@ class CacheGuard:
             if failed:
                 result["message"] = remedy
             try:
-                result["drbd"] = drbd_state(self.run, vg[5:])
+                result["drbd"] = drbd_state(
+                    self.run,
+                    vg[5:],
+                    # A newly added satellite can have a cached provider without
+                    # any thin volumes yet. Failed probes still propagate.
+                    allow_unassigned=not any(r.get("segtype") == "thin" for r in vgrows),
+                )
                 if result["drbd"]["disk"] in ("Diskless", "Failed"):
                     result["state"] = "failed"
                     result["message"] = remedy + (
