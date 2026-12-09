@@ -58,6 +58,7 @@ from ..manager.schemas import (
 )
 from ..storage_acl import ACLUpdateIn, GatewayACLIn, node_acl
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
+from ..storage_manager_agent import ManagerAddNodeIn, ManagerRFIn, manager_job
 from ..storage_node import NodeProvisionIn, provision
 from ..storage_scaleout import SatelliteIn, satellite_disks
 
@@ -325,6 +326,26 @@ def create_agent_app(
             finally:
                 for node in nodes:
                     node.client._http.close()
+
+        @api.post("/virtual-storage/manager-add-node", status_code=status.HTTP_202_ACCEPTED)
+        def storage_manager_add_node(body: ManagerAddNodeIn) -> dict:
+            return manager_job(
+                body,
+                name=name,
+                driver=driver,
+                token=token,
+                root=storage_root.with_name("virtual-storage-runtime"),
+            )
+
+        @api.put("/virtual-storage/manager-replication", status_code=status.HTTP_202_ACCEPTED)
+        def storage_manager_replication(body: ManagerRFIn) -> dict:
+            return manager_job(
+                body,
+                name=name,
+                driver=driver,
+                token=token,
+                root=storage_root.with_name("virtual-storage-runtime"),
+            )
 
         @api.get("/virtual-storage/manager-status")
         def storage_manager_status() -> dict:
