@@ -82,15 +82,26 @@ class StorageOnboarding:
             raise ValueError("Select RF2 or RF3")
         self.cluster.require_quorum()
 
+        runtime = self.status()
+        created = runtime["created"]
+        owner = self.cluster.member(runtime.get("controller_node")) if created else None
+        if owner and not owner.local:
+            state = runtime.get("scaleout", self._catalog())
+            names = {n["node"] for n in created["spec"]["nodes"]} | set(state["nodes"])
+            if len(names) < replicas:
+                raise ValueError("RF3 requires at least three storage nodes")
+            return self._forward_manager(
+                owner, "PUT", "manager-replication", {"replicas": replicas}
+            )
+
         def work(report):
             state = self._catalog()
             runtime = self.status()
-            created = runtime["created"]
-            if not created:
+            if not runtime["created"]:
                 raise ValueError("Create Virtual Storage first")
             if not self.cluster.member(runtime.get("controller_node")).local:
-                raise ValueError("Change RF on the LINSTOR controller's manager")
-            names = {n["node"] for n in created["spec"]["nodes"]} | set(state["nodes"])
+                raise ValueError("LINSTOR controller ownership changed; retry")
+            names = {n["node"] for n in runtime["created"]["spec"]["nodes"]} | set(state["nodes"])
             if len(names) < replicas:
                 raise ValueError("RF3 requires at least three storage nodes")
             report("Saving default RF for distributed disks; legacy gateway remains RF2")
@@ -109,12 +120,31 @@ class StorageOnboarding:
         created = runtime["created"]
         if not created:
             raise ValueError("Create Virtual Storage first")
-        owner = runtime.get("controller_node")
-        if not self.cluster.member(owner).local:
-            raise ValueError("Add storage nodes on the LINSTOR controller's manager")
         if node in {n["node"] for n in created["spec"]["nodes"]}:
             raise ValueError("This node already holds the legacy gateway")
         return member
+
+    def _forward_manager(self, owner, method, path, payload):
+        from .storage_cluster import remote
+
+        return remote(
+            owner,
+            method,
+            "/virtual-storage/" + path,
+            json={
+                **payload,
+                "members": [
+                    {
+                        "name": m.name,
+                        "address": m.address or self.cluster.local_agent,
+                        "token": m.agent_token or getattr(self.cluster, "_token", ""),
+                        "role": str(m.role),
+                        "healthy": self.cluster.is_healthy(m),
+                    }
+                    for m in self.cluster.members()
+                ],
+            },
+        )
 
     def _satellite(self, member, body, report):
         from .storage_cluster import remote
@@ -146,6 +176,21 @@ class StorageOnboarding:
         if not confirm_wipe:
             raise ValueError("Confirm the selected disks before adding storage")
         self._add_member(node)
+        owner = self.cluster.member(self.status().get("controller_node"))
+        if not owner.local:
+            from .storage_cluster import inventories
+
+            review_empty(selection, inventories(self.cluster).get(node), wipe_confirm_text)
+            return self._forward_manager(
+                owner,
+                "POST",
+                "manager-add-node",
+                {
+                    "selection": selection.model_dump(),
+                    "confirm_wipe": confirm_wipe,
+                    "wipe_confirm_text": wipe_confirm_text,
+                },
+            )
 
         def work(report):
             return self._add_storage_node(selection, report, wipe_confirm_text)
@@ -156,7 +201,10 @@ class StorageOnboarding:
         from .storage_cluster import inventories
 
         member = self._add_member(selection.node)
-        name = self.status()["created"]["spec"]["name"]
+        runtime = self.status()
+        if not self.cluster.member(runtime.get("controller_node")).local:
+            raise ValueError("LINSTOR controller ownership changed; retry")
+        name = runtime["created"]["spec"]["name"]
         pool = "ibhv-" + name
         catalog = self._catalog()
         previous = catalog["nodes"].get(member.name)
