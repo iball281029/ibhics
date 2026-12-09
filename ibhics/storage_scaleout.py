@@ -133,11 +133,9 @@ def _satellite_disks(driver, body, root, report, run):
         if vg:
             if not tagged(vg, "vg_tags"):
                 raise ValueError("Refusing to remove an unowned volume group")
-            if any(
-                p["vg_name"].strip() == pool
-                and (not tagged(p, "pv_tags") or p["pv_name"].strip() not in paths)
-                for p in pvs
-            ):
+            # A crash between vgcreate and pvchange leaves untagged PVs inside the
+            # owned VG; those selected disks are still this operation's PVs.
+            if any(p["vg_name"].strip() == pool and p["pv_name"].strip() not in paths for p in pvs):
                 raise ValueError("Volume group includes unowned PVs; inspect before rollback")
             # Never remove a provider which has acquired any DRBD/VM volumes.
             lvs = json.loads(command(["lvs", "--reportformat", "json", "-o", "lv_name", pool]))
@@ -149,7 +147,7 @@ def _satellite_disks(driver, body, root, report, run):
             report("Rolling back the new thin provider")
             command(["vgremove", "-y", pool])
         for pv in pvs:
-            if tagged(pv, "pv_tags"):
+            if tagged(pv, "pv_tags") or (vg and pv["vg_name"].strip() == pool):
                 name = pv["pv_name"].strip()
                 if name not in paths or pv["vg_name"].strip() not in ("", pool):
                     raise ValueError("Owned PV moved; inspect before rollback")
@@ -273,8 +271,10 @@ def _satellite_disks(driver, body, root, report, run):
             if probe(disk)[1]:
                 raise ValueError(f"{disk}: disk is not empty after erasure")
         report("Creating owned PVs and thin pool; SSD cache defaults to writethrough")
-        command(["pvcreate", "-y", "--addtag", tag, *paths])
-        command(["vgcreate", "--addtag", tag, pool, *paths])
+        # pvcreate has no --addtag and LVM cannot tag orphan PVs: vgcreate
+        # initializes the PVs, then they are tagged inside the owned VG.
+        command(["vgcreate", "-y", "--addtag", tag, pool, *paths])
+        command(["pvchange", "--addtag", tag, *paths])
         create_thin(body, reviewed, command, report)
         result = {
             "node": body.selection.node,

@@ -131,15 +131,22 @@ class LVM:
             elif not self.stuck:
                 self.children = False
         elif cmd == "pvcreate":
-            tag = args[args.index("--addtag") + 1]
-            self.pvs = [
-                {"pv_name": p, "pv_tags": tag, "vg_name": ""} for p in args if p.startswith("/dev/")
-            ]
+            raise AssertionError("PVs are initialized by vgcreate")
         elif cmd == "vgcreate":
             tag = args[args.index("--addtag") + 1]
             self.vgs = [{"vg_name": POOL, "vg_tags": tag}]
+            self.pvs = [
+                {"pv_name": p, "pv_tags": "", "vg_name": POOL}
+                for p in args
+                if p.startswith("/dev/")
+            ]
+        elif cmd == "pvchange":
+            tag = args[args.index("--addtag") + 1]
             for pv in self.pvs:
-                pv["vg_name"] = POOL
+                if pv["pv_name"] in args:
+                    # Real LVM cannot tag an orphan PV.
+                    assert pv["vg_name"], "orphan PV cannot be tagged"
+                    pv["pv_tags"] = tag
         elif cmd == "lvcreate":
             self.lvs.append({"lv_name": args[args.index("-n") + 1]})
         elif cmd == "vgremove":
@@ -179,7 +186,7 @@ def test_satellite_layout_reuses_hybrid_and_is_idempotent(empty, tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    "failure", ["pvcreate", "vgcreate", "lvcreate", "lvconvert", "vgcfgbackup"]
+    "failure", ["pvchange", "vgcreate", "lvcreate", "lvconvert", "vgcfgbackup"]
 )
 def test_partial_lvm_failure_rolls_back_only_owned_objects(empty, tmp_path, monkeypatch, failure):
     body, current = empty
@@ -428,7 +435,7 @@ def test_restart_cleans_interrupted_owned_pool_before_retry(empty, tmp_path, mon
     previous = len(run.calls)
     assert disk_call(monkeypatch, tmp_path, body, current, run)["provider"] == POOL + "/thin"
     commands = [c[0] for c in run.calls[previous:]]
-    assert commands.index("vgremove") < commands.index("pvcreate")
+    assert commands.index("vgremove") < commands.index("vgcreate")
 
 
 def test_rollback_refuses_unowned_pv_in_owned_vg(empty, tmp_path, monkeypatch):
@@ -671,7 +678,7 @@ def test_confirmed_old_data_is_erased_before_creating_pool(empty, tmp_path, monk
         ["udevadm", "settle"],
         ["wipefs", "-a", "/dev/sdb1"],
     ]
-    pv = next(i for i, c in enumerate(run.calls) if c[0] == "pvcreate")
+    pv = next(i for i, c in enumerate(run.calls) if c[0] == "vgcreate")
     assert any(c[0] == "wipefs" and "--json" in c for c in run.calls[start + 8 : pv])
     state = json.loads(next(tmp_path.glob("satellite-*.json")).read_text())
     assert state["erased_disks"] == body.selection.data + body.selection.cache
@@ -686,7 +693,7 @@ def test_failed_erasure_never_creates_pool(empty, tmp_path, monkeypatch, failure
     run.stuck = failure == "stuck"
     with pytest.raises((ValueError, RuntimeError)):
         disk_call(monkeypatch, tmp_path, body, current, run)
-    assert not any(c[0] == "pvcreate" for c in run.calls)
+    assert not any(c[0] == "vgcreate" for c in run.calls)
 
 
 def test_manager_accepts_fresh_review_only_after_rollback(manager, monkeypatch):
@@ -739,7 +746,7 @@ def test_all_disks_are_checked_before_any_erasure(empty, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="holders"):
         disk_call(monkeypatch, tmp_path, body, current, run)
     assert not any(
-        c[0] in {"dd", "pvcreate"} or (c[0] == "wipefs" and "-a" in c) for c in run.calls
+        c[0] in {"dd", "vgcreate"} or (c[0] == "wipefs" and "-a" in c) for c in run.calls
     )
 
 
