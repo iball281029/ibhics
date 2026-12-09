@@ -766,3 +766,62 @@ def test_manager_checks_and_forwards_old_data_confirmation(manager, empty, monke
 
     monkeypatch.setattr(controller, "_satellite", agent)
     assert controller._add_storage_node(body.selection, lambda _: None, "node3")["node"] == "node3"
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_old_created_capacity_uses_agents_and_retains_all_nodes(tmp_path, monkeypatch, unavailable):
+    members = {n: SimpleNamespace(name=n, local=n == "two") for n in ("one", "two", "three")}
+    cluster = SimpleNamespace(member=members.__getitem__, is_healthy=lambda _: True)
+    controller = StorageController(cluster, tmp_path)
+    created = {
+        "spec": {
+            "name": "virtualstorage",
+            "size_gib": 50,
+            "nodes": [
+                {"node": n, "data": ["/dev/sdb"], "cache": ["/dev/sdc"]} for n in ("one", "two")
+            ],
+        }
+    }
+    catalog = {
+        "replicas": 3,
+        "nodes": {
+            "three": {
+                "node": "three",
+                "raw_data_gib": 200,
+                "usable_gib": 180,
+            }
+        },
+    }
+    calls = []
+
+    def probe(member, method, path):
+        calls.append((member.name, method, path))
+        if unavailable:
+            raise RuntimeError("agent unavailable")
+        return {
+            "pvs_gib": {"/dev/sdb": 100, "/dev/sdc": 20},
+            "data_gib": 100,
+            "thin_mib": 81 * 1024,
+        }
+
+    monkeypatch.setattr("ibhics.storage_cluster.remote", probe)
+    monkeypatch.setattr(
+        "ibhics.storage_capacity.node_capacity",
+        lambda _: {
+            "pvs_gib": {"/dev/sdb": 100, "/dev/sdc": 20},
+            "data_gib": 100,
+            "thin_mib": 81 * 1024,
+        },
+    )
+    monkeypatch.setattr(
+        "ibhics.storage_cluster.inventories", lambda _: pytest.fail("used disk inventory")
+    )
+    result = controller.capacity_status(created, catalog)
+    assert calls == [("one", "GET", "/virtual-storage/capacity/virtualstorage")]
+    assert {r["node"] for r in result["nodes"]} == set(members)
+    assert result["complete"] is not unavailable
+    assert result["usable_by_rf"] == (
+        {"2": None, "3": None} if unavailable else {"2": 160, "3": 80}
+    )
+    assert result["raw_data_gib"] == (None if unavailable else 400)
+    assert "capacity_nodes" not in created

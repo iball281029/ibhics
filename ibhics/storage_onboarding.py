@@ -8,7 +8,7 @@ import secrets
 from urllib.parse import urlparse
 
 from .cluster.topology import NodeRole
-from .storage_create import NodeDisks, replication_reserve_mib, thin_geometry
+from .storage_create import NodeDisks, replication_reserve_mib
 from .storage_scaleout import SatelliteIn, capacity, review_empty, save
 
 
@@ -28,31 +28,45 @@ class StorageOnboarding:
         rows = dict(state["nodes"])
         legacy = list(created.get("capacity_nodes", []))
         if not legacy:
-            # Old created.json has disk paths but no capacity snapshot. Never guess
-            # raw capacity from filesystem size, or count the NFS mounts twice.
-            from .storage_cluster import inventories
+            # Probe each selected node through its agent, even when the active
+            # manager is not the controller. Used PVs need not appear in inventory.
+            from .storage_capacity import node_capacity
+            from .storage_cluster import remote
 
-            try:
-                inspected = inventories(self.cluster)
-                for selection in created["spec"]["nodes"]:
-                    disks = {d["path"]: d for d in inspected[selection["node"]]["disks"]}
-                    sizes = [disks[p]["size_gib"] for p in selection["data"]]
-                    thin, _ = thin_geometry(sizes)
+            for selection in created["spec"]["nodes"]:
+                try:
+                    member = self.cluster.member(selection["node"])
+                    if not self.cluster.is_healthy(member):
+                        raise ValueError("Node is offline")
+                    name = created["spec"]["name"]
+                    info = (
+                        node_capacity(name)
+                        if member.local
+                        else remote(member, "GET", "/virtual-storage/capacity/" + name)
+                    )
+                    thin = info["thin_mib"]
                     legacy.append(
                         {
                             "node": selection["node"],
-                            "raw_data_gib": sum(sizes),
+                            "raw_data_gib": info["data_gib"],
                             "usable_gib": max(0, (thin - replication_reserve_mib(thin)) // 1024),
                         }
                     )
-            except (KeyError, ValueError, OSError):
-                legacy = []
+                except Exception as exc:
+                    legacy.append(
+                        {
+                            "node": selection["node"],
+                            "raw_data_gib": None,
+                            "usable_gib": None,
+                            "error": str(exc),
+                        }
+                    )
         for row in legacy:
             rows[row["node"]] = row
         complete = len(created["spec"]["nodes"]) >= 2 and all(
-            n["node"] in rows for n in created["spec"]["nodes"]
+            rows.get(n["node"], {}).get("usable_gib") is not None for n in created["spec"]["nodes"]
         )
-        sizes = [n["usable_gib"] for n in rows.values()]
+        sizes = [n["usable_gib"] for n in rows.values() if n.get("usable_gib") is not None]
         distributed = None
         from .hypervisor.distributed import CONFIG, Provider
 
