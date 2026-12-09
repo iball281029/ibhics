@@ -58,6 +58,7 @@ from ..manager.schemas import (
 )
 from ..storage_acl import ACLUpdateIn, GatewayACLIn, node_acl
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
+from ..storage_distributed import LinstorCommand, execute_command
 from ..storage_manager_agent import ManagerAddNodeIn, ManagerRFIn, manager_job
 from ..storage_node import NodeProvisionIn, provision
 from ..storage_scaleout import SatelliteIn, satellite_disks
@@ -300,6 +301,12 @@ def create_agent_app(
         )
 
     if role == NodeRole.COMPUTE:
+
+        @api.post("/virtual-storage/linstor")
+        def storage_linstor(body: LinstorCommand) -> dict:
+            return execute_command(
+                body, root=storage_root.with_name("virtual-storage-runtime"), node=name
+            )
 
         @api.post("/virtual-storage/client-acl")
         def storage_client_acl(body: GatewayACLIn) -> dict:

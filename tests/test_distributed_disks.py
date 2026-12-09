@@ -19,7 +19,7 @@ from ibhics.manager.schemas import VMCreate, VMOut
 
 CLUSTER = "1b3a67a4-6670-43ea-9292-e88f2f8cffdd"
 RESOURCE = "ibvm-" + "a" * 32
-CONFIG = dict(controller="http://controller:3370", node="compute3", cluster_id=CLUSTER)
+CONFIG = dict(controller="http://127.0.0.1:3370", node="compute3", cluster_id=CLUSTER)
 
 
 def spec():
@@ -80,7 +80,12 @@ class Linstor:
             data = self.volumes.get(rest[0], [])
         elif (kind, action) == ("storage-pool", "list"):
             data = [
-                dict(storage_pool_name=dd.POOL, node_name=n, free_capacity=100 * 1024**2)
+                dict(
+                    storage_pool_name=dd.POOL,
+                    node_name=n,
+                    free_capacity=100 * 1024**2,
+                    total_capacity=101 * 1024**2,
+                )
                 for n in ["one", "two", "three"]
             ]
         elif action == "create" and kind in ("resource-group", "resource-definition"):
@@ -230,10 +235,10 @@ def test_migration_refuses_unknown_policy_and_reports_failed_cleanup(provider):
             pass
 
 
-def test_capacity_uses_free_extents_rf_not_raw_or_replica_sum(provider):
+def test_capacity_uses_thin_total_less_reserves_rf_without_legacy_reservation(provider):
     p, cli, _vol = provision(provider)
-    assert p.capacity(2) == dict(available_gib=150, allocated_gib=20, capacity_gib=170, replicas=2)
-    assert p.capacity(3)["available_gib"] == 100
+    assert p.capacity(2) == dict(available_gib=130, allocated_gib=20, capacity_gib=150, replicas=2)
+    assert p.capacity(3)["available_gib"] == 80
 
 
 def test_identity_survives_xml_agent_roundtrip_and_rename():
@@ -558,8 +563,8 @@ def test_capacity_api_groups_once_and_uses_catalog_rf(tmp_path, monkeypatch):
     monkeypatch.setattr(StorageController, "_catalog", lambda self: {"replicas": 3, "nodes": {}})
     result = [p for p in env.client.get("/api/v1/storage").json() if p["name"] == "virtualstorage"]
     assert len(result) == 1 and len(result[0]["attachments"]) == 2
-    assert result[0]["capacity_gb"] == before["capacity_gb"] + 170
-    assert result[0]["available_gb"] == before["available_gb"] + 150
+    assert result[0]["capacity_gb"] == 170
+    assert result[0]["available_gb"] == 170 - before["allocation_gb"] - 20
     assert called == [3]
 
 
@@ -621,3 +626,73 @@ def test_detach_recognizes_drbd_diskless_but_preserves_tiebreaker(provider):
     cli.resources[0]["flags"] = ["DRBD_DISKLESS"]
     p.detach(vol.resource)
     assert cli.calls[-1][-4:] == ["resource", "delete", "compute3", vol.resource]
+
+
+def test_new_disks_in_vm_edit_select_distributed_without_touching_existing_files(
+    provider, monkeypatch
+):
+    from ibhics.hypervisor import DiskEdit, VMEdit
+
+    p, cli = provider
+    monkeypatch.setattr(dd, "Provider", lambda: p)
+    old = VMSpec(name="mixed", disks=[DiskSpec(20, pool="virtualstorage")])
+    root = ET.fromstring(build_domain_xml(old))
+    before = ET.tostring(root.find("devices/disk"))
+    meta = root.find(f"metadata/{{{META_NS}}}vm")
+    d = object.__new__(lv.LibvirtDriver)
+    d._pool = Mock(side_effect=AssertionError("Distributed disk must not use NFS"))
+    created, attached = [], []
+    d._edit_disks(
+        root,
+        meta,
+        "mixed",
+        SimpleNamespace(spec=old),
+        VMEdit(
+            disks=[
+                DiskEdit(20, index=0),
+                DiskEdit(30, pool="virtualstorage", distributed=True, distributed_rf=3),
+            ]
+        ),
+        attached,
+        [],
+        [],
+        created,
+    )
+    assert ET.tostring(root.find("devices/disk")) == before
+    assert len(created) == len(attached) == 1
+    assert isinstance(created[0], dd.Volume)
+    assert dd.disks_from_xml(root) == [(created[0].resource, CLUSTER)]
+    assert cli.groups[0]["select_filter"]["place_count"] == 3
+
+
+def test_remote_linstor_rest_url_is_rejected_before_running_commands():
+    run = Mock()
+    with pytest.raises(InvalidState, match="loopback"):
+        dd.Provider({**CONFIG, "controller": "http://172.16.12.104:3370"}, run=run)
+    run.assert_not_called()
+
+
+def test_ambiguous_vm_edit_retains_new_distributed_disk(provider, monkeypatch):
+    from ibhics.hypervisor import DiskEdit, VMEdit, VMInfo, VMState
+
+    p, cli = provider
+    monkeypatch.setattr(dd, "Provider", lambda: p)
+    monkeypatch.setattr(lv, "libvirt", SimpleNamespace(VIR_DOMAIN_XML_INACTIVE=2))
+    old = VMSpec(name="mixed", disks=[DiskSpec(20, pool="virtualstorage")])
+    xml = build_domain_xml(old)
+    domain = SimpleNamespace(isActive=lambda: False, XMLDesc=lambda flags: xml)
+    d = object.__new__(lv.LibvirtDriver)
+    d._lookup = lambda uuid: domain
+    d._info = lambda domain: VMInfo("vm", old, VMState.STOPPED)
+    d.validate_hardware = Mock()
+    d._conn = Mock()
+    d._conn.defineXML.side_effect = RuntimeError("ambiguous define timeout")
+    with pytest.raises(InvalidState, match="retained distributed disks"):
+        d.update_vm(
+            "vm",
+            VMEdit(
+                disks=[DiskEdit(20, index=0), DiskEdit(30, pool="virtualstorage", distributed=True)]
+            ),
+        )
+    assert len(cli.definitions) == 1
+    assert not any("delete" in args for args in cli.calls)

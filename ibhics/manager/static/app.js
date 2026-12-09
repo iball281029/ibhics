@@ -497,7 +497,7 @@ function fillPools(form) {
   const was = sel.value;
   const owner = sel.selectedOptions?.[0]?.dataset.node;
   const opts = pools.sort((a, b) => b.available_gb - a.available_gb).map(p =>
-    `<option value="${esc(p.name)}" data-node="${p.shared ? "" : esc(p.node)}">${esc(poolChoiceText(p))} (${Math.floor(p.available_gb).toLocaleString()} GB free, ${esc(p.type)})</option>`);
+    `<option value="${esc(p.name)}" data-node="${p.shared ? "" : esc(p.node)}">${esc(poolChoiceText(p))} (${(Number.isFinite(p.available_gb) ? Math.floor(p.available_gb).toLocaleString() : "Unknown")} GB free, ${esc(p.type)})</option>`);
   if (sel.dataset.original) opts.unshift(`<option value="">${esc(sel.dataset.original)}</option>`);
   sel.innerHTML = opts.join("") || `<option value="">No storage pool on this node</option>`;
   const kept = [...sel.options].find(o => o.value === was && (!owner || o.dataset.node === owner));
@@ -1204,7 +1204,7 @@ function renderHome() {
 const osName = (vm, g) => (g?.agent && g.os_name) || vm.os_type || "";
 const osKind = (name) => (/windows|^win/i.test(name) ? "Windows" : name ? "Linux" : "");
 const ipList = (g) => g?.ips || [];
-const num = (gb) => (gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10).toLocaleString();
+const num = (gb) => !Number.isFinite(gb) ? "Unknown" : (gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10).toLocaleString();
 
 // Space really in use. The guest's own filesystems are the truth when its agent runs;
 // otherwise the pool's allocation, which only tells us anything for thin disks.
@@ -1223,6 +1223,7 @@ function diskCell(vm, g) {
   return `${num(u.used)} <span class="muted">/ ${num(u.total)} GB</span>${usageBar(u)}<span class="vm-sub">${esc(pools)}</span>`;
 }
 const usageBar = (u) => {
+  if (!Number.isFinite(u.used) || !Number.isFinite(u.total)) return "";
   const pct = Math.min(100, Math.round((u.used / u.total) * 100));
   return `<div class="bar${pct > 90 ? " bad" : pct > 75 ? " warn" : ""}" title="${pct}% used, ${esc(u.from)}"><i style="width:${pct}%"></i></div>`;
 };
@@ -2131,6 +2132,15 @@ const vmWiz = wizard("vm-dialog", {
     f.elements.cpu_cores.value = 2;
     f.elements.memory_gb.value = 4;
     f.elements.disk_gb.value = 60;
+    const distributed = f.elements.distributed_disks;
+    distributed.checked = false;
+    distributed.dataset.ready = "";
+    distributed.disabled = true;
+    api("/virtual-storage").then(data => {
+      distributed.checked = !!data.distributed_default;
+      distributed.dataset.ready = "yes";
+    }).catch(() => {}).finally(() => { distributed.disabled = false; });
+    distributed.onchange = () => { distributed.dataset.ready = "yes"; };
     vmWizOs(f);
     f.pciSelection = [];
     f.pciChanged = false;
@@ -2231,7 +2241,7 @@ handlers["vm-dialog"] = async (f) => {
     firmware: f.get("firmware"),
     os_type: f.get("os_type").trim() || (f.get("os_family") === "windows" ? "Windows" : ""),
     description: f.get("description").trim(),
-    distributed_disks: form.elements.distributed_disks.checked,
+    ...(form.elements.distributed_disks.dataset.ready ? { distributed_disks: form.elements.distributed_disks.checked } : {}),
     disks: $$(".vm-disk", form).map((d) => ({ size_gb: Number($("input", d).value), pool: $("select", d).value || "default", bus: legacy ? "sata" : "virtio" })),
     nics: [{ network: f.get("network") || "default", model: nic }],
     node: f.get("node") || null,
@@ -3057,13 +3067,13 @@ function renderPools() {
   const admin = isAdmin();
   const pools = StorageView.pools(state.pools).filter((p) => !window.VirtualStorageUI?.ownsPool(p));
   $("#pools").innerHTML = pools.length ? pools.map((p) => {
-    const used = pct(p.allocation_gb, p.capacity_gb);
+    const used = Number.isFinite(p.allocation_gb) && Number.isFinite(p.capacity_gb) ? pct(p.allocation_gb, p.capacity_gb) : null;
     return `<tr>
       <td data-label="Pool"><div class="name-cell pool-link" data-pool-view="${esc(p.name)}" data-node="${esc(p.node)}">${avatar("i-storage")}<span class="vm-name">${esc(p.display_name || p.name)}${p.display_name ? `<span class="vm-sub">Pool ID: ${esc(p.name)}</span>` : ""}</span></div></td>
       <td data-label="Scope / nodes">${p.shared ? `<b>Shared · ${esc(state.cluster?.name || "Cluster")}</b><span class="vm-sub">${p.members.map((m) => esc(nodeLabel(m.node))).join(", ")}</span>` : esc(nodeLabel(p.node))}</td>
       <td data-label="Type"><span class="badge info plain">${esc(poolTypeText(p))}</span>${poolCacheHealth(p)}</td>
       <td data-label="Source" class="vm-sub" style="display:table-cell">${esc(p.source)}</td>
-      <td data-label="Usage"><div class="bar-row"><span>${p.allocation_gb} / ${p.capacity_gb} GB</span><span>${used}%</span>${bar(used)}</div></td>
+      <td data-label="Usage"><div class="bar-row"><span>${sizeText(p.allocation_gb)} / ${sizeText(p.capacity_gb)}</span><span>${used == null ? "Unknown" : `${used}%`}</span>${used == null ? "" : bar(used)}</div></td>
       <td data-label="Actions"><div class="actions">${admin ? `<button class="small" data-pool-rename="${esc(p.name)}" data-node="${esc(p.node)}">Rename</button>${p.shared ? "" : `<button class="small danger" data-pool="${esc(p.name)}" data-node="${esc(p.node)}">Remove</button>`}` : ""}</div></td>
     </tr>`;
   }).join("") : empty(6, "No local or external storage pools");
@@ -3123,10 +3133,10 @@ function pvSummary() {
   const p = pvInfo();
   if (!p) return;
   $(".pv-title", pvDlg).textContent = `${poolText(p)} · ${p.shared ? "Shared · cluster" : `Local · ${nodeLabel(p.node)}`}`;
-  const used = pct(p.allocation_gb, p.capacity_gb), free = p.available_gb ?? p.capacity_gb - p.allocation_gb;
+  const used = Number.isFinite(p.allocation_gb) && Number.isFinite(p.capacity_gb) ? pct(p.allocation_gb, p.capacity_gb) : null, free = p.available_gb;
   $(".pv-stats", pvDlg).innerHTML = `
     <div class="stat"><span>Capacity</span><b>${sizeText(p.capacity_gb)}</b><em>${esc(poolTypeText(p))}</em></div>
-    <div class="stat"><span>Used</span><b>${sizeText(p.allocation_gb)} <small>${used}%</small></b>${bar(used)}</div>
+    <div class="stat"><span>Used</span><b>${sizeText(p.allocation_gb)} <small>${used == null ? "Unknown" : `${used}%`}</small></b>${used == null ? "" : bar(used)}</div>
     <div class="stat"><span>Free</span><b>${sizeText(free)}</b><em>${p.active ? "Online" : "Offline"}</em></div>`;
   const disks = StorageView.disks(state.pools, state.vms, p);
   const isos = state.isos.filter(i => StorageView.isoBelongs(i, p));
@@ -3299,7 +3309,7 @@ function fillIsoDest() {
   const initialized = sel.options.length > 0;
   const pools = StorageView.isoPools(state.pools);
   sel.innerHTML = `<option value="">System disk (ISO library)</option>` + pools.map((p) =>
-    `<option value="${esc(`${p.node}|${p.name}`)}">${esc(poolText(p))} / iso · ${p.shared ? "Shared" : `Local · ${esc(nodeOptionText(p.node))}`} (${Math.floor(p.available_gb).toLocaleString()} GB free)</option>`).join("");
+    `<option value="${esc(`${p.node}|${p.name}`)}">${esc(poolText(p))} / iso · ${p.shared ? "Shared" : `Local · ${esc(nodeOptionText(p.node))}`} (${(Number.isFinite(p.available_gb) ? Math.floor(p.available_gb).toLocaleString() : "Unknown")} GB free)</option>`).join("");
   if (initialized && [...sel.options].some((o) => o.value === was)) sel.value = was;
   else {
     const preferred = StorageView.defaultIsoPool(state.pools);
@@ -3377,7 +3387,7 @@ const DISK_KINDS = ["local", "fc", "hybrid"];
 const poolTypeText = (p) => (p.hybrid ? (p.cache ? "Hybrid · SSD cache" : "Hybrid · no cache") : POOL_TYPES[p.type] || p.type);
 // Hybrid pools: SSD/NVMe disks cache, the rest (HDD, md RAID) hold data, unless changed.
 const wizIsCache = (d) => (poolWiz.role[d.path] ?? (d.media === "ssd" || d.media === "nvme")) === true;
-const sizeText = (gb) => (gb >= 1000 ? `${(gb / 1024).toFixed(gb >= 10240 ? 1 : 2)} TB` : `${Math.round(gb)} GB`);
+const sizeText = (gb) => !Number.isFinite(gb) ? "Unknown" : (gb >= 1000 ? `${(gb / 1024).toFixed(gb >= 10240 ? 1 : 2)} TB` : `${Math.round(gb)} GB`);
 const isFcDisk = (d) => d.transport === "fc" || d.path.startsWith("/dev/mapper/");
 
 function wizKind() { return poolWiz.form.elements.kind.value; }
@@ -4106,7 +4116,7 @@ async function renderNodeDetail(auto = false) {
   $("#node-pools").innerHTML = pools.length ? pools.map((p) => `<tr>
     <td><span class="vm-name">${esc(poolText(p))}</span><span class="vm-sub">${StorageView.groupFor(state.pools, p.node, p.name)?.shared ? '<a href="#storage">Shared · cluster</a>' : `Local · ${esc(nodeLabel(p.node))}`}</span></td><td>${esc(p.type)}</td>
     <td>${num(p.allocation_gb)} GB / ${num(p.capacity_gb)} GB ${usageBar({ used: p.allocation_gb, total: p.capacity_gb || 1, from: "of the pool" })}</td>
-    <td>${num(p.available_gb ?? p.capacity_gb - p.allocation_gb)} GB</td></tr>`).join("") : empty(4, "No storage pools");
+    <td>${num(p.available_gb)} GB</td></tr>`).join("") : empty(4, "No storage pools");
 
   renderIfaces();
 }
@@ -6144,7 +6154,7 @@ function importCapacity() {
 function importTargetPools() {
   const sel = importForm.elements.pool, was = sel.value;
   const pools = StorageView.forNode(state.pools, importPlacementNode({node: importForm.elements.node.value}));
-  sel.innerHTML = pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} (${Math.floor(p.available_gb)} GB free, ${esc(p.type)})</option>`).join("");
+  sel.innerHTML = pools.map((p) => `<option value="${esc(p.name)}">${esc(poolChoiceText(p))} (${Number.isFinite(p.available_gb) ? Math.floor(p.available_gb) : "Unknown"} GB free, ${esc(p.type)})</option>`).join("");
   if (pools.some((p) => p.name === was)) sel.value = was;
   importCapacity();
 }

@@ -1291,21 +1291,50 @@ def create_app(
 
     def distributed_capacity():
         from ..hypervisor.distributed import CONFIG, Provider
+        from ..storage_distributed import provider_config
 
-        if not CONFIG.exists():
-            return None
+        catalog = {}
         try:
-            return Provider().capacity(storage_controller._catalog()["replicas"])
+            runtime = storage_controller.status()
+            catalog = runtime.get("scaleout", storage_controller._catalog())
+            if runtime["created"] and catalog.get("nodes"):
+                owner = cluster.member(runtime["controller_node"])
+                # Capacity can be read by the manager even if it is not a data node.
+                config = provider_config(
+                    runtime["created"], catalog, node=owner.name, owner=owner.name
+                )
+                if not owner.local:
+                    config.update(agent=owner.address, token=owner.agent_token or cluster._token)
+                return Provider(config).capacity(catalog["replicas"])
+            if CONFIG.exists():
+                return Provider().capacity(catalog["replicas"])
         except Exception:
-            return None  # Unknown distributed capacity must not enlarge the datastore.
+            pass
+        if catalog.get("nodes"):
+            return dict(capacity_gib=None, allocated_gib=None, available_gib=None)
+        return None
 
     def combined_pool(pool, extra):
         if pool.name == "virtualstorage" and extra:
+            used = (
+                pool.allocation_gb + extra["allocated_gib"]
+                if pool.active
+                and pool.allocation_gb is not None
+                and extra["allocated_gib"] is not None
+                else None
+            )
+            # LINSTOR free space already excludes the legacy export's written blocks,
+            # so the pool total adds them back once (RF2 legacy data counts once).
+            total = (
+                extra["capacity_gib"] + pool.allocation_gb
+                if extra["capacity_gib"] is not None and used is not None
+                else None
+            )
             return replace(
                 pool,
-                capacity_gb=pool.capacity_gb + extra["capacity_gib"],
-                available_gb=pool.available_gb + extra["available_gib"],
-                allocation_gb=pool.allocation_gb + extra["allocated_gib"],
+                capacity_gb=total,
+                available_gb=max(0, total - used) if total is not None else None,
+                allocation_gb=used,
             )
         return pool
 
@@ -1493,6 +1522,8 @@ def create_app(
 
     @api.get("/virtual-storage")
     def virtual_storage() -> dict:
+        from ..hypervisor.distributed import CONFIG
+
         runtime = storage_controller.status()
         nodes = []
         for member in cluster.members():
@@ -1549,6 +1580,9 @@ def create_app(
             "active": active,
             "activation_supported": True,
             "cache": storage_controller.cache(),
+            "distributed_default": bool(
+                runtime.get("scaleout", {}).get("nodes") or CONFIG.exists()
+            ),
             "capacity": storage_controller.capacity_status(
                 runtime["created"], runtime.get("scaleout")
             ),
@@ -1651,8 +1685,15 @@ def create_app(
         if body.driver_iso is None and "windows" in body.os_type.lower():
             if Path(GUEST_TOOLS_ISO).is_file():
                 body.driver_iso = GUEST_TOOLS_ISO
-        if body.distributed_disks:
-            body.distributed_rf = storage_controller._catalog()["replicas"]
+        if body.distributed_disks or any(d.pool == "virtualstorage" for d in body.disks):
+            runtime = storage_controller.status()
+            catalog = runtime.get("scaleout", storage_controller._catalog())
+            if "distributed_disks" not in body.model_fields_set:
+                from ..hypervisor.distributed import CONFIG
+
+                body.distributed_disks = bool(catalog.get("nodes") or CONFIG.exists())
+            if body.distributed_disks:
+                body.distributed_rf = catalog["replicas"]
         return VMOut.from_info(member.driver.create_vm(body.to_spec()), member.name)
 
     # Inventory: what the guests report about themselves (qemu-guest-agent).
@@ -1740,6 +1781,16 @@ def create_app(
         member, _ = cluster.find_vm(uuid)
         if body.hostdevs is not None:
             check_hostdev_permission(request)
+        if body.disks and any(d.index is None and d.pool == "virtualstorage" for d in body.disks):
+            from ..hypervisor.distributed import CONFIG
+
+            runtime = storage_controller.status()
+            catalog = runtime.get("scaleout", storage_controller._catalog())
+            for disk in body.disks:
+                if disk.index is None and disk.pool == "virtualstorage":
+                    if disk.distributed is None:
+                        disk.distributed = bool(catalog.get("nodes") or CONFIG.exists())
+                    disk.distributed_rf = catalog["replicas"]
         edit = body.to_edit()
         if edit.nics:
             # A NIC on a switch this node lacks fails deep in libvirt; say so plainly.

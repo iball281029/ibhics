@@ -21,7 +21,7 @@ class StorageOnboarding:
         save(self.root / "scaleout.json", state)
 
     def capacity_status(self, created, catalog=None):
-        """Physical data, modeled placement limits and actual legacy export are distinct."""
+        """One logical pool; allocated disk sizes never enlarge its thin-pool total."""
         if not created:
             return None
         state = self._catalog() if catalog is None else catalog
@@ -64,24 +64,54 @@ class StorageOnboarding:
         for row in legacy:
             rows[row["node"]] = row
         complete = len(created["spec"]["nodes"]) >= 2 and all(
-            rows.get(n["node"], {}).get("usable_gib") is not None for n in created["spec"]["nodes"]
+            n.get("usable_gib") is not None for n in rows.values()
         )
         sizes = [n["usable_gib"] for n in rows.values() if n.get("usable_gib") is not None]
         distributed = None
+        legacy_used = legacy_total = legacy_available = None
         from .hypervisor.distributed import CONFIG, Provider
+        from .storage_distributed import provider_config
 
-        if CONFIG.exists():
+        if state.get("nodes") or CONFIG.exists():
             try:
-                distributed = Provider().capacity(state["replicas"])
+                runtime = self.status()
+                owner = self.cluster.member(runtime["controller_node"])
+                config = provider_config(created, state, node=owner.name, owner=owner.name)
+                if not owner.local:
+                    config.update(
+                        agent=owner.address, token=owner.agent_token or self.cluster._token
+                    )
+                distributed = Provider(config).capacity(state["replicas"])
             except Exception:
-                pass  # Report unknown; never substitute modeled raw space for free space.
+                pass
+        for member in self.cluster.compute_members():
+            try:
+                if not self.cluster.is_healthy(member):
+                    continue
+                pool = next(
+                    p
+                    for p in member.driver.list_pools()
+                    if p.name == created["spec"]["name"] and p.active
+                )
+                legacy_used = pool.allocation_gb
+                legacy_total, legacy_available = pool.capacity_gb, pool.available_gb
+                break
+            except Exception:
+                continue
+        total = distributed["capacity_gib"] if distributed else None
+        used = (
+            legacy_used + distributed["allocated_gib"]
+            if legacy_used is not None and distributed
+            else None
+        )
+        available = max(0, total - used) if total is not None and used is not None else None
+        if not state.get("nodes") and not CONFIG.exists():
+            total, used, available = legacy_total, legacy_used, legacy_available
         return {
             "distributed": distributed,
-            "combined_capacity_gib": (
-                created["spec"].get("size_gib", 0) + distributed["capacity_gib"]
-            )
-            if distributed
-            else None,
+            "combined_capacity_gib": total,
+            "used_gib": used,
+            "available_gib": available,
             "replicas": state["replicas"],
             "nodes": list(rows.values()),
             "complete": complete,

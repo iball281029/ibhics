@@ -342,9 +342,6 @@ class LibvirtDriver(HypervisorDriver):
     def update_vm(self, uuid: str, edit: VMEdit) -> VMInfo:
         dom = self._lookup(uuid)
         current = self._info(dom)
-        if any(d.resource for d in current.spec.disks) and edit.disks is not None:
-            if any(d.index is None for d in edit.disks):
-                raise InvalidState("Adding distributed disks to existing VMs: not supported yet")
         new = edit.apply_to(current.spec)
         running = dom.isActive()
         self.validate_hardware(new, current.spec)
@@ -466,7 +463,12 @@ class LibvirtDriver(HypervisorDriver):
             if edit.nics is not None:
                 self._edit_nics(devices, edit, attach, detach, update)
             self._conn.defineXML(ET.tostring(root, encoding="unicode"))
-        except Exception:
+        except Exception as exc:
+            resources = [vol.resource for vol in created if isinstance(vol, distributed.Volume)]
+            if resources:
+                raise InvalidState(
+                    f"VM edit incomplete; retained distributed disks {resources}: {exc}"
+                ) from exc
             for vol in created:
                 vol.delete(0)
             raise
@@ -547,31 +549,47 @@ class LibvirtDriver(HypervisorDriver):
                 meta.remove(entry)
         used = {t.get("dev") for t in devices.findall("disk/target")}
         for d in (d for d in edit.disks if d.index is None):
-            pool = self._pool(d.pool)
+            use_distributed = d.distributed and d.pool == "virtualstorage"
+            pool = None if use_distributed else self._pool(d.pool)
             bus = next(
                 (t.get("bus") for t in devices.findall("disk[@device='disk']/target")), "virtio"
             )
             disk = DiskSpec(
                 size_gb=d.size_gb,
                 pool=d.pool,
-                backend=_backend(pool),
+                backend="block" if use_distributed else _backend(pool),
                 bus="sata" if bus == "sata" else "virtio",
             )
             n = 0
-            while True:  # a volume name nobody uses yet, also not a detached disk's
-                try:
-                    pool.storageVolLookupByName(volume_name(name, n, disk))
-                except libvirt.libvirtError:
-                    break
-                n += 1
+            if use_distributed:
+                provider = distributed.Provider()
+                vol = provider.create(d.size_gb, d.distributed_rf)
+                disk.resource, disk.cluster_id = vol.resource, provider.cluster_id
+            else:
+                while True:  # a volume name nobody uses yet
+                    try:
+                        pool.storageVolLookupByName(volume_name(name, n, disk))
+                    except libvirt.libvirtError:
+                        break
+                    n += 1
+                vol = pool.createXML(build_volume_xml(name, n, disk), 0)
+            created.append(vol)
             pre, devs = ("vd", DISK_DEVS) if disk.bus == "virtio" else ("sd", DISK_DEVS[2:])
             dev = next(f"{pre}{c}" for c in devs if f"{pre}{c}" not in used)
             used.add(dev)
-            created.append(pool.createXML(build_volume_xml(name, n, disk), 0))
             el = disk_element(disk, volume_name(name, n, disk), dev, iothread=iothread)
             devices.append(el)
             ET.SubElement(
-                meta, f"{{{META_NS}}}disk", dev=dev, pool=d.pool, volume=volume_name(name, n, disk)
+                meta,
+                f"{{{META_NS}}}disk",
+                dev=dev,
+                pool=d.pool,
+                volume=volume_name(name, n, disk),
+                **(
+                    {"resource": disk.resource, "cluster_id": disk.cluster_id}
+                    if disk.resource
+                    else {}
+                ),
             )
             attach.append(el)
 

@@ -35,6 +35,7 @@ def main() -> None:
         "--libvirt-uri", default=os.environ.get("IBHICS_LIBVIRT_URI", "qemu:///system")
     )
     args = parser.parse_args()
+    os.environ["IBHICS_NODE_NAME"] = args.name
 
     token = os.environ.get("IBHICS_CLUSTER_TOKEN", "")
     if not token:
