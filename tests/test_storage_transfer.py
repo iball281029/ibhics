@@ -434,13 +434,13 @@ def test_cleanup_rejects_pending_persistent_source_change(env):
     assert all(Path(d["retained"]).exists() for d in journal["disks"])
 
 
-def test_resize_rollback_target_to_rounded_device_size(env):
+def test_resize_rollback_target_to_original_virtual_size(env):
     e = env
     e.t.run("move")
     e.t.run("rollback")
     resizes = [c.args[0] for c in e.run.call_args_list if c.args[0][:2] == ["qemu-img", "resize"]]
     assert len(resizes) == 2
-    assert all(c[-1] == str(3 * 1024**3) for c in resizes)
+    assert all(c[-1] == str(e.info["virtual-size"]) for c in resizes)
 
 
 def test_failure_after_live_rollback_pivot_does_not_resize_active_file(env):
@@ -524,3 +524,113 @@ def test_stopped_during_ambiguous_live_pivot_retains_both_copies(env, phase):
     assert disk["resource"] in e.resources
     assert e.paths[0].read_bytes() == b"original NFS content"
     assert not any(c.args[0][:2] == ["qemu-img", "convert"] for c in e.run.call_args_list)
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_move_preserves_exact_capacity_in_xml_and_metadata(env, active):
+    e = env
+    e.dom.active = active
+    journal = e.t.run("move")
+    size = e.info["virtual-size"]
+    for flags in (0, 2):
+        root = ET.fromstring(e.dom.XMLDesc(flags))
+        for disk in journal["disks"]:
+            assert disk["virtual_size"] == size
+            entry = root.find(f"devices/disk/target[@dev='{disk['dev']}']/..")
+            assert entry.find("source/slices/slice").attrib == {
+                "type": "storage",
+                "offset": "0",
+                "size": str(size),
+            }
+            assert e.t.committed(disk)
+        spec = lv._spec_from_xml(e.dom.XMLDesc(flags))
+        assert all(d.virtual_size == size for d in spec.disks)
+        for disk in spec.disks:
+            disk.size_gb = -(-size // 1024**3)
+        rebuilt = ET.fromstring(build_domain_xml(spec))
+        assert all(
+            s.get("size") == str(size) for s in rebuilt.findall("devices/disk/source/slices/slice")
+        )
+        assert len(disks_from_xml(rebuilt)) == 2
+    for _, xml, _ in e.dom.copies:
+        assert xml.find("source/slices/slice").get("size") == str(size)
+
+
+@pytest.mark.parametrize("flags", [0, 2])
+@pytest.mark.parametrize("change", ["missing", "size", "offset", "driver", "device"])
+def test_pivot_verification_rejects_changed_slice(env, flags, change):
+    e = env
+    journal = e.t.run("move")
+    root = e.dom.live if flags == 0 else e.dom.config
+    disk = root.find("devices/disk[@device='disk']")
+    source = disk.find("source")
+    if change == "missing":
+        source.remove(source.find("slices"))
+    elif change in ("size", "offset"):
+        source.find("slices/slice").set(change, "1")
+    elif change == "driver":
+        disk.find("driver").set("type", "qcow2")
+    else:
+        source.set("dev", "/dev/drbd999")
+    assert not e.t.committed(journal["disks"][0])
+    with pytest.raises(InvalidState, match="identity mismatch"):
+        disks_from_xml(root)
+    with pytest.raises(InvalidState, match="identity changed"):
+        e.t.run("cleanup")
+    assert len(e.resources) == 2
+
+
+@pytest.mark.parametrize("details", ["stats", "last-error", "unavailable"])
+def test_failed_async_copy_reports_libvirt_reason_and_cleans_journal_resources(env, details):
+    e = env
+    reason = "Source and target image have different sizes"
+    if details == "stats":
+        e.dom.jobStats = Mock(return_value=(5, {"error-message": reason}))
+    elif details == "last-error":
+        e.t.lv.getLastError = Mock(return_value=(1, 2, reason))
+    else:
+        e.dom.jobStats = Mock(side_effect=RuntimeError("unsupported"))
+        reason = "libvirt supplied no failure details"
+    e.dom.fail = lambda dev, target: e.dom.jobs.pop(dev)
+    with pytest.raises(InvalidState, match=f"Disk copy failed for vda before pivot: {reason}"):
+        e.t.run("move")
+    assert not e.resources
+    assert len(e.created) == 1
+    assert e.t.status()["state"] == "rolled-back"
+    assert reason in e.t.status()["error"]
+    assert all(p.exists() for p in e.paths)
+
+
+def test_offline_rollback_reads_only_original_virtual_size(env):
+    e = env
+    e.dom.active = False
+    e.t.run("move")
+    e.t.run("rollback")
+    converts = [c.args[0] for c in e.run.call_args_list if c.args[0][:2] == ["qemu-img", "convert"]]
+    assert len(converts) == 2
+    for cmd in converts:
+        source = json.loads(cmd[-2].removeprefix("json:"))
+        assert source["driver"] == "raw"
+        assert source["size"] == e.info["virtual-size"]
+        assert source["offset"] == 0
+        assert source["file"]["driver"] == "host_device"
+
+
+def test_one_gib_source_can_mirror_into_rounded_drbd_device(env):
+    e = env
+    source_size, drbd_size = 1073741824, 2149605376
+    e.run.return_value.stdout = json.dumps({"virtual-size": source_size})
+
+    def qemu_mirror(dev, xml):
+        source = xml.find("source")
+        if source.get("dev"):
+            slice_xml = source.find("slices/slice")
+            visible_size = int(slice_xml.get("size")) if slice_xml is not None else drbd_size
+            if visible_size != source_size:
+                e.dom.jobs.pop(dev)
+
+    e.dom.fail = qemu_mirror
+    journal = e.t.run("move")
+    assert journal["state"] == "done"
+    assert all(d["virtual_size"] == source_size for d in journal["disks"])
+    assert all(e.t.committed(d) for d in journal["disks"])
