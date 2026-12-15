@@ -281,6 +281,8 @@ class ContainerSpec:
             # Environment values and Compose files often hold passwords: names only.
             app = dict(data["app"])
             app["env"] = sorted(app.get("env") or {})
+            if app.get("compose"):
+                app["ports"] = compose_ports(app["compose"])  # for the Open links
             app["compose"] = bool(app.get("compose"))
             data["app"] = app
         return data
@@ -505,6 +507,44 @@ def check_app(app: dict) -> None:
         raise ValueError("a variable value is 4096 characters at most")
     if app.get("data_path") and not DATA_RE.match(str(app["data_path"])):
         raise ValueError("the data folder is a path inside the app, e.g. /var/lib/mysql")
+
+
+def _docker_bridge(ip: str) -> bool:
+    """Docker's own bridges inside a nesting container (docker0 172.17.0.1, Compose
+    networks 172.18.0.1, ...): the container is their gateway, never reached there."""
+    parts = ip.split(".")
+    return (
+        len(parts) == 4
+        and parts[0] == "172"
+        and 17 <= int(parts[1] or 0) <= 31
+        and parts[2:] == ["0", "1"]
+    )
+
+
+PORT_RE = re.compile(r"""^["']?(?:[\d.]+:)?(\d{1,5}):\d{1,5}(?:/(?:tcp|udp))?["']?$""")
+
+
+def compose_ports(text: str) -> list[int]:
+    """Host ports a Compose file publishes ("8080:80", "127.0.0.1:81:81", ...)."""
+    found, indent = [], None
+    for line in text.splitlines():
+        stripped = line.strip()
+        depth = len(line) - len(line.lstrip())
+        if stripped.startswith("ports:"):
+            rest = stripped[6:].strip()
+            items = rest.strip("[]").split(",") if rest else []
+            indent = None if rest else depth
+        elif indent is not None and stripped.startswith("- ") and depth >= indent:
+            items = [stripped[2:]]
+        else:
+            if indent is not None and stripped and depth <= indent:
+                indent = None
+            continue
+        for item in items:
+            m = PORT_RE.match(item.strip())
+            if m and 1 <= int(m.group(1)) <= 65535 and int(m.group(1)) not in found:
+                found.append(int(m.group(1)))
+    return found[:10]
 
 
 def app_compose(app: dict) -> str:
@@ -963,7 +1003,7 @@ class LxcContainers:
                 value = value.strip()
                 if key == "State":
                     info.state = "running" if value in ("RUNNING", "FROZEN") else "stopped"
-                elif key == "IP":
+                elif key == "IP" and not (spec.nesting and _docker_bridge(value)):
                     info.addresses.append(value)
                 elif key == "CPU use" and value:
                     info.cpu_seconds = round(int(value) / 1e9, 1)
