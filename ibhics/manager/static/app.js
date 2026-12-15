@@ -980,7 +980,7 @@ async function refresh(page, auto = false) {
   await loadCluster();
   await load("imports", "jobs", "moves", "deploys", "settingsTasks").then(renderTasks).catch(() => {});
   if (page === "fabric") { await load("vms", "pools", "networks", "stats", "summaries", "groups"); window.FabricMap?.render(); }
-  if (page === "home") { await load("vms", "pools", "targets", "policies", "jobs", "moves", "imports", "users", "summaries"); await loadHomeHistory(); renderHome(); }
+  if (page === "home") { await load("vms", "pools", "targets", "policies", "jobs", "moves", "imports", "users", "summaries"); await Promise.all([loadHomeHistory(), load("networks").catch(() => { state.networks = []; })]); renderHome(); }
   if (page === "compute") { await load("vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"); if (!auto || !document.querySelector("details.more[open]")) { renderVMs(); renderMoves(); } }
   if (page === "vm") { await load("vms", "groups", "pools", "targets", "jobs", "moves", "imports", "guests", "stats", "recycle"); await renderVMDetail(); }
   if (page === "storage") { await load("pools", "vms", "isos");
@@ -1121,10 +1121,14 @@ const feed = (limit) => activities().slice(0, limit).map((a) => `<li>
   <span class="badge ${esc(a.state)}">${JOB_STATE[a.state] || esc(a.state)}</span>
   <span class="when">${esc(ago(a.created))}</span></li>`).join("");
 
-function topo(icon, num, cap, note, page, flow = false) {
-  return `<div class="topo${flow ? " flow" : ""}" data-goto="${page}">
-    <div class="topo-icon"><svg><use href="#${icon}"/></svg></div>
-    <div class="num">${esc(num)}</div><div class="cap">${esc(cap)}</div><div class="note">${note}</div></div>`;
+// Compare generated strings, not browser-normalized innerHTML: preserve animation timelines.
+const homeSceneMarkup = new WeakMap();
+function updateHomeScene(selector, markup) {
+  const element = $(selector);
+  if (element && homeSceneMarkup.get(element) !== markup) {
+    element.innerHTML = markup;
+    homeSceneMarkup.set(element, markup);
+  }
 }
 
 function renderHome() {
@@ -1148,31 +1152,11 @@ function renderHome() {
   ].join("");
   if ($("#health")) $("#health").innerHTML = `${esc(mood[1])}<em class="${mood[0]}">${esc(mood[2])}</em>`;
 
-  $("#home-cluster-name").textContent = c.name || "Standalone server";
-  const cs = $("#cluster-state");
-  cs.textContent = c.quorum ? (c.ha_capable ? "Highly available" : "Healthy") : "No quorum";
-  cs.className = `val ${c.quorum ? "ok" : "bad"}`;
-  const row = (k, v) => `<div class="row"><span>${esc(k)}</span><b>${v}</b></div>`;
-  $("#cluster-box").innerHTML = [
-    row("Deployment", c.cluster_id ? `Cluster · ${esc(c.name)} (${c.members.length} node${c.members.length === 1 ? "" : "s"})` : esc(TOPOLOGY[c.topology] || c.topology)),
-    row("High availability", c.ha_capable ? "Yes" : "No"),
-    row("Members online", `${members.length - offline.length} / ${members.length}`),
-    row("Quorum", `<span class="dot ${c.quorum ? "ok" : "bad"}"></span> ${c.quorum ? "OK" : "Lost"}`),
-    row("Processors", t.cores ? `${t.sockets} socket${t.sockets === 1 ? "" : "s"} · ${t.cores} cores · ${t.cpus} threads` : `${t.cpus} threads`),
-    row("Physical memory", gbText(t.mem)),
-    `<div class="hint">${c.ha_capable ? "VMs can be moved between nodes while running." : "Add a second compute node and a witness for high availability."}</div>`,
-  ].join("");
-
-  const infra = $("#infra-state");
-  const infraLevel = offline.length || storagePct >= 90 ? "bad" : storagePct >= 75 || failed.length ? "warn" : "ok";
-  infra.textContent = { ok: "Excellent", warn: "Fair", bad: "Poor" }[infraLevel];
-  infra.className = `val ${infraLevel}`;
-  const computes = computeMembers();
-  $("#topology-strip").innerHTML = [
-    topo("t-node", computes.length, "Nodes", `${computes.filter((m) => m.healthy).length} online`, "cluster"),
-    topo("t-storage", StorageView.pools(state.pools).length, "Storage pools", `${storagePct}% used`, "storage", true),
-    topo("t-vm", state.vms.length, "Virtual machines", `${running} running`, "compute"),
-  ].join("");
+  const sceneModel = { cluster: c, vms: state.vms, networks: state.networks,
+    pools: StorageView.pools(state.pools), summaries: state.summaries, totals: t, failedCount: failed.length };
+  updateHomeScene(".nexus-alt-compute .home-scene-slot", HomeScenes.compute(sceneModel));
+  updateHomeScene(".nexus-alt-network .home-scene-slot", HomeScenes.network(sceneModel));
+  updateHomeScene("#home-cluster-scene", HomeScenes.cluster(sceneModel));
 
   const partial = t.measured < t.cpus || t.memMeasured < t.mem;
   $("#usage").innerHTML = `<div class="usage-row"><h4>Allocated to running VMs</h4>${[

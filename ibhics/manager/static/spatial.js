@@ -76,3 +76,14 @@ window.SpatialUI = (() => {
   });
   sync();
 })();
+
+// Observe the stable mount, so data refreshes do not need a new observer.
+(() => {
+  const panel = document.getElementById('home-cluster-scene');
+  if (!panel) return;
+  let visible = false;
+  const sync = () => panel.classList.toggle('is-offscreen', !visible || document.hidden);
+  const observer = new IntersectionObserver(entries => { visible = entries[0].isIntersecting; sync(); });
+  observer.observe(panel);
+  document.addEventListener('visibilitychange', sync);
+})();

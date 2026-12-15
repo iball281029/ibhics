@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="light-theme.css">
 <link rel="stylesheet" href="assistant.css">
 <link rel="stylesheet" href="fileshares.css">
+<link rel="stylesheet" href="home-scenes.css">
 </head>
 <body class="command-workspace spatial-workspace">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -52,9 +53,6 @@
   <symbol id="i-chev" viewBox="0 0 10 10"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></g></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></symbol>
-  <symbol id="t-node" viewBox="0 0 56 56"><defs><linearGradient id="tg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f5f8"/><stop offset="1" stop-color="#d5dae2"/></linearGradient></defs><rect x="8" y="6" width="40" height="13" rx="2.5" fill="url(#tg1)" stroke="#c3c9d3"/><rect x="8" y="21.5" width="40" height="13" rx="2.5" fill="url(#tg1)" stroke="#c3c9d3"/><rect x="8" y="37" width="40" height="13" rx="2.5" fill="url(#tg1)" stroke="#c3c9d3"/><g fill="#0b8cf5"><circle cx="14" cy="12.5" r="1.8"/><circle cx="14" cy="28" r="1.8"/><circle cx="14" cy="43.5" r="1.8"/></g><g stroke="#aab2bf" stroke-width="1.6"><path d="M30 12.5h13M30 28h13M30 43.5h13"/></g></symbol>
-  <symbol id="t-storage" viewBox="0 0 56 56"><defs><linearGradient id="tg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f5f8"/><stop offset="1" stop-color="#d5dae2"/></linearGradient></defs><ellipse cx="28" cy="12" rx="19" ry="6" fill="#eef1f5" stroke="#c3c9d3"/><path d="M9 12v32c0 3.3 8.5 6 19 6s19-2.7 19-6V12c0 3.3-8.5 6-19 6S9 15.3 9 12Z" fill="url(#tg2)" stroke="#c3c9d3"/><path d="M9 23c0 3.3 8.5 6 19 6s19-2.7 19-6M9 34c0 3.3 8.5 6 19 6s19-2.7 19-6" fill="none" stroke="#c3c9d3"/><circle cx="40" cy="27" r="1.6" fill="#0b8cf5"/><circle cx="40" cy="38" r="1.6" fill="#0b8cf5"/></symbol>
-  <symbol id="t-vm" viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" fill="#fff" stroke="#dfe3ea" stroke-width="1.5"/><circle cx="28" cy="28" r="17" fill="none" stroke="#e8ebf0" stroke-width="5"/><circle cx="28" cy="28" r="9" fill="none" stroke="#0b8cf5" stroke-width="2.4"/></symbol>
   <symbol id="i-os-win" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.2 10.4 4v7.3H3zM11.4 3.9 21 2.5v8.8h-9.6zM3 12.6h7.4V20L3 18.8zM11.4 12.6H21v8.9l-9.6-1.4z"/></symbol>
   <symbol id="i-os-linux" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3c-2.2 0-3.4 1.8-3.4 4.2 0 1.4-.4 2.6-1.4 3.9C6 12.6 5 14.4 5 16.3c0 1.2.6 2 1.6 2.4M12 3c2.2 0 3.4 1.8 3.4 4.2 0 1.4.4 2.6 1.4 3.9 1.2 1.5 2.2 3.3 2.2 5.2 0 1.2-.6 2-1.6 2.4"/><path d="M6.5 18.5c.8 1.6 2.9 2.5 5.5 2.5s4.7-.9 5.5-2.5"/></g><circle cx="10.4" cy="7.6" r=".9" fill="currentColor"/><circle cx="13.6" cy="7.6" r=".9" fill="currentColor"/></symbol>
   <symbol id="i-cpu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></g></symbol>
@@ -127,9 +125,9 @@
               <div class="nexus-base"></div>
             </div></div>
             <div class="nexus-alt nexus-alt-home" aria-hidden="true"><div class="nexus-3d"></div></div>
-            <div class="nexus-alt nexus-alt-compute" aria-hidden="true"><div class="nexus-3d"></div><span class="nexus-3d-cap">COMPUTE · VIRTUAL MACHINES</span></div>
+            <div class="nexus-alt nexus-alt-compute home-scenes"><div class="home-scene-slot"></div><span class="nexus-3d-cap">COMPUTE · VIRTUAL MACHINES</span></div>
             <div class="nexus-alt nexus-alt-storage" aria-hidden="true"><div class="nexus-3d"></div><span class="nexus-3d-cap">STORAGE · VIRTUAL STORAGE</span></div>
-            <div class="nexus-alt nexus-alt-network" aria-hidden="true"><div class="nexus-3d"></div><span class="nexus-3d-cap">NETWORK · VLANS AND ROUTING</span></div>
+            <div class="nexus-alt nexus-alt-network home-scenes"><div class="home-scene-slot"></div><span class="nexus-3d-cap">NETWORK · VLANS AND ROUTING</span></div>
             <a class="nexus-open-map" href="#fabric" aria-label="Open the 3D infrastructure map" title="Open the 3D infrastructure map"><span>Open 3D map</span></a>
             <svg class="nexus-connectors" viewBox="0 0 600 400" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor"><path d="M80 194H143L210 165"/><path d="M445 82H409L367 128"/><path d="M454 319H406L362 272"/></g><g fill="currentColor"><circle cx="210" cy="165" r="3"/><circle cx="367" cy="128" r="3"/><circle cx="362" cy="272" r="3"/></g></svg>
             <a class="nexus-link nexus-compute" href="#compute"><span class="nexus-link-icon"><svg aria-hidden="true"><use href="#i-compute"/></svg></span><span><b>COMPUTE</b><small>Virtual machines</small></span></a>
@@ -142,18 +140,7 @@
       </div>
 
       <div class="sheet">
-        <div class="overview">
-          <div>
-            <div class="block-title">Cluster: <span class="val" id="cluster-state">…</span></div>
-            <div class="home-cluster-navigation"><strong id="home-cluster-name"></strong><a href="#cluster">Manage cluster →</a></div>
-            <div class="cluster-box" id="cluster-box"></div>
-          </div>
-          <div>
-            <div class="block-title">Infrastructure: <span class="val" id="infra-state">…</span>
-            </div>
-            <div class="topology" id="topology-strip"></div>
-          </div>
-        </div>
+        <div id="home-cluster-scene"></div>
         <div class="usage">
           <div class="block-title">Resource allocation</div>
           <div class="usage-grid" id="usage"></div>
@@ -2035,6 +2022,7 @@
 <div id="toast"></div>
 <script src="history-time.js"></script>
 <script src="storage-view.js"></script>
+<script src="home-scenes.js"></script>
 <script src="network-core.js"></script>
 <button type="button" class="ai-launcher" id="ai-launcher" aria-label="คุยกับน้อง ib ผู้ช่วย AI" aria-controls="ai-panel" aria-expanded="false"><img src="ai-elephant.png" alt="น้อง ib ช้างน้อยผู้ช่วยดูแลระบบ"><span class="ai-name" aria-hidden="true">น้อง ib</span></button>
 <section class="ai-panel" id="ai-panel" lang="th" aria-label="น้อง ib ผู้ช่วย AI ของ ibHiCS" hidden>
