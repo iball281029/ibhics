@@ -250,3 +250,5 @@
 #page-network #nw-three .nw-leaders{z-index:1}
 #page-network #nw-three .nw-leaders line{stroke:#8cc9e3;stroke-width:1;opacity:.38}
 #page-network #nw-zone-colors select{margin-top:8px;width:100%;font:13px system-ui}
+
+:root[data-theme="light"] #page-network .nw-tool-group{background:#f5f9ff;border-color:#d4e1f1}

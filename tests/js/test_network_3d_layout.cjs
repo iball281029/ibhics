@@ -13,7 +13,7 @@ for(const [count,members] of [[3,8],[12,24],[1,40],[3,0]]){
     assert.equal(z.dense,z.slots.length>12);
     z.slots.forEach((p,j)=>{
       assert.deepEqual(core.clampSlot(p,z),{x:p.x,z:p.z});
-      z.slots.slice(j+1).forEach(q=>assert(Math.abs(p.x-q.x)>=12||Math.abs(p.z-q.z)>=12,'caption-sized VM slots'));
+      z.slots.slice(j+1).forEach(q=>assert(Math.abs(p.x-q.x)>=8||Math.abs(p.z-q.z)>=8,'VM cubes never touch'));
     });
     const arranged=core.arrangedSlots(z,Object.fromEntries(z.slots.map(s=>[s.uuid+':'+networks[i].name,{x:1e9,z:1e9}])),networks[i].name);
     assert.equal(new Set(arranged.map(s=>s.x+','+s.z)).size,arranged.length,'stale colliding arrangements use free cells');

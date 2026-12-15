@@ -119,12 +119,12 @@
   function dioramaLayout(networks, vms, stopped = true) {
     const zones = networks.map(net => {
       const members = vms.filter(v => v.nics?.some(n => n.network === net.name) && (stopped || v.state === 'running'));
-      const pitch = Math.max(12, ...members.map(v => Math.max(Math.min(22, Array.from(v.name || '').length), (v.ips || []).join(', ').length) * .52 + 3));
-      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(members.length * 1.5))));
+      const pitch = 8.4;
+      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(members.length))));
       const rows = Math.max(1, Math.ceil(members.length / cols));
-      return {x:0,y:0,z:0,w:members.length ? cols*pitch+4 : 17,d:members.length ? rows*12+7 : 4,
+      return {x:0,y:0,z:0,w:members.length ? cols*pitch+4 : 17,d:members.length ? rows*8.8+5 : 4,
         dense:members.length>12, slots:members.map((v,j)=>({uuid:v.uuid,ghost:v.nics[0].network!==net.name,
-          x:(j%cols-(cols-1)/2)*pitch,z:(Math.floor(j/cols)-(rows-1)/2)*12}))};
+          x:(j%cols-(cols-1)/2)*pitch,z:(Math.floor(j/cols)-(rows-1)/2)*8.8-1.6}))};
     });
     const occupied=zones.map((z,i)=>i).filter(i=>zones[i].slots.length);
     const empty=zones.map((z,i)=>i).filter(i=>!zones[i].slots.length);
@@ -132,16 +132,16 @@
     let back=0;
     for(let row=0;row*columns<occupied.length;row++){
       const ids=occupied.slice(row*columns,(row+1)*columns),depth=Math.max(...ids.map(i=>zones[i].d));
-      let left=12;
-      ids.forEach(i=>{const z=zones[i];z.x=left+z.w/2;z.z=back+depth/2;z.y=row*2.5;left+=z.w+10;});
-      back+=depth+16;
+      let left=7;
+      ids.forEach(i=>{const z=zones[i];z.x=left+z.w/2;z.z=back+depth/2;z.y=row*3;left+=z.w+6;});
+      back+=depth+9;
     }
-    empty.forEach((i,j)=>{zones[i].x=22+(j%3)*23;zones[i].z=back+5+Math.floor(j/3)*10;zones[i].y=1;});
+    empty.forEach((i,j)=>{zones[i].x=16+(j%3)*20;zones[i].z=back+5+Math.floor(j/3)*10;zones[i].y=1;});
     return zones;
   }
   function nodeLayout(names, zones) {
-    const back=Math.max(12,...zones.map(z=>z.z+z.d/2))+19;
-    return names.map((name,i)=>({name,x:-22+i*14,z:back,y:0,w:12,d:8}));
+    const back=Math.max(12,...zones.map(z=>z.z+z.d/2))+11;
+    return names.map((name,i)=>({name,x:-27+i*12.5,z:back,y:0,w:12,d:8}));
   }
   // Saved positions are snapped to free grid cells, so stale or colliding
   // arrangements cannot put two models (and their captions) in one slot.

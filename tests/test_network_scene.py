@@ -11,5 +11,5 @@ def test_network_scene_node(script):
     if not shutil.which('node'):
         pytest.skip('Node.js is required for network scene checks')
     root = Path(__file__).resolve().parents[1]
-    result = subprocess.run(['node', str(root / 'tests/js' / script)], cwd=root, capture_output=True, text=True)
+    result = subprocess.run(['node', '--loader', './tests/scene-kit-loader.mjs', str(root / 'tests/js' / script)], cwd=root, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

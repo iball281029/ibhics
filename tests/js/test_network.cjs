@@ -71,6 +71,8 @@ console.log('Network simulation and 5–20 VM label collision checks passed');
 // rather than checking an unrelated grid of screen coordinates.
 async function checkDiorama() {
   const THREE = await import('../../ibhics/manager/static/vendor/three/three.module.min.js');
+  // Real models; only the WebGL-bound studio light, glow and backdrop are left out.
+  const kit = {...await import('../../ibhics/manager/static/scene-kit.js'),studio(){},createComposer:()=>({composer:null,bloom:null}),backdrop:()=>null};
   const fs = require('node:fs');
   const source = fs.readFileSync(require.resolve('../../ibhics/manager/static/network3d.js'), 'utf8').replace(/^import .*;$/gm, '');
   class Element {
@@ -117,7 +119,7 @@ async function checkDiorama() {
     const storage=new Map(),localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
     let pending=0;
     const motion={matches:true,addEventListener(){}};
-    const api=new Function('THREE','OrbitControls','window','document','matchMedia','ResizeObserver','MutationObserver','devicePixelRatio','localStorage','requestAnimationFrame','cancelAnimationFrame',source+'\nreturn {draw,layout,setView,finishDrag,selectVM,up,move,down,floorPoint,targetAt,reset,focusZone,readPrefs, snapshot:()=>({drag,nodes,labels,beams,particles,renderer,camera,controls,scans,lamps,zones,fitPoints,focusedZone,scene}),setDrag:d=>drag=d};')({...THREE,WebGLRenderer:Renderer},Controls,window,doc,()=>motion,class {observe(){}},class {observe(){}},2,localStorage,()=>++pending,()=>{pending=0;});
+    const api=new Function('kit','THREE','OrbitControls','window','document','matchMedia','ResizeObserver','MutationObserver','devicePixelRatio','localStorage','requestAnimationFrame','cancelAnimationFrame',source+'\nreturn {draw,layout,setView,finishDrag,selectVM,up,move,down,floorPoint,targetAt,reset,focusZone,readPrefs, snapshot:()=>({drag,nodes,labels,beams,particles,renderer,camera,controls,scans,lamps,zones,fitPoints,focusedZone,scene}),setDrag:d=>drag=d};')(kit,{...THREE,WebGLRenderer:Renderer},Controls,window,doc,()=>motion,class {observe(){}},class {observe(){}},2,localStorage,()=>++pending,()=>{pending=0;});
     storage.set('legacy:hologram',JSON.stringify({colors:{default:'#123456'},positions:{'vm-0:default':{x:999,z:999}}}));
     assert.equal(api.readPrefs('legacy').colors.default,'#123456');assert.equal(api.readPrefs('legacy').positions,undefined,'legacy positions discarded while colors carry over');
     assert.equal(storage.get('nw-topology-view'),'3d');
@@ -130,10 +132,10 @@ async function checkDiorama() {
     assert.equal(snapshot.nodes.filter(n=>n.userData.ghost).length,1,'secondary NIC has a ghost');
     assert.equal(snapshot.renderer.ratio,1.5);
     assert.equal(snapshot.controls.autoRotate,false);
-    let themeMaterial;snapshot.scene.traverse(o=>{if(!themeMaterial&&o.isMesh&&o.material?.color&&!o.material.map)themeMaterial=o.material;});
-    const darkColor=themeMaterial.color.getHex();doc.documentElement.dataset.theme='light';api.draw(1.01);
-    const hsl={};themeMaterial.color.getHSL(hsl);assert(hsl.l<=.381,'light theme uses ink-colored geometry');
-    doc.documentElement.dataset.theme='dark';api.draw(1.02);assert.equal(themeMaterial.color.getHex(),darkColor,'dark material palette restores exactly');
+    let neon;snapshot.scene.traverse(o=>{if(!neon&&o.material?.userData?.neon)neon=o.material;});
+    const darkColor=neon.emissive.getHex();doc.documentElement.dataset.theme='light';api.draw(1.01);
+    const hsl={};neon.emissive.getHSL(hsl);assert(hsl.l<=.34,'light theme uses ink-colored light');
+    doc.documentElement.dataset.theme='dark';api.draw(1.02);assert.equal(neon.emissive.getHex(),darkColor,'dark palette restores exactly');
     const primary=snapshot.labels.find(l=>l.uuid===vms[0].uuid&&l.kind==='vm');
     assert.equal(Array.from(primary.el.children[0].textContent).length,23);
     assert.equal(primary.el.children[1].textContent,vms[0].ips.join(', '));
@@ -162,13 +164,13 @@ async function checkDiorama() {
     const zoneLabel=snapshot.labels.find(l=>l.zone);
     assert(zoneLabel.el.textContent.endsWith(' VMs'),'zone captions include member counts');
     const originalTarget=snapshot.controls.target.clone();
+    const faded=[];snapshot.nodes.find(n=>n.userData.net===networks[1].name).traverse(o=>{if(o.material)faded.push([o.material,o.material.opacity]);});
     zoneLabel.el.onclick();
     assert.equal(api.snapshot().focusedZone,networks[0].name);
     assert(snapshot.controls.target.y===snapshot.zones[0].y+1);
-    const faded=snapshot.nodes.find(n=>n.userData.net===networks[1].name).children.find(n=>n.material);
-    assert(faded.material.opacity<faded.userData.focusOpacity);
+    assert(faded.every(([m,o])=>m.opacity>o*.08&&m.opacity<=o*.16),'other zones fade once, even with shared materials');
     zoneLabel.el.onclick();assert.equal(api.snapshot().focusedZone,null);
-    assert.equal(faded.material.opacity,faded.userData.focusOpacity);
+    assert(faded.every(([m,o])=>Math.abs(m.opacity-o)<.11),'focus restores every material');
     assert(snapshot.controls.target.distanceTo(originalTarget)<.01);
     const geometryVersion=snapshot.scene.children.filter(n=>n.geometry).map(n=>n.geometry.uuid);
     api.draw(1.001);
@@ -185,8 +187,7 @@ async function checkDiorama() {
       api.move(event);assert(Math.abs(dragged.position.y-zone.y-.76)<.01,'drag follows destination floor height');
       api.finishDrag(false);assert(dragged.position.equals(original));
     }
-    const vmLabels=snapshot.labels.filter(l=>l.kind==='vm');
-    assert(vmLabels.some(l=>!l.el.hidden)||vmLabels.every(l=>l.owner.userData.layer.dense),'sparse captions visible; dense floors use deliberate focus labels');
+    assert(snapshot.labels.filter(l=>l.uuid||l.zone).every(l=>l.el.hidden),'VM and zone names are printed on the models, not floating');
     const assertAttached=()=>{
       const snap=api.snapshot();
       snap.labels.filter(l=>!l.el.hidden).forEach(l=>{
@@ -194,19 +195,15 @@ async function checkDiorama() {
       });
     };
     assertAttached();
-    // Sparse floors deliberately show every caption; dense floors show active
-    // captions on demand rather than suppressing random colliding names.
-    for(const model of snapshot.nodes){
-      const label=snapshot.labels.find(l=>l.owner===model);
-      assert.equal(label.el.hidden,!!model.userData.layer.dense||snapshot.nodes.length*165*44>1114*700*.55);
-    }
+    // Pointing at a VM brings up its full caption.
+    const hovered=snapshot.labels.find(l=>l.uuid);hovered.el.onpointerenter();api.draw(1.025);assert.equal(hovered.el.hidden,false);
+    hovered.el.onpointerleave();api.draw(1.026);assert(hovered.el.hidden);
     // Orbit and zoom without rebuilding the scene; every rendered frame reprojects labels.
     const oldCamera=snapshot.camera.position.clone();snapshot.camera.position.add(new THREE.Vector3(8,0,-8));snapshot.controls.update();snapshot.camera.zoom=1.3;snapshot.camera.updateProjectionMatrix();
     api.draw(1.03);assertAttached();
     snapshot.camera.position.copy(oldCamera);snapshot.camera.zoom=1;snapshot.camera.updateProjectionMatrix();snapshot.controls.update();api.draw(1.04);
     $('#nw-labels').checked=false;api.draw(1.05);
     assert(api.snapshot().labels.filter(l=>!l.uuid&&!l.zone).every(l=>l.el.hidden),'label toggle hides infrastructure captions');
-    assert(api.snapshot().labels.filter(l=>l.zone).every(l=>!l.el.hidden),'floor captions stay visible with Labels off');
     $('#nw-labels').checked=true;api.draw(1.06);
     snapshot.beams.forEach(b=>b.curve.getPoints(32).forEach(p=>assert([p.x,p.y,p.z].every(Number.isFinite))));
     assert(snapshot.particles.length>0);
@@ -241,7 +238,7 @@ async function checkDiorama() {
       if(vmCount===8){
         const visible=api.snapshot().labels.filter(l=>!l.el.hidden).map(l=>({x:parseFloat(l.el.style.left),y:parseFloat(l.el.style.top),w:parseFloat(l.el.style.width),h:l.height}));
         visible.forEach((a,i)=>visible.slice(i+1).forEach(b=>assert(!core.overlaps(a,b,0),'all default captions remain separate at '+viewport[0])));
-        assert(api.snapshot().labels.filter(l=>l.uuid).every(l=>!l.el.hidden),'all eight VM names and IPs visible');
+        if(viewport[0]>=1114){const cube=api.snapshot().nodes[0],box=new THREE.Box3().setFromObject(cube),cam=api.snapshot().camera;const px=(box.max.x-box.min.x)/(cam.right-cam.left)*viewport[0];assert(px>=44,'VM cubes are large enough to read: '+px);}
       }
     }
     $('#nw-three').clientWidth=1114;$('#nw-three').clientHeight=700;api.reset();api.draw(3.6);
@@ -291,7 +288,7 @@ async function checkDiorama() {
     cancelled.position.x+=10;api.setDrag({node:cancelled,moved:true,original:before});api.finishDrag(false);
     assert(cancelled.position.equals(before));assert.equal(JSON.stringify(data.vms),draftBefore);
     data.networks.push({name:'empty',vlan:99});window.Network3D.update();api.draw(8);
-    const emptyLabel=api.snapshot().labels.find(l=>l.zone===api.snapshot().zones.at(-1));assert(emptyLabel);assert(emptyLabel.el.textContent.includes('No VMs'));assert.equal(emptyLabel.el.hidden,false);
+    const emptyLabel=api.snapshot().labels.find(l=>l.zone===api.snapshot().zones.at(-1));assert(emptyLabel);assert(emptyLabel.el.textContent.includes('No VMs'));assert(emptyLabel.el.hidden,'the floor carries the name');
     const emptyZone=api.snapshot().zones.at(-1);assert.equal(emptyLabel.position.x,emptyZone.x);assert.equal(emptyLabel.position.z,emptyZone.z+emptyZone.d/2);
     doc.hidden=true;const renders=api.snapshot().renderer.renders;api.draw(6);assert.equal(api.snapshot().renderer.renders,renders);
   }
