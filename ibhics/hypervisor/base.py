@@ -50,6 +50,7 @@ class DiskSpec:
     used_gb: float | None = None
     resource: str = ""
     cluster_id: str = ""
+    virtual_size: int | None = None
 
 
 @dataclass

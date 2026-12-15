@@ -76,6 +76,31 @@ def cdrom_element(iso: str | None, dev: str = "sda") -> ET.Element:
     return cdrom
 
 
+def storage_slice(source: ET.Element, virtual_size: int | None) -> None:
+    """Limit a rounded block allocation to the guest's original byte capacity."""
+    if virtual_size is None:
+        return
+    if isinstance(virtual_size, bool) or not isinstance(virtual_size, int) or virtual_size <= 0:
+        raise ValueError("Disk virtual size must be a positive byte count")
+    slices = ET.SubElement(source, "slices")
+    ET.SubElement(slices, "slice", type="storage", offset="0", size=str(virtual_size))
+
+
+def source_matches(disk: ET.Element, device: str, virtual_size: int | None) -> bool:
+    source = disk.find("source")
+    if source is None or source.get("dev") != device:
+        return False
+    if virtual_size is None:
+        return source.find("slices") is None
+    slices = source.findall("slices/slice")
+    return (
+        disk.find("driver") is not None
+        and disk.find("driver").get("type") == "raw"
+        and len(slices) == 1
+        and slices[0].attrib == {"type": "storage", "offset": "0", "size": str(virtual_size)}
+    )
+
+
 def disk_element(disk: DiskSpec, volume: str, dev: str, iothread: str | None = None) -> ET.Element:
     # Block disks name the LV itself: Debian's virt-aa-helper does not resolve
     # <source pool volume> for logical pools, so AppArmor would deny QEMU the device.
@@ -97,7 +122,8 @@ def disk_element(disk: DiskSpec, volume: str, dev: str, iothread: str | None = N
         if iothread is not None:
             driver.set("iothread", iothread)
     if disk.resource:
-        ET.SubElement(disk_el, "source", dev=f"/dev/drbd/by-res/{disk.resource}/0")
+        source = ET.SubElement(disk_el, "source", dev=f"/dev/drbd/by-res/{disk.resource}/0")
+        storage_slice(source, disk.virtual_size)
         ET.SubElement(disk_el, "serial").text = disk.resource
     elif block:
         ET.SubElement(disk_el, "source", dev=f"/dev/{vg_name(disk.pool)}/{volume}")
@@ -336,6 +362,8 @@ def build_domain_xml(spec: VMSpec, uuid: str | None = None) -> str:
         identity = (
             {"resource": disk.resource, "cluster_id": disk.cluster_id} if disk.resource else {}
         )
+        if disk.resource and disk.virtual_size is not None:
+            identity["virtual_size"] = str(disk.virtual_size)
         ET.SubElement(
             meta, f"{{{META_NS}}}disk", dev=dev, pool=disk.pool, volume=volume, **identity
         )

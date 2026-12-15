@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .base import InvalidState
-from .domain_xml import META_NS
+from .domain_xml import META_NS, source_matches
 
 CONFIG = Path("/etc/ibhics/distributed-disks.json")
 POOL = "ibhv-virtualstorage"
@@ -55,10 +55,15 @@ def disks_from_xml(definition):
             ),
             None,
         )
+        size = entry.get("virtual_size")
+        if size is not None and (not size.isdecimal() or int(size) <= 0):
+            raise InvalidState("Invalid distributed disk virtual size")
         if (
             disk is None
             or disk.find("source") is None
-            or disk.find("source").get("dev") != f"/dev/drbd/by-res/{resource}/0"
+            or not source_matches(
+                disk, f"/dev/drbd/by-res/{resource}/0", int(size) if size else None
+            )
             or entry.get("pool") != "virtualstorage"
             or not entry.get("cluster_id")
         ):
