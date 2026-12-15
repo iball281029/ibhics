@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Navigation destinations, role boundaries and keyboard/persistence behavior."""
 
 import shutil
