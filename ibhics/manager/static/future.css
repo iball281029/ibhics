@@ -29,14 +29,6 @@ body:not(.vm-console)::after {
   box-shadow: 0 0 0 76px var(--depth-grid), 0 0 0 152px var(--depth-grid);
   opacity: .4;
 }
-.rail {
-  background: radial-gradient(ellipse at 0 0, rgb(41 97 170 / 30%), transparent 45%),
-    linear-gradient(160deg, var(--rail), var(--rail-2));
-  border-right-color: rgb(116 149 255 / 18%);
-  box-shadow: 8px 0 36px -20px rgb(20 35 83 / 40%);
-}
-.rail a.active { background: linear-gradient(90deg, rgb(79 117 255 / 17%), transparent); }
-.rail a.active::before { box-shadow: 0 0 12px var(--brand); }
 .appbar {
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
@@ -134,7 +126,6 @@ body:not(.vm-console):not(.login-page)::before { background-size: 36px 36px; opa
   background: radial-gradient(ellipse at 96% 0, rgb(150 91 255 / 17%), transparent 65%),
     linear-gradient(110deg, color-mix(in srgb, var(--panel) 81%, #10c9df), var(--panel));
 }
-.rail { background: radial-gradient(ellipse at 5% 2%,#174b70,transparent 38%),linear-gradient(170deg,#0d1536,#25204f); }
 .sheet { box-shadow: 0 2px 0 var(--depth-edge) inset,0 16px 50px -30px rgb(52 75 167 / 38%); }
 .card:nth-child(3n+1), .stat-card:nth-child(3n+1) { border-top-color: #20c7df; }
 .card:nth-child(3n+2), .stat-card:nth-child(3n+2) { border-top-color: #9772f7; }
@@ -232,13 +223,5 @@ body.login-page footer { margin-top:28px;color:#7990af;font-size:10px; }
 :root[data-theme="dark"] th { color:#91adcf; }
 :root[data-theme="dark"] .tabs { gap:24px; }
 :root[data-theme="dark"] .tabs button.active { color:#66dbec;border-bottom-color:#4bcfe3; }
-:root[data-theme="dark"] .rail a { border-radius:10px;margin:1px 10px;width:calc(100% - 20px); }
-:root[data-theme="dark"] .rail-expanded .rail nav a { width:calc(100% - 20px);padding-left:14px; }
-:root[data-theme="dark"] .rail a.active { background:linear-gradient(90deg,rgb(30 161 204 / 24%),rgb(99 69 189 / 16%));color:#9ae9fa; }
-:root[data-theme="dark"] .rail a.active::before { left:0;top:12px;bottom:12px;background:#56d2e6;box-shadow:0 0 12px #38bdd4; }
-:root[data-theme="dark"] .rail .logo { background:transparent; }
-:root[data-theme="dark"] .rail { background:radial-gradient(ellipse at 0 0,#16364e,transparent 40%),linear-gradient(175deg,#101a32,#151830); }
 :root[data-theme="dark"] .toolbar { background:color-mix(in srgb,var(--panel) 88%,transparent); }
 @media(max-width:700px) { :root[data-theme="dark"] .appbar { height:64px; } }
-
-:root[data-theme="dark"] .rail a.active::before { width:3px;right:auto; }
