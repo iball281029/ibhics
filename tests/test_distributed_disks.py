@@ -77,7 +77,15 @@ class Linstor:
         elif (kind, action) == ("resource", "list"):
             data = self.resources
         elif (kind, action) == ("volume-definition", "list"):
-            data = self.volumes.get(rest[0], [])
+            if len(rest) != 2 or rest[0] != "-r":
+                return SimpleNamespace(
+                    returncode=2, stdout="", stderr="linstor: error: unrecognized arguments"
+                )
+            data = [
+                {**row, "volume_definitions": self.volumes.get(row["name"], [])}
+                for row in self.definitions
+                if row["name"] == rest[1]
+            ]
         elif (kind, action) == ("storage-pool", "list"):
             data = [
                 dict(
@@ -92,6 +100,8 @@ class Linstor:
             row = dict(name=rest[0], props={})
             if kind == "resource-group":
                 row["select_filter"] = dict(place_count=int(rest[2]), storage_pool_list=[dd.POOL])
+            else:
+                row["resource_group_name"] = rest[2]
             (self.groups if kind == "resource-group" else self.definitions).append(row)
         elif action == "set-property":
             rows = self.groups if kind == "resource-group" else self.definitions
@@ -192,6 +202,61 @@ def test_resize_rejects_shrink(provider):
         vol.resize(19 * 1024**3)
     vol.resize(30 * 1024**3)
     assert cli.calls[-1][-5:] == ["volume-definition", "set-size", vol.resource, "0", "31457280K"]
+
+
+def test_volume_list_requires_resource_filter(provider):
+    p, cli, vol = provision(provider)
+    with pytest.raises(InvalidState, match="unrecognized arguments"):
+        p.command("volume-definition", "list", vol.resource, machine=True)
+    assert p.volumes(vol.resource) == cli.volumes[vol.resource]
+    assert cli.calls[-1][-5:] == [
+        "--machine-readable",
+        "volume-definition",
+        "list",
+        "-r",
+        vol.resource,
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows", [[], [{"name": RESOURCE}], [{"name": RESOURCE, "volume_definitions": []}]]
+)
+def test_volumes_empty_response(provider, rows):
+    p, _cli = provider
+    p.command = Mock(return_value=rows)
+    assert p.volumes(RESOURCE) == []
+
+
+def test_volumes_unwraps_one_section_and_filters_exact_resource(provider):
+    p, _cli = provider
+    volumes = [dict(volume_number=n, size_kib=(n + 1) * 1024) for n in range(2)]
+    rows = [
+        dict(name="ibvm-" + "b" * 32, volume_definitions=[dict(size_kib=999999)]),
+        dict(
+            name=RESOURCE,
+            props={},
+            resource_group_name="ibhics-vmdisks-rf2",
+            volume_definitions=volumes,
+        ),
+    ]
+    p.run = Mock(return_value=SimpleNamespace(returncode=0, stdout=json.dumps([rows]), stderr=""))
+    assert p.command("volume-definition", "list", "-r", RESOURCE, machine=True) == rows
+    assert p.volumes(RESOURCE) == volumes
+
+
+@pytest.mark.parametrize("operation", ["info", "resize", "capacity"])
+def test_volume_consumers_use_filtered_list(provider, operation):
+    p, cli, vol = provision(provider)
+    cli.calls.clear()
+    if operation == "info":
+        assert vol.info() == (0, 20 * 1024**3, 20 * 1024**3)
+    elif operation == "resize":
+        vol.resize(30 * 1024**3)
+    else:
+        assert p.capacity(2)["allocated_gib"] == 20
+    lists = [cmd for cmd in cli.calls if "volume-definition" in cmd and "list" in cmd]
+    assert len(lists) == 1
+    assert lists[0][-4:] == ["volume-definition", "list", "-r", vol.resource]
 
 
 @pytest.mark.parametrize(

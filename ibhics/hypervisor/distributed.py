@@ -263,6 +263,17 @@ class Provider:
                 f"Distributed disk requires {rf} UpToDate replicas; found {copies}"
             )
 
+    def volumes(self, resource):
+        """Flatten LINSTOR's resource-definition rows for the requested disk."""
+        valid_resource(resource)
+        rows = self.command("volume-definition", "list", "-r", resource, machine=True)
+        return [
+            volume
+            for row in rows
+            if row["name"] == resource
+            for volume in row.get("volume_definitions", [])
+        ]
+
     def capacity(self, rf):
         """Logical thin-pool total after reserves and distinct-node replication."""
         import math
@@ -295,8 +306,7 @@ class Provider:
             if row.get("props", {}).get(OWNER) != self.cluster_id:
                 continue
             valid_resource(row["name"])
-            volumes = self.command("volume-definition", "list", row["name"], machine=True)
-            allocated += sum(v["size_kib"] for v in volumes) / 1024**2
+            allocated += sum(v["size_kib"] for v in self.volumes(row["name"])) / 1024**2
         return {
             "available_gib": max(0, total - allocated),
             "allocated_gib": allocated,
@@ -306,7 +316,7 @@ class Provider:
 
     def resize(self, resource, size_bytes):
         self.lookup(resource)
-        current = self.command("volume-definition", "list", resource, machine=True)
+        current = self.volumes(resource)
         if len(current) != 1 or size_bytes < current[0]["size_kib"] * 1024:
             raise InvalidState("Distributed disks cannot shrink")
         self.command("volume-definition", "set-size", resource, "0", f"{size_bytes // 1024}K")
@@ -381,7 +391,7 @@ class Volume:
 
     def info(self):
         self.provider.lookup(self.resource)
-        rows = self.provider.command("volume-definition", "list", self.resource, machine=True)
+        rows = self.provider.volumes(self.resource)
         size = rows[0]["size_kib"] * 1024
         return 0, size, size
 
