@@ -281,7 +281,8 @@ class ContainerSpec:
             # Environment values and Compose files often hold passwords: names only.
             app = dict(data["app"])
             app["env"] = sorted(app.get("env") or {})
-            if app.get("compose"):
+            # A remote node's spec is public already (compose True): keep its ports.
+            if isinstance(app.get("compose"), str) and app["compose"]:
                 app["ports"] = compose_ports(app["compose"])  # for the Open links
             app["compose"] = bool(app.get("compose"))
             data["app"] = app
