@@ -11,7 +11,17 @@ import logging
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, WebSocket, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    WebSocket,
+    status,
+)
 
 from .. import __version__, console
 from ..backup import BackupCancelled, BackupTarget, NodeBackup
@@ -58,7 +68,7 @@ from ..manager.schemas import (
 )
 from ..storage_acl import ACLUpdateIn, GatewayACLIn, node_acl
 from ..storage_cache import CacheModeIn, cache_status, set_cache_mode
-from ..storage_distributed import LinstorCommand, execute_command
+from ..storage_distributed import DistributedConfig, LinstorCommand, execute_command, save_config
 from ..storage_manager_agent import ManagerAddNodeIn, ManagerRFIn, manager_job
 from ..storage_node import NodeProvisionIn, provision
 from ..storage_scaleout import SatelliteIn, satellite_disks
@@ -301,6 +311,10 @@ def create_agent_app(
         )
 
     if role == NodeRole.COMPUTE:
+
+        @api.put("/virtual-storage/distributed-config")
+        def storage_distributed_config(body: DistributedConfig) -> dict:
+            return save_config(body, node=name)
 
         @api.post("/virtual-storage/linstor")
         def storage_linstor(body: LinstorCommand) -> dict:
@@ -616,6 +630,14 @@ def create_agent_app(
         def create_snapshot(uuid: str, body: SnapshotIn) -> SnapshotOut:
             snap = driver.create_snapshot(uuid, body.name, body.description, body.restart)
             return SnapshotOut(**asdict(snap))
+
+        @api.get("/vms/{uuid}/distributed-storage")
+        def distributed_storage_status(uuid: str) -> dict:
+            return driver.distributed_transfer_status(uuid)
+
+        @api.post("/vms/{uuid}/distributed-storage/{action}")
+        def distributed_storage_transfer(uuid: str, action: str, rf: int = Body(2)) -> dict:
+            return driver.distributed_transfer(uuid, action, rf)
 
         @api.post("/vms/{uuid}/move-disks", response_model=VMOut)
         def move_disks(uuid: str, body: DiskMovesIn) -> VMOut:

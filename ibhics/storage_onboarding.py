@@ -358,6 +358,11 @@ class StorageOnboarding:
             row = {**result, "selection": selection.model_dump()}
             catalog["nodes"][member.name] = row
             self._save_catalog(catalog)
+            errors = self.sync_distributed_config(
+                runtime["created"], catalog, runtime["controller_node"]
+            )
+            if errors:
+                report("Distributed config delivery pending: " + ", ".join(sorted(errors)))
             return row
         except Exception as exc:
             try:

@@ -81,15 +81,20 @@ class StorageJobs:
         try:
             self._save(job)
 
-            def update(step: str) -> None:
+            def update(step: str, percent: float | None = None) -> None:
                 with self._mutex:
+                    if job["state"] not in ("queued", "running"):
+                        return
                     job.update(step=step)
+                    if percent is not None:
+                        job["percent"] = percent
                     self._save(job)
 
             def perform() -> None:
                 try:
-                    job.update(state="running")
-                    self._save(job)
+                    with self._mutex:
+                        job.update(state="running")
+                        self._save(job)
                     result = work(update)
                     job.update(state="done", step="Completed", result=result)
                 except Exception as exc:
@@ -97,10 +102,13 @@ class StorageJobs:
                 finally:
                     job["finished"] = datetime.now(UTC).isoformat()
                     try:
-                        self._save(job)
-                        archive = self.root / (job["id"] + ".json")
-                        archive.write_text(json.dumps(job))
-                        archive.chmod(0o600)
+                        with self._mutex:
+                            self._save(job)
+                            archive = self.root / (job["id"] + ".json")
+                            temporary = archive.with_suffix(".tmp")
+                            temporary.write_text(json.dumps(job))
+                            temporary.chmod(0o600)
+                            temporary.replace(archive)
                     finally:
                         lock.close()
 

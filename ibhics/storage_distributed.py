@@ -6,12 +6,15 @@ import json
 import os
 import re
 import socket
+import tempfile
 import uuid
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .hypervisor.base import InvalidState
+
+SHARED_STATE = Path("/mnt/ibhics/virtualstorage/.ibhics-manager")
 
 RUNTIME = Path("/var/lib/ibhics/virtual-storage-runtime")
 
@@ -35,6 +38,8 @@ def storage_nodes(created, catalog):
 def provider_config(created, catalog, *, node, owner, address="", token=""):
     if node not in storage_nodes(created, catalog):
         raise InvalidState("This compute is not a Virtual Storage data node")
+    if owner != node and (not address or not token):
+        raise InvalidState("Controller agent address and token are required on this compute")
     return dict(
         controller="http://127.0.0.1:3370",
         cluster_id=cluster_identity(created),
@@ -49,7 +54,6 @@ def discover_config():
 
     node = os.environ.get("IBHICS_NODE_NAME", socket.gethostname())
     path = Path(os.environ.get("IBHICS_STATE_FILE", "/var/lib/ibhics/cluster.json"))
-    membership = json.loads(path.read_text()) if path.exists() else {"members": []}
     local = RUNTIME / "created.json"
     if local.exists():
         return provider_config(
@@ -60,31 +64,98 @@ def discover_config():
             node=node,
             owner=node,
         )
-    for member in membership["members"]:
-        if member["name"] == node or member["role"] != "compute":
-            continue
-        token = member.get("agent_token") or os.environ.get("IBHICS_CLUSTER_TOKEN", "")
-        client = AgentClient(member["address"], token)
+    paths = [
+        path,
+        Path(os.environ.get("IBHICS_SHARED_STATE") or SHARED_STATE) / "state/cluster.json",
+    ]
+    reasons = []
+    for path in dict.fromkeys(paths):
         try:
-            response = client.request("GET", "/virtual-storage/manager-status")
-            response.raise_for_status()
-            state = response.json()
-            if state.get("created"):
-                return provider_config(
-                    state["created"],
-                    state.get("scaleout", {}),
-                    node=node,
-                    owner=member["name"],
-                    address=member["address"],
-                    token=token,
-                )
-        except Exception:
+            membership = json.loads(path.read_text())
+            if not isinstance(membership, dict):
+                raise ValueError("membership must be an object")
+            members = membership["members"]
+            if not isinstance(members, list):
+                raise ValueError("members must be a list")
+        except (OSError, ValueError, KeyError) as exc:
+            reasons.append(f"{path}: {type(exc).__name__}")
             continue
-        finally:
-            client._http.close()
+        if not members:
+            reasons.append(f"{path}: membership is empty")
+        for member in members:
+            if not isinstance(member, dict):
+                reasons.append(f"{path}: invalid member entry")
+                continue
+            if member.get("name") == node or member.get("role") != "compute":
+                continue
+            token = member.get("agent_token") or os.environ.get("IBHICS_CLUSTER_TOKEN", "")
+            if not token:
+                reasons.append(f"{member.get('name')}: missing agent token")
+                continue
+            client = None
+            try:
+                client = AgentClient(member["address"], token)
+                response = client.request("GET", "/virtual-storage/manager-status")
+                response.raise_for_status()
+                state = response.json()
+                if state.get("created"):
+                    return provider_config(
+                        state["created"],
+                        state.get("scaleout", {}),
+                        node=node,
+                        owner=member["name"],
+                        address=member["address"],
+                        token=token,
+                    )
+                reasons.append(f"{member.get('name')}: no controller creation state")
+            except InvalidState:
+                raise
+            except Exception as exc:
+                # Never include exception text: transport errors may contain credentials.
+                reasons.append(
+                    f"{member.get('name')}: controller query failed ({type(exc).__name__})"
+                )
+            finally:
+                if client is not None:
+                    client._http.close()
     raise InvalidState(
-        "Distributed disks are not configured on this compute; controller unavailable"
+        "Distributed disks are not configured on this compute; "
+        "controller unavailable; " + "; ".join(reasons)
     )
+
+
+class DistributedConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    controller: str
+    cluster_id: str
+    node: str
+    nodes: list[str]
+    agent: str | None = None
+    token: str | None = None
+
+
+def save_config(body: DistributedConfig, *, node: str):
+    from .hypervisor.distributed import CONFIG, Provider
+
+    config = body.model_dump(exclude_none=True)
+    if body.node != node:
+        raise ValueError("Distributed config is for a different compute")
+    Provider(config)  # Validate identity and loopback controller before writing.
+    if body.agent and not body.token:
+        raise ValueError("Controller agent token is required")
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(config, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            temporary.replace(CONFIG)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return {"configured": True}
 
 
 class LinstorCommand(BaseModel):

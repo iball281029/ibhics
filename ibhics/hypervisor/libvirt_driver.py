@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import select
 import shutil
 import subprocess
 import tempfile
@@ -883,6 +884,16 @@ class LibvirtDriver(HypervisorDriver):
                 return
             raise
 
+    def distributed_transfer(self, uuid: str, action: str, rf: int = 2) -> dict:
+        from .storage_transfer import Transfer
+
+        return Transfer(self, uuid).run(action, rf)
+
+    def distributed_transfer_status(self, uuid: str) -> dict:
+        from .storage_transfer import Transfer
+
+        return Transfer(self, uuid).status()
+
     def disk_move_progress(self, uuid: str) -> dict:
         return dict(self._moves.get(uuid, {}))
 
@@ -991,15 +1002,43 @@ class LibvirtDriver(HypervisorDriver):
         fmt = "qcow2" if backend == "file" else "raw"
         proc = subprocess.Popen(
             ["qemu-img", "convert", "-p", "-n", "-f", src_fmt, "-O", fmt, src, dest],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )  # fmt: skip
         buf = b""
-        while chunk := proc.stdout.read1(256):
-            buf = (buf + chunk)[-200:]
-            for m in QEMU_IMG_PROGRESS.finditer(buf.decode(errors="replace")):
-                progress(float(m.group(1)))
-        if proc.wait():
-            raise InvalidState(f"copying the disk failed: {proc.stderr.read().decode()[-400:]}")
+        deadline = time.monotonic() + 86400
+        reported = -1.0
+        try:
+            while True:
+                if time.monotonic() > deadline:
+                    raise InvalidState("Disk conversion timed out")
+                ready, _, _ = select.select([proc.stdout], [], [], 0.5)
+                if ready:
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    buf = (buf + chunk)[-4000:]
+                    for match in QEMU_IMG_PROGRESS.finditer(buf.decode(errors="replace")):
+                        percent = float(match.group(1))
+                        if percent > reported:
+                            progress(percent)
+                            reported = percent
+                elif proc.poll() is not None:
+                    break
+            if proc.wait():
+                raise InvalidState(
+                    f"copying the disk failed: {buf.decode(errors='replace')[-400:]}"
+                )
+        except BaseException:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            raise
+        finally:
+            proc.stdout.close()
 
     def _block_copy(self, dom, dev: str, dest: str, backend: str, progress) -> None:
         if backend == "file":

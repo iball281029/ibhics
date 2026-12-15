@@ -200,6 +200,16 @@ class RemoteDriver(HypervisorDriver):
         resp = self._client.request("POST", f"/vms/{uuid}/move-disks", json=body, timeout=None)
         return info_from_json(self._ok(resp, uuid).json())
 
+    def distributed_transfer(self, uuid: str, action: str, rf: int = 2) -> dict:
+        response = self._client.request(
+            "POST", f"/vms/{uuid}/distributed-storage/{action}", json=rf, timeout=None
+        )
+        return self._ok(response, uuid).json()
+
+    def distributed_transfer_status(self, uuid: str) -> dict:
+        response = self._client.request("GET", f"/vms/{uuid}/distributed-storage")
+        return self._ok(response, uuid).json()
+
     def disk_move_progress(self, uuid: str) -> dict:
         try:
             resp = self._client.request("GET", f"/vms/{uuid}/move-disks", timeout=10)
