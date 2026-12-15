@@ -547,14 +547,14 @@ const load = (...names) => Promise.all(names.map((n) => {
 // VM moves. Running ones show their current step and how far along they are.
 function allTasks() {
   const tasks = [
-    ...(state.storageJobs || []).map(j => ({kind:"Storage", title:j.kind === "add-storage-node" ? "Add storage node" : j.kind, id:`storage-${j.id}`, sub:j.payload?.node || "Virtual Storage", state:j.state === "interrupted" ? "failed" : j.state, step:j.step, created:j.created, finished:j.finished, error:j.error})),
+    ...(state.storageJobs || []).map(j => ({kind:"Storage", title:j.kind === "add-storage-node" ? "Add storage node" : j.kind, id:`storage-${j.id}`, sub:j.payload?.vm || j.payload?.node || "Virtual Storage", percent:j.percent, state:j.state === "interrupted" ? "failed" : j.state, step:j.step, created:j.created, finished:j.finished, error:j.error})),
     ...(state.applicationJobs || []).map(j => ({kind:"Application " + j.kind, title:j.id, id:j.id, sub:(j.nodes || []).join(" → "), state:j.state, step:j.detail, created:j.created, help:j.help, error:j.state === "failed" || j.state === "interrupted" ? j.detail : ""})),
     ...(state.approvalJobs || []).map(j => ({kind:"Approval", title:j.path, id:j.id, sub:`Requested by ${j.requester}${j.approver ? " · reviewed by " + j.approver : ""}`, state:j.state === "pending" ? "queued" : j.state === "executed" ? "done" : j.state, step:j.state === "pending" ? "รออนุมัติจาก admin อีกคน" : j.state, created:j.created})),
     ...state.imports.map((j) => ({
       kind: "Import", title: j.name, sub: `from ${j.source} to ${j.node}`, state: j.state,
       step: j.step, percent: j.percent, created: j.created, finished: j.finished, error: j.error, help: j.help, log: j.id, id: j.id, result: j.result,
     })),
-    ...state.jobs.map((j) => ({
+    ...state.jobs.filter(j => !j.kind.startsWith("distributed-")).map((j) => ({
       kind: JOB_KINDS[j.kind] || "Backup", title: j.vm, sub: j.kind === "rename" ? j.target : j.kind.startsWith("container") ? `container · ${j.target}` : j.kind.startsWith("ct-") ? `container · ${j.target}` : j.kind.startsWith("snapshot") ? `snapshot ${j.target}` : `${j.kind === "restore" ? "from" : "to"} ${j.target}`,
       state: j.state, step: j.step || "", percent: j.percent ?? null, created: j.created, finished: j.finished, error: j.error, help: j.help, id: j.id, result: j.result,
     })),
@@ -1204,6 +1204,8 @@ function vmMenu(vm, { summary = false, compact = false } = {}) {
         <button data-vm="poweroff" data-id="${vm.uuid}">Power off</button>` : ""}
       ${vm.state === "paused" ? `<button data-vm="console" data-id="${vm.uuid}" data-name="${esc(vm.name)}">Console</button><button data-vm="poweroff" data-id="${vm.uuid}">Power off</button>` : ""}
       ${vm.template ? "" : `<button data-vm="migrate" data-id="${vm.uuid}" data-name="${esc(vm.name)}" data-node="${esc(vm.node)}">Migrate… (host or storage)</button>`}
+      ${(vm.disks || []).some(d => d.pool === "virtualstorage" && !d.resource) ? `<button data-vm="distributed-move" data-id="${vm.uuid}">Move to distributed storage</button>` : ""}
+      ${["done", "recovering", "moving"].includes(state.storageTransfers?.[vm.uuid]?.state) ? `<button data-vm="distributed-rollback" data-id="${vm.uuid}">Rollback storage move</button>${state.storageTransfers?.[vm.uuid]?.state === "done" ? `<button data-vm="distributed-cleanup" data-id="${vm.uuid}">Clean up old copy</button>` : ""}` : ""}
       ${multi && !vm.template ? `<button data-vm="ha" data-id="${vm.uuid}" data-name="${esc(vm.name)}" title="Start this VM on another node if its node fails (shared storage only)">${state.ha?.has(vm.uuid) ? "Turn off HA restart" : "Turn on HA restart"}</button>` : ""}
       ${multi && !vm.template && canManage("cluster") && state.balance ? `<button data-vm="balance" data-id="${vm.uuid}" data-name="${esc(vm.name)}" aria-pressed="${state.balance.settings.no_move.includes(vm.uuid)}">${state.balance.settings.no_move.includes(vm.uuid) ? "✓ " : ""}Don't move automatically</button>` : ""}
       ${summary ? `<button data-vm="edit" data-id="${vm.uuid}">Settings</button>` : ""}
@@ -1693,6 +1695,22 @@ async function vmAction(e) {
   if (!btn) return;
   btn.closest("details")?.removeAttribute("open");
   const { vm: act, id, name } = btn.dataset;
+  if (act.startsWith("distributed-")) {
+    const action = act.slice("distributed-".length);
+    try {
+      if (action !== "move") {
+        const status = await api(`/vms/${enc(id)}/distributed-storage`);
+        if (!status.disks?.length || ["cleaned", "rolled-back"].includes(status.state)) {
+          throw new Error("No retained old copy is available for this VM.");
+        }
+      }
+      if (action === "cleanup" && !confirm("Permanently remove the retained NFS copies? Rollback will no longer be available.")) return;
+      await post(`/vms/${enc(id)}/distributed-storage/${action}`);
+      toast("Storage task started. Follow disk progress in Tasks.");
+      location.hash = "tasks";
+    } catch (err) { fail(err); }
+    return;
+  }
   if (act === "console") {
     window.open(`console.html?${new URLSearchParams({ vm: id, name })}`, `console-${id}`, "width=1100,height=760");
     return;
@@ -4415,6 +4433,10 @@ async function renderVMDetail() {
     $("#vm-subtitle").textContent = "It may have been deleted, or moved and renamed.";
     ["#vm-actions", "#vm-stats", "#vm-general", "#vm-guest", "#vm-net", "#vm-hw", "#vm-backups", "#vm-feed", "#vm-snaps", "#vm-alerts"].forEach((id) => { $(id).innerHTML = ""; });
     return;
+  }
+  state.storageTransfers ||= {};
+  if ((vm.disks || []).some(d => d.resource)) {
+    state.storageTransfers[uuid] = await api(`/vms/${enc(uuid)}/distributed-storage`).catch(() => ({}));
   }
   let g = null;
   if (vm.state === "running") g = await api(`/vms/${uuid}/guest`).catch(() => null);

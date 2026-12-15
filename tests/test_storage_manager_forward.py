@@ -187,7 +187,10 @@ def owner_agent(manager, empty, monkeypatch, tmp_path):
         def request(self, method, path, **kwargs):
             assert not self.is_closed
             requests.append((self.address, method, path, kwargs))
-            if path == "/virtual-storage/inventory":
+            if path == "/virtual-storage/distributed-config":
+                assert method == "PUT"
+                result = {"configured": True}
+            elif path == "/virtual-storage/inventory":
                 result = current
             elif path == "/virtual-storage/satellite":
                 assert kwargs["json"]["confirm_wipe"] is True
@@ -263,6 +266,14 @@ def test_agent_executes_shim_and_keeps_clients_until_job_finishes(owner_agent):
     assert len([r for r in env.requests if r[2] == "/virtual-storage/job"]) == 2
     catalog = json.loads((env.root / "scaleout.json").read_text())
     assert catalog["nodes"]["node3"]["selection"] == env.payload["selection"]
+    configs = {
+        r[3]["json"]["node"]: r[3]["json"]
+        for r in env.requests
+        if r[2] == "/virtual-storage/distributed-config"
+    }
+    assert set(configs) == {"node1", "node2", "node3"}
+    assert configs["node3"]["token"] == "token-1"
+    assert configs["node3"]["agent"] == env.payload["members"][0]["address"]
     history = env.client.get("/agent/v1/virtual-storage/manager-jobs").json()
     assert history[0]["id"] == job["id"]
     assert [c[:3] for c in env.calls] == [

@@ -43,6 +43,7 @@ class ManagerCluster:
                         display_name=m.name,
                         address=m.address,
                         role=m.role,
+                        agent_token=m.token or token,
                         local=m.name == name,
                         driver=driver if m.name == name else None,
                         client=AgentClient(m.address, m.token or token),

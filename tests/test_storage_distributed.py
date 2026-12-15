@@ -393,3 +393,191 @@ def test_proxy_cannot_mutate_another_clusters_disk(tmp_path):
             run=cli,
         )
     assert len(cli.calls) == 1 and cli.calls[0][-2:] == ["resource-definition", "list"]
+
+
+@pytest.mark.parametrize("shared_env", [True, False])
+def test_agent_only_discovers_from_shared_manager_membership(tmp_path, monkeypatch, shared_env):
+    shared = tmp_path / "shared"
+    (shared / "state").mkdir(parents=True)
+    (shared / "state/cluster.json").write_text(
+        json.dumps(
+            {
+                "members": [
+                    dict(
+                        name="node1",
+                        role="compute",
+                        address="http://controller:8007",
+                        agent_token="secret",
+                    )
+                ]
+            }
+        )
+    )
+    monkeypatch.setenv("IBHICS_STATE_FILE", str(tmp_path / "absent"))
+    monkeypatch.setenv("IBHICS_NODE_NAME", "compute3")
+    monkeypatch.setattr("ibhics.storage_distributed.RUNTIME", tmp_path / "absent-runtime")
+    monkeypatch.setattr("ibhics.storage_distributed.SHARED_STATE", shared)
+    if shared_env:
+        monkeypatch.setenv("IBHICS_SHARED_STATE", str(shared))
+    else:
+        monkeypatch.delenv("IBHICS_SHARED_STATE", raising=False)
+
+    def handler(request):
+        assert request.headers["X-Ibhics-Token"] == "secret"
+        return httpx.Response(200, json=dict(created=CREATED, scaleout=CATALOG))
+
+    def client(address, token):
+        return AgentClient(
+            address,
+            token,
+            http=httpx.Client(base_url=address, transport=httpx.MockTransport(handler)),
+        )
+
+    monkeypatch.setattr("ibhics.cluster.remote.AgentClient", client)
+    assert discover_config()["agent"] == "http://controller:8007"
+
+
+def test_discovery_reports_missing_membership_without_network(tmp_path, monkeypatch):
+    monkeypatch.setenv("IBHICS_STATE_FILE", str(tmp_path / "absent"))
+    monkeypatch.setenv("IBHICS_SHARED_STATE", str(tmp_path / "shared"))
+    monkeypatch.setattr("ibhics.storage_distributed.RUNTIME", tmp_path / "runtime")
+    with pytest.raises(InvalidState, match="cluster.json: FileNotFoundError"):
+        discover_config()
+
+
+def test_agent_config_is_authenticated_atomic_private_and_bound_to_compute(tmp_path, monkeypatch):
+    config_path = tmp_path / "etc/distributed-disks.json"
+    monkeypatch.setattr(dd, "CONFIG", config_path)
+    client = TestClient(
+        create_agent_app(
+            "compute3", NodeRole.COMPUTE, "secret", FakeDriver(), storage_root=tmp_path / "storage"
+        )
+    )
+    config = provider_config(
+        CREATED,
+        CATALOG,
+        node="compute3",
+        owner="node1",
+        address="http://controller:8007",
+        token="controller-token",
+    )
+    url = "/agent/v1/virtual-storage/distributed-config"
+    assert client.put(url, json=config).status_code == 401
+    headers = {"X-Ibhics-Token": "secret"}
+    assert client.put(url, json=config, headers=headers).status_code == 200
+    assert json.loads(config_path.read_text()) == config
+    assert config_path.stat().st_mode & 0o777 == 0o600
+    bad = {**config, "node": "another-node"}
+    assert client.put(url, json=bad, headers=headers).status_code == 422
+    assert json.loads(config_path.read_text()) == config
+    assert list(config_path.parent.iterdir()) == [config_path]
+
+
+def test_manager_status_pushes_owner_config_to_all_compute_and_reports_retry(tmp_path, monkeypatch):
+    root = runtime(tmp_path)
+    sent = {}
+    members = [
+        SimpleNamespace(
+            name=name,
+            local=name == "node1",
+            address="http://" + name + ":8007",
+            agent_token="owner-secret" if name == "node1" else "peer-secret",
+            client=Mock(),
+        )
+        for name in ("node1", "node2", "compute3")
+    ]
+    cluster = SimpleNamespace(
+        members=lambda: members,
+        compute_members=lambda: members,
+        member=lambda name: next(m for m in members if m.name == name),
+        _token="cluster-token",
+    )
+
+    def remote(member, method, path, **kwargs):
+        assert method == "PUT" and path.endswith("/distributed-config")
+        sent[member.name] = kwargs["json"]
+        if member.name == "compute3":
+            raise RuntimeError("offline")
+        return {"configured": True}
+
+    monkeypatch.setattr("ibhics.storage_cluster.remote", remote)
+    monkeypatch.setattr(StorageController, "_gateway", staticmethod(lambda: []))
+    result = StorageController(cluster, root).status()
+    assert set(sent) == {"node1", "node2", "compute3"}
+    assert sent["compute3"]["agent"] == "http://node1:8007"
+    assert sent["compute3"]["token"] == "owner-secret"
+    assert result["config_errors"] == {"compute3": "RuntimeError"}
+    assert "agent" not in sent["node1"]
+
+
+def test_manager_local_compute_uses_local_agent_url_and_token(tmp_path, monkeypatch):
+    root = runtime(tmp_path)
+    local = SimpleNamespace(name="node1", address=None, local=True, agent_token="", client=None)
+    cluster = SimpleNamespace(
+        member=lambda name: local,
+        compute_members=lambda: [local],
+        local_agent="http://local:8007",
+        _token="local-token",
+    )
+    calls = []
+    http = httpx.Client(
+        base_url=cluster.local_agent,
+        transport=httpx.MockTransport(
+            lambda request: calls.append(request) or httpx.Response(200, json={"configured": True})
+        ),
+    )
+
+    def client(address, token):
+        assert address == cluster.local_agent and token == "local-token"
+        return AgentClient(address, token, http=http)
+
+    monkeypatch.setattr("ibhics.cluster.remote.AgentClient", client)
+    assert StorageController(cluster, root).sync_distributed_config(CREATED, CATALOG, "node1") == {}
+    assert json.loads(calls[0].content)["node"] == "node1"
+    assert http.is_closed
+
+
+def test_failed_config_replace_preserves_previous_private_file(tmp_path, monkeypatch):
+    from ibhics.storage_distributed import DistributedConfig, save_config
+
+    config_path = tmp_path / "distributed-disks.json"
+    config_path.write_text("previous")
+    monkeypatch.setattr(dd, "CONFIG", config_path)
+
+    def fail_replace(self, target):
+        raise OSError("atomic replacement failed")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    config = provider_config(
+        CREATED,
+        CATALOG,
+        node="compute3",
+        owner="node1",
+        address="http://controller:8007",
+        token="secret",
+    )
+    with pytest.raises(OSError, match="atomic replacement failed"):
+        save_config(DistributedConfig(**config), node="compute3")
+    assert config_path.read_text() == "previous"
+    assert list(tmp_path.iterdir()) == [config_path]
+
+
+@pytest.mark.parametrize(
+    "membership", [[], {"members": "invalid"}, {"members": [None]}, {"members": []}]
+)
+def test_bad_local_membership_reports_cause(tmp_path, monkeypatch, membership):
+    path = tmp_path / "cluster.json"
+    path.write_text(json.dumps(membership))
+    monkeypatch.setenv("IBHICS_STATE_FILE", str(path))
+    monkeypatch.setenv("IBHICS_SHARED_STATE", str(tmp_path / "absent-shared"))
+    monkeypatch.setattr("ibhics.storage_distributed.RUNTIME", tmp_path / "absent-runtime")
+    with pytest.raises(InvalidState, match="cluster.json:"):
+        discover_config()
+
+
+@pytest.mark.parametrize("address,token", [("", "secret"), ("http://controller:8007", "")])
+def test_peer_config_requires_controller_address_and_credentials(address, token):
+    with pytest.raises(InvalidState, match="address and token"):
+        provider_config(
+            CREATED, CATALOG, node="compute3", owner="node1", address=address, token=token
+        )
