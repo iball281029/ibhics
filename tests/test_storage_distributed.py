@@ -75,6 +75,10 @@ def runtime(tmp_path):
         (["resource", "create", "node1", RESOURCE, "--drbd-diskless", "--force"], False),
         (["volume-definition", "set-size", RESOURCE, "1", "20K"], False),
         (["volume-definition", "create", RESOURCE, "-1G"], False),
+        (["volume-definition", "list", RESOURCE], True),
+        (["volume-definition", "list", "-r", RESOURCE], False),
+        (["volume-definition", "list", "-r", "virtualstorage"], True),
+        (["volume-definition", "list", "-r", RESOURCE, RESOURCE], True),
         (["resource", "list", "--help"], True),
         (["resource", "list"], False),
         (["resource-definition", "delete", RESOURCE], True),
@@ -83,6 +87,15 @@ def runtime(tmp_path):
 def test_proxy_rejects_every_command_outside_exact_patterns(args, machine):
     with pytest.raises(ValueError, match="whitelist"):
         validate_command(args, machine, cluster_id=CLUSTER, nodes={"node1", "node2", "compute3"})
+
+
+def test_proxy_allows_filtered_machine_volume_list():
+    validate_command(
+        ["volume-definition", "list", "-r", RESOURCE],
+        True,
+        cluster_id=CLUSTER,
+        nodes={"node1", "node2", "compute3"},
+    )
 
 
 def test_agent_requires_auth_and_controller_and_rejects_before_cli(tmp_path, monkeypatch):
@@ -152,11 +165,16 @@ def test_provider_entire_lifecycle_via_authenticated_proxy_with_only_local_drbd(
     )
     provider = dd.Provider(config, run=local_run)
     volume = provider.create(20, 2)
+    assert volume.info() == (0, 20 * 1024**3, 20 * 1024**3)
     cli.status["name"] = volume.resource
     provider.guard(volume.resource, CLUSTER)
     with provider.migration([(volume.resource, CLUSTER)]):
         assert cli.definitions[0]["props"]["DrbdOptions/Net/allow-two-primaries"] == "yes"
     volume.resize(30 * 1024**3)
+    assert {
+        "args": ["volume-definition", "list", "-r", volume.resource],
+        "machine": True,
+    } in requests
     provider.detach(volume.resource)
     provider.delete(volume.resource)
     assert len(requests) > 20
