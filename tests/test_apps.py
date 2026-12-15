@@ -145,3 +145,9 @@ def test_docker_bridge_addresses_are_hidden():
     assert _docker_bridge("172.17.0.1") and _docker_bridge("172.18.0.1")
     assert not _docker_bridge("172.16.12.175") and not _docker_bridge("172.17.5.1")
     assert not _docker_bridge("10.0.0.1")
+
+
+def test_public_view_of_a_remote_public_spec_is_stable():
+    first = spec(compose='services:\n  web:\n    image: nginx\n    ports: ["8080:80"]\n').public()
+    again = ContainerSpec(**first).public()
+    assert again["app"]["compose"] is True and again["app"]["ports"] == [8080]
