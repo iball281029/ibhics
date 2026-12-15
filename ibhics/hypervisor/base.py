@@ -789,6 +789,13 @@ class HypervisorDriver(abc.ABC):
         old volume is deleted."""
         raise NotImplementedError
 
+    def distributed_transfer(self, uuid: str, action: str, rf: int = 2) -> dict:
+        """Move legacy NFS disks, roll back, or clean retained copies."""
+        raise InvalidState("Distributed storage transfers require a libvirt compute node")
+
+    def distributed_transfer_status(self, uuid: str) -> dict:
+        return {}
+
     def disk_move_progress(self, uuid: str) -> dict:
         """{"step", "percent"} of a move_disks running for this VM; {} when none is."""
         return {}

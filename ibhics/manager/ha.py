@@ -51,6 +51,7 @@ class HighAvailability:
         self._clock = clock or getattr(cluster, "_clock", time.monotonic)
         self._wall = wall
         self._lock = threading.Lock()
+        self._storage_lock = threading.RLock()
         self.avoid: Callable[[str, str], bool] | None = None
         self.enabled: set[str] = set()
         self.records: dict[str, dict] = {}  # uuid -> node, name, running, definition, files
@@ -92,6 +93,25 @@ class HighAvailability:
             self._save()
         self._event("enable" if enabled else "disable", vm.spec.name, member.name)
 
+    def storage_transfer(self, uuid: str, active: bool) -> None:
+        with self._storage_lock:
+            self._storage_transfer(uuid, active)
+
+    def _storage_transfer(self, uuid: str, active: bool) -> None:
+        """Persistently invalidate old restart XML across disk pivots and recovery."""
+        with self._lock:
+            if uuid not in self.enabled:
+                return
+            record = self.records.setdefault(uuid, {})
+            record["storage_transfer"] = active
+            record.pop("definition", None)
+            self._refreshed.pop(uuid, None)
+            self._save()
+        if not active:
+            self._observe()  # eagerly cache the new shared disk identity
+            with self._lock:
+                self._save()
+
     @staticmethod
     def _shared_pool(source, target):
         return bool(source and target and target.active and _shared(source, target))
@@ -129,6 +149,10 @@ class HighAvailability:
         return self._clock() - member.last_seen
 
     def tick(self) -> None:
+        with self._storage_lock:
+            self._tick()
+
+    def _tick(self) -> None:
         if not self.enabled:
             return
         if not self._cluster.has_quorum():
@@ -156,6 +180,8 @@ class HighAvailability:
                 if moved and moved["to"] != member.name:
                     continue  # the stale copy on the old node; _reconcile handles it
                 record = self.records.setdefault(vm.uuid, {})
+                if record.get("storage_transfer"):
+                    continue
                 if record.get("uncertain_start") not in (None, member.name):
                     continue
                 record.pop("uncertain_start", None)
@@ -220,7 +246,12 @@ class HighAvailability:
         now = self._clock()
         for uuid in sorted(self.enabled):
             record = self.records.get(uuid)
-            if not record or not record.get("running") or not record.get("definition"):
+            if (
+                not record
+                or record.get("storage_transfer")
+                or not record.get("running")
+                or not record.get("definition")
+            ):
                 continue
             node = next((m for m in self._computes() if m.name == record["node"]), None)
             if node is None or self._down_for(node) <= self._grace:

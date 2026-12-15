@@ -28,6 +28,10 @@ POLICY = {
 }
 
 
+class ReplicasPending(InvalidState):
+    """Quorum is safe, but the requested number of data copies is still syncing."""
+
+
 def valid_resource(name):
     if not re.fullmatch(r"ibvm-[0-9a-f]{32}", name):
         raise InvalidState("Invalid distributed disk resource ID")
@@ -131,7 +135,7 @@ class Provider:
             raise InvalidState("Distributed disk missing or owned by another cluster")
         return row
 
-    def create(self, size_gb, rf):
+    def create(self, size_gb, rf, *, resource=None):
         if isinstance(rf, bool) or rf not in (2, 3) or size_gb < 1:
             raise ValueError("Distributed disks require positive capacity and RF2 or RF3")
         # Distinct immutable placement groups avoid concurrent RF2/RF3 creates racing.
@@ -162,7 +166,7 @@ class Provider:
             )
             self.command("resource-group", "set-property", group, OWNER, self.cluster_id)
         # Explicit per-resource policy below is independent of inherited defaults.
-        resource = "ibvm-" + uuid.uuid4().hex
+        resource = valid_resource(resource or "ibvm-" + uuid.uuid4().hex)
         try:
             self.command("resource-definition", "create", resource, "--resource-group", group)
             # Record ownership before allocating any backing storage. Failed creates remain
@@ -227,6 +231,37 @@ class Provider:
             )
         ):
             raise InvalidState("No accessible UpToDate replica; restart blocked")
+
+    def ready(self, resource, rf):
+        """Require all data copies, in addition to local quorum, before a pivot."""
+        self.guard(resource, self.cluster_id)
+        done = self.run(
+            ["drbdsetup", "status", resource, "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if done.returncode:
+            raise InvalidState("Cannot verify replicated disk readiness")
+        rows = json.loads(done.stdout)
+        if len(rows) != 1 or rows[0].get("name") != resource:
+            raise InvalidState("Cannot verify replicated disk readiness")
+        row = rows[0]
+        copies = int(any(d.get("disk-state") == "UpToDate" for d in row.get("devices", [])))
+        copies += len(
+            {
+                c["peer-node-id"]
+                for c in row.get("connections", [])
+                if c.get("connection-state") == "Connected"
+                and "peer-node-id" in c
+                and any(p.get("peer-disk-state") == "UpToDate" for p in c.get("peer_devices", []))
+            }
+        )
+        if copies < rf:
+            raise ReplicasPending(
+                f"Distributed disk requires {rf} UpToDate replicas; found {copies}"
+            )
 
     def capacity(self, rf):
         """Logical thin-pool total after reserves and distinct-node replication."""

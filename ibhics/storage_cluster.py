@@ -548,6 +548,44 @@ class StorageController(StorageOnboarding):
                 raise ValueError("A Virtual Storage data node cannot be removed")
             self._client_acl(member, state, remove=True)
 
+    def sync_distributed_config(self, created, catalog, owner_name):
+        from .cluster.remote import AgentClient
+        from .hypervisor.distributed import CONFIG
+        from .storage_distributed import provider_config
+
+        if not created or not (catalog.get("nodes") or CONFIG.exists()):
+            return {}
+        owner = self.cluster.member(owner_name)
+        errors = {}
+        for member in self.cluster.compute_members():
+            try:
+                config = provider_config(
+                    created,
+                    catalog,
+                    node=member.name,
+                    owner=owner.name,
+                    address=owner.address or getattr(self.cluster, "local_agent", ""),
+                    token=getattr(owner, "agent_token", "") or getattr(self.cluster, "_token", ""),
+                )
+                # Always use the authenticated agent, including the local compute.
+                if member.client is not None:
+                    remote(member, "PUT", "/virtual-storage/distributed-config", json=config)
+                else:
+                    address = getattr(self.cluster, "local_agent", "")
+                    if not address:
+                        raise ValueError("Local compute agent address is unavailable")
+                    client = AgentClient(address, member.agent_token or self.cluster._token)
+                    try:
+                        response = client.request(
+                            "PUT", "/virtual-storage/distributed-config", json=config
+                        )
+                        response.raise_for_status()
+                    finally:
+                        client._http.close()
+            except Exception as exc:
+                errors[member.name] = type(exc).__name__
+        return errors
+
     def status(self) -> dict:
         path = self.root / "created.json"
         created = json.loads(path.read_text()) if path.exists() else None
@@ -586,6 +624,7 @@ class StorageController(StorageOnboarding):
             "resource": resource,
             "error": error,
             "job": self.jobs.current(),
+            "config_errors": self.sync_distributed_config(created, scaleout, owner),
             "controller_node": owner if created else None,
             "scaleout": scaleout,
         }

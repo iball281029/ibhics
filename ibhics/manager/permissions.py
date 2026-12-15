@@ -21,6 +21,8 @@ BUILTIN = {
 
 def category(route: str) -> str:
     path = route.removeprefix("/api/v1/")
+    if path == "virtual-storage/move-to-distributed":
+        return "vms"
     if path.startswith("settings/subscription") or path.startswith("settings/support"):
         return "subscription"
     if path.startswith("settings/updates"):

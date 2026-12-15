@@ -316,7 +316,9 @@ def create_app(
 
     def backing_up(vm_name: str) -> bool:
         return any(
-            j.kind == "backup" and j.vm == vm_name and j.state in ("queued", "running")
+            (j.kind == "backup" or j.kind.startswith("distributed-"))
+            and j.vm == vm_name
+            and j.state in ("queued", "running")
             for j in backups.jobs()
         )
 
@@ -395,6 +397,7 @@ def create_app(
                         ("SSD cache health", cache_health.tick),
                         ("Update check", lambda: settings.check(True)),
                         ("Backup schedule", backups.tick),
+                        ("Old storage copies", cleanup_expired_transfers),
                         ("Replication schedule", replications.tick),
                     ):
                         try:
@@ -1596,8 +1599,11 @@ def create_app(
         runtime = storage_controller.status()
         owner = runtime.get("controller_node")
         if owner and not cluster.member(owner).local:
-            return remote(cluster.member(owner), "GET", "/virtual-storage/manager-jobs")
-        return storage_controller.jobs.history()
+            return (
+                remote(cluster.member(owner), "GET", "/virtual-storage/manager-jobs")
+                + transfer_jobs.history()
+            )
+        return storage_controller.jobs.history() + transfer_jobs.history()
 
     @api.get("/virtual-storage/inventory")
     def virtual_storage_inventory() -> dict:
@@ -1809,6 +1815,102 @@ def create_app(
                     "add it to all nodes in Virtual switches first"
                 )
         return VMOut.from_info(member.driver.update_vm(uuid, edit), member.name)
+
+    from ..storage_jobs import StorageJobs
+
+    transfer_jobs = StorageJobs(virtual_storage_path.with_name("disk-transfer-jobs"))
+
+    def cleanup_expired_transfers():
+        from ..hypervisor.storage_transfer import RETENTION
+
+        for member, vm in cluster.all_vms():
+            state = member.driver.distributed_transfer_status(vm.uuid)
+            expired = state.get("state") == "done" and time.time() - state["completed"] >= RETENTION
+            pending = state.get("state") == "cleaned" and not state.get("cleanup_complete")
+            if expired or pending:
+                distributed_storage_transfer(vm.uuid, "cleanup")
+                break  # serialize with all other transfer jobs
+
+    @api.get("/vms/{uuid}/distributed-storage")
+    def distributed_storage_status(uuid: str) -> dict:
+        member, _ = cluster.find_vm(uuid)
+        return member.driver.distributed_transfer_status(uuid)
+
+    def start_distributed_transfers(uuids: list[str], action: str) -> dict:
+        if action not in ("move", "rollback", "cleanup"):
+            raise ValueError("Unknown storage transfer action")
+        if not uuids or len(uuids) != len(set(uuids)) or len(uuids) > 100:
+            raise ValueError("Select 1 to 100 distinct VMs")
+        cluster.require_quorum()
+        selected = [cluster.find_vm(uuid) for uuid in uuids]
+        for uuid, (member, vm) in zip(uuids, selected, strict=True):
+            if any(
+                j.vm == vm.spec.name and j.state in ("queued", "running") for j in backups.jobs()
+            ):
+                raise InvalidState(
+                    "VM has an unfinished backup or task; wait before transferring disks"
+                )
+            if any(j.uuid == uuid and j.state in ("queued", "running") for j in migrations.jobs()):
+                raise InvalidState("VM has an unfinished host migration")
+            if member.driver.list_snapshots(uuid):
+                raise InvalidState(
+                    f"{vm.spec.name}: VM has snapshots; remove snapshots before transferring disks"
+                )
+        catalog = storage_controller.status().get("scaleout") or storage_controller._catalog()
+        rf = catalog["replicas"]
+
+        def work(update):
+            result = {}
+            for index, (uuid, (member, vm)) in enumerate(zip(uuids, selected, strict=True)):
+
+                def perform(uuid=uuid, member=member):
+                    cluster.require_quorum()
+                    if ha is not None and action != "cleanup":
+                        ha.storage_transfer(uuid, True)
+                    try:
+                        state = member.driver.distributed_transfer(uuid, action, rf)
+                    except Exception:
+                        state = member.driver.distributed_transfer_status(uuid).get("state")
+                        if ha is not None and state in (None, "done", "rolled-back", "cleaned"):
+                            ha.storage_transfer(uuid, False)
+                        raise
+                    if ha is not None and action != "cleanup":
+                        ha.storage_transfer(uuid, False)
+                    return state
+
+                def progress(uuid=uuid, member=member, name=vm.spec.name, index=index):
+                    now = member.driver.disk_move_progress(uuid)
+                    percent = (index + (now.get("percent") or 0) / 100) * 100 / len(uuids)
+                    update(f"{name}: {now.get('step', 'Preparing')}", percent)
+                    return now
+
+                update(f"{vm.spec.name}: Preparing", index * 100 / len(uuids))
+                state = backups.run_task(
+                    "distributed-" + action,
+                    "distributed storage",
+                    vm.spec.name,
+                    member.name,
+                    uuid,
+                    perform,
+                    progress=progress,
+                )
+                result[uuid] = state.get("state")
+            update("Completed", 100)
+            return result
+
+        return transfer_jobs.start(
+            "distributed-" + action,
+            {"uuids": uuids, "vm": ", ".join(vm.spec.name for _, vm in selected)},
+            work,
+        )
+
+    @api.post("/vms/{uuid}/distributed-storage/{action}", status_code=202)
+    def distributed_storage_transfer(uuid: str, action: str) -> dict:
+        return start_distributed_transfers([uuid], action)
+
+    @api.post("/virtual-storage/move-to-distributed", status_code=202)
+    def bulk_distributed_storage(uuids: list[str]) -> dict:
+        return start_distributed_transfers(uuids, "move")
 
     @api.post("/vms/{uuid}/move-disks", response_model=VMOut)
     def move_disks(uuid: str, body: DiskMovesIn) -> VMOut:

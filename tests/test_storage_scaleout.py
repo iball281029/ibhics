@@ -574,6 +574,7 @@ def test_manager_follows_peer_catalog_for_capacity(tmp_path, monkeypatch):
     peer = SimpleNamespace(name="two", local=False)
     cluster = SimpleNamespace(
         members=lambda: [local, peer],
+        member=lambda name: local if name == "one" else peer,
         compute_members=lambda: [local, peer],
         is_healthy=lambda _: True,
     )

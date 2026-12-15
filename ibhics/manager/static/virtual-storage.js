@@ -187,6 +187,16 @@ window.VirtualStorageUI = (() => {
     if (event.target.id === "vs-cache-mode") desiredCacheMode = event.target.value;
   });
   $("#virtual-storage-status").addEventListener("click", async (event) => {
+    if (event.target.closest("[data-vs-distributed-move]")) {
+      const ids = $$("[data-vs-move-vm]:checked").map(el => el.dataset.vsMoveVm);
+      if (!ids.length) { toast("Select at least one VM", true); return; }
+      try {
+        await post("/virtual-storage/move-to-distributed", ids);
+        toast("Storage move started. Follow disk progress in Tasks.");
+        location.hash = "tasks";
+      } catch (err) { fail(err); }
+      return;
+    }
     const browse = event.target.closest("[data-vs-browse]"), rename = event.target.closest("[data-vs-rename]");
     const pool = StorageView.pools(state.pools).find(ownsPool);
     if (browse && pool) { openPoolView(pool.node, pool.name); return; }
@@ -487,6 +497,15 @@ window.VirtualStorageUI = (() => {
     };
     return Object.entries(panels).map(([name, html]) => `<section id="vs-panel-${name}" data-vs-panel="${name}" role="tabpanel" aria-labelledby="vs-tab-${name}" tabindex="0" ${activeTab === name ? "" : "hidden"}>${html}</section>`).join("");
   }
+  function distributedMoves(data) {
+    if (!data.distributed_default || !canManage("vms")) return "";
+    const vms = state.vms.filter(vm => !vm.template && vm.disks?.some(d => d.pool === "virtualstorage" && !d.resource));
+    if (!vms.length) return "";
+    return `<section class="vs-cache-panel"><h3>Move existing VMs</h3>
+      <p>Copy legacy NFS disks into distributed storage. Running VMs stay online. Old copies remain available for rollback for 7 days.</p>
+      ${vms.map(vm => `<label><input type="checkbox" data-vs-move-vm="${esc(vm.uuid)}"> ${esc(vm.name)}</label>`).join(" ")}
+      <div class="actions"><button data-vs-distributed-move>Move to distributed storage</button></div></section>`;
+  }
   async function render() {
     if (rendering) return;
     rendering = true;
@@ -523,7 +542,7 @@ window.VirtualStorageUI = (() => {
         ${running ? `<div class="vs-job" role="status"><b>${data.job.kind === "add-storage-node" ? "Adding storage node" : data.job.kind === "storage-rf" ? "Saving replication factor" : data.job.kind === "cache-mode" ? "Changing SSD cache" : data.job.kind === "software" ? "Preparing storage software" : "Creating Virtual Storage"}</b><p>${esc(data.job.step)}</p><div class="vs-working" aria-label="Operation in progress"></div><small>This operation continues if you close the page.</small></div>` : ""}
         ${["failed", "interrupted"].includes(data.job?.state) ? `<div class="vs-erase"><b>Operation ${esc(data.job.state)}</b><p>${esc(data.job.error)}</p><small>Inspect the recorded operation before retrying. Disk erasure is never replayed automatically.</small></div>` : ""}
         ${data.error ? `<p class="vs-erase">${esc(data.error)}</p>` : ""}
-        ${workspace(data, pool, running, prepared)}`;
+        ${workspace(data, pool, running, prepared)}${distributedMoves(data)}`;
       if (previousScene) {
         previousScene.replaceChildren(...document.getElementById("vs-topology").childNodes);
         previousScene.classList.toggle("vs-linked", replicationConnected(data));
