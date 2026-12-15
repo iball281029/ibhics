@@ -140,14 +140,14 @@ async function checkDiorama() {
     assert.equal(Array.from(primary.el.children[0].textContent).length,23);
     assert.equal(primary.el.children[1].textContent,vms[0].ips.join(', '));
     assert(primary.el.title.includes(vms[0].name)&&primary.el.title.includes(vms[0].ips[1]),'tooltip preserves full details');
-    assert(snapshot.labels.some(l=>l.el.textContent==='3 · Virtual switch · all nodes'));
-    assert(snapshot.labels.some(l=>l.el.textContent==='1 · Internet'));
+    assert(snapshot.labels.some(l=>l.el.textContent==='Virtual switch'));
+    assert(snapshot.labels.some(l=>l.el.textContent==='Internet'));
     const at=snapshot.nodes[0].position.clone().add(new THREE.Vector3(0,1.5,0)).project(snapshot.camera),event={button:0,clientX:(at.x+1)*1114/2,clientY:(1-at.y)*700/2,stopImmediatePropagation(){this.stopped=true;}};
     api.down(event);assert.equal(api.snapshot().drag,null,'view mode cannot start a VM drag');assert(event.stopped,'VM inspection cannot orbit the scene');
     api.move(event);assert.equal(snapshot.renderer.domElement.style.cursor,'');
     const guide=$('#nw-three').querySelector('.nw-edit-guide');assert(guide.hidden);
     assert.equal($('.nw-view-tools').children.filter(c=>c.className==='nw-tool-group').length,2);
-    assert(snapshot.camera.isOrthographicCamera);
+    assert(snapshot.camera.isPerspectiveCamera);
     const assertFit=()=>{
       const snap=api.snapshot(),w=$('#nw-three').clientWidth,h=$('#nw-three').clientHeight;
       const ps=snap.fitPoints.map(p=>p.clone().project(snap.camera));
@@ -168,7 +168,7 @@ async function checkDiorama() {
     zoneLabel.el.onclick();
     assert.equal(api.snapshot().focusedZone,networks[0].name);
     assert(snapshot.controls.target.y===snapshot.zones[0].y+1);
-    assert(faded.every(([m,o])=>m.opacity>o*.08&&m.opacity<=o*.16),'other zones fade once, even with shared materials');
+    assert(faded.every(([m,o])=>m.opacity>o*.22&&m.opacity<=o*.38),'other zones fade once, even with shared materials');
     zoneLabel.el.onclick();assert.equal(api.snapshot().focusedZone,null);
     assert(faded.every(([m,o])=>Math.abs(m.opacity-o)<.11),'focus restores every material');
     assert(snapshot.controls.target.distanceTo(originalTarget)<.01);
@@ -177,8 +177,13 @@ async function checkDiorama() {
     assert.deepEqual(snapshot.scene.children.filter(n=>n.geometry).map(n=>n.geometry.uuid),geometryVersion,'frame retains geometry');
     // Pick a clear front edge on every floor using the real production ray.
     for(const zone of snapshot.zones){
-      const p=new THREE.Vector3(zone.x+zone.w/2-1,zone.y+.76,zone.z+zone.d/2-1).project(snapshot.camera);
-      const event={clientX:(p.x+1)*1114/2,clientY:(1-p.y)*700/2};
+      let event=null;
+      for(let u=.04;u<1&&!event;u+=.04)for(const r of [zone.arc.r1-.4,zone.arc.r0+.4]){
+        const a=zone.arc.a0+(zone.arc.a1-zone.arc.a0)*u,p=new THREE.Vector3(Math.sin(a)*r,zone.y+.76,Math.cos(a)*r).project(snapshot.camera);
+        const at={clientX:(p.x+1)*1114/2,clientY:(1-p.y)*700/2},target=api.targetAt(at);
+        if(target!=='any'&&!target?.startsWith('vm:')){event=at;break;}
+      }
+      assert(event,'every network has floor to drop on');
       const hit=api.floorPoint(event);
       assert(hit&&Math.abs(hit.y-zone.y-.76)<.01,'ray resolves the visible floor height');
       assert.equal(api.targetAt(event),networks[snapshot.zones.indexOf(zone)].name,'policy target resolves floor height');
@@ -187,7 +192,8 @@ async function checkDiorama() {
       api.move(event);assert(Math.abs(dragged.position.y-zone.y-.76)<.01,'drag follows destination floor height');
       api.finishDrag(false);assert(dragged.position.equals(original));
     }
-    assert(snapshot.labels.filter(l=>l.uuid||l.zone).every(l=>l.el.hidden),'VM and zone names are printed on the models, not floating');
+    assert(snapshot.labels.filter(l=>l.uuid).every(l=>l.el.hidden),'VM names are on their screens, not floating');
+    assert(snapshot.labels.filter(l=>l.zone).every(l=>!l.el.hidden),'every network shows its name');
     const assertAttached=()=>{
       const snap=api.snapshot();
       snap.labels.filter(l=>!l.el.hidden).forEach(l=>{
@@ -238,7 +244,7 @@ async function checkDiorama() {
       if(vmCount===8){
         const visible=api.snapshot().labels.filter(l=>!l.el.hidden).map(l=>({x:parseFloat(l.el.style.left),y:parseFloat(l.el.style.top),w:parseFloat(l.el.style.width),h:l.height}));
         visible.forEach((a,i)=>visible.slice(i+1).forEach(b=>assert(!core.overlaps(a,b,0),'all default captions remain separate at '+viewport[0])));
-        if(viewport[0]>=1114){const cube=api.snapshot().nodes[0],box=new THREE.Box3().setFromObject(cube),cam=api.snapshot().camera;const px=(box.max.x-box.min.x)/(cam.right-cam.left)*viewport[0];assert(px>=44,'VM cubes are large enough to read: '+px);}
+        if(viewport[0]>=1114){const cube=api.snapshot().nodes[0],box=new THREE.Box3().setFromObject(cube),cam=api.snapshot().camera;const a=box.getCenter(new THREE.Vector3()),left=a.clone().setX(box.min.x).project(cam),right=a.clone().setX(box.max.x).project(cam),px=(right.x-left.x)/2*viewport[0];assert(px>=60,'computers are large enough to read: '+px);}
       }
     }
     $('#nw-three').clientWidth=1114;$('#nw-three').clientHeight=700;api.reset();api.draw(3.6);
@@ -269,7 +275,7 @@ async function checkDiorama() {
     assert(api.snapshot().beams.some(b=>b.line?.material.isLineDashedMaterial),'staged cables dashed');
     // Shift-drag to a VM opens the shared rule popup with the exact endpoints.
     snapshot=api.snapshot();const sourceNode=snapshot.nodes[0],targetNode=snapshot.nodes.find(n=>n.userData.vm.uuid!==sourceNode.userData.vm.uuid);
-    const world=targetNode.position.clone().add(new THREE.Vector3(0,1.5,0)),screen=world.project(snapshot.camera);
+    const world=targetNode.position.clone().add(new THREE.Vector3(0,5.6,0)),screen=world.project(snapshot.camera);
     api.setDrag({node:sourceNode,moved:true,rule:true,original:sourceNode.position.clone()});
     api.up({clientX:(screen.x+1)*1114/2,clientY:(1-screen.y)*700/2});
     assert.deepEqual(window.ruleDraft,{src:'vm:'+sourceNode.userData.vm.name,dst:'vm:'+targetNode.userData.vm.name});
@@ -288,8 +294,8 @@ async function checkDiorama() {
     cancelled.position.x+=10;api.setDrag({node:cancelled,moved:true,original:before});api.finishDrag(false);
     assert(cancelled.position.equals(before));assert.equal(JSON.stringify(data.vms),draftBefore);
     data.networks.push({name:'empty',vlan:99});window.Network3D.update();api.draw(8);
-    const emptyLabel=api.snapshot().labels.find(l=>l.zone===api.snapshot().zones.at(-1));assert(emptyLabel);assert(emptyLabel.el.textContent.includes('No VMs'));assert(emptyLabel.el.hidden,'the floor carries the name');
-    const emptyZone=api.snapshot().zones.at(-1);assert.equal(emptyLabel.position.x,emptyZone.x);assert.equal(emptyLabel.position.z,emptyZone.z+emptyZone.d/2);
+    const emptyLabel=api.snapshot().labels.find(l=>l.zone===api.snapshot().zones.at(-1));assert(emptyLabel);assert(emptyLabel.el.textContent.includes('No VMs'));assert.equal(emptyLabel.el.hidden,false);
+    const emptyZone=api.snapshot().zones.at(-1);assert(Math.abs(Math.hypot(emptyLabel.position.x,emptyLabel.position.z)-emptyZone.arc.r1)<1e-6,'caption sits on the outer edge');
     doc.hidden=true;const renders=api.snapshot().renderer.renders;api.draw(6);assert.equal(api.snapshot().renderer.renders,renders);
   }
   for(const vlanCount of [0,1,2,3,4,7]) {
@@ -298,7 +304,7 @@ async function checkDiorama() {
     const layers=core.dioramaLayout(networks,vms);
     assert.equal(layers.length,vlanCount);
     layers.forEach(l=>l.slots.forEach(p=>assert.deepEqual(core.clampSlot(p,l),{x:p.x,z:p.z})));
-    assert(layers.every((l,i)=>layers.slice(i+1).every(q=>Math.abs(l.x-q.x)>=(l.w+q.w)/2||Math.abs(l.z-q.z)>=(l.d+q.d)/2)),'separate floor footprints');
+    assert(layers.every((l,i)=>layers.slice(i+1).every(q=>l.arc.a1<q.arc.a0)),'separate network sectors');
     layers.forEach(l=>{
       assert.equal(core.zoneAt(layers,{x:l.x,y:l.y+.76,z:l.z}),layers.indexOf(l));
       l.slots.forEach((p,i)=>l.slots.slice(i+1).forEach(q=>assert(Math.hypot(p.x-q.x,p.z-q.z)>=6.7)));

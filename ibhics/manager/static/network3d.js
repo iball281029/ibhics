@@ -1,4 +1,4 @@
-/* Stacked VLAN hologram. All dependencies are vendored; no network services. */
+/* Networks around one globe. All dependencies are vendored; no network services. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as kit from './scene-kit.js';
@@ -101,10 +101,10 @@ function ensure() {
   if(renderer)return true;
   try {
     renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setClearColor?.(0,0);renderer.toneMapping=THREE.ACESFilmicToneMapping;if(renderer.shadowMap){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;}host.prepend(renderer.domElement);
-    scene=new THREE.Scene();camera=new THREE.OrthographicCamera(-20,20,20,-20,.1,1000);
+    scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(30,1,1,1000);
     // Glow is an extra: without it the scene still renders directly.
     try{kit.studio(renderer,scene);({composer,bloom}=kit.createComposer(renderer,scene,camera));}catch(error){composer=bloom=null;console.warn('Network glow unavailable',error);}
-    controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.autoRotate=false;controls.minZoom=.25;controls.maxZoom=5;
+    controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;controls.autoRotate=false;controls.maxPolarAngle=1.2;
     controls.addEventListener('change',wake);
     renderer.domElement.addEventListener('pointerdown',down,true);
     renderer.domElement.addEventListener('pointermove',move);
@@ -140,7 +140,9 @@ function route(a,b){
   const bend=Math.min(5,a.distanceTo(b)*.12);
   return new THREE.CubicBezierCurve3(a.clone(),a.clone().lerp(b,.3).add(new THREE.Vector3(0,bend,0)),a.clone().lerp(b,.72).add(new THREE.Vector3(0,bend,0)),b.clone());
 }
-function stream(curve,color,active,radius=.13){const mesh=kit.energyTube((curve.corners||curve.getPoints(16)).map(p=>p.toArray()),{color,radius,active});mesh.userData.kit=true;mesh.userData.flows=active;scene.add(mesh);return mesh;}
+function stream(curve,color,active,radius=.13){const mesh=kit.energyTube((curve.corners||curve.getPoints(16)).map(p=>p.toArray()),{color,radius,active});mesh.userData.kit=true;mesh.userData.flows=active;
+  if(curve.corners){const rail=new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(curve.corners[0],curve.corners.at(-1)),1,radius*.8,8),kit.neon(color));rail.material.emissiveIntensity=.75;rail.material.transparent=true;rail.material.opacity=.8;rail.userData.kit=true;mesh.add(rail);}
+  scene.add(mesh);return mesh;}
 function tube(curve,color,opacity=.65,radius=.055){const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,48,radius,6,false),fill(color,opacity));scene.add(mesh);return mesh;}
 // Right-angled cable with small rounded corners.
 function elbow(points){const out=[points[0]];for(let i=1;i<points.length-1;i++){const p=points[i],before=p.clone().sub(points[i-1]),after=points[i+1].clone().sub(p),r=Math.min(.9,before.length()/2.2,after.length()/2.2);if(r<.01)continue;out.push(p.clone().addScaledVector(before.normalize(),-r),p.clone().addScaledVector(before,-r*.3).addScaledVector(after.normalize(),r*.3),p.clone().addScaledVector(after,r));}out.push(points.at(-1));const path=new THREE.CurvePath();for(let i=1;i<out.length;i++)if(out[i].distanceTo(out[i-1])>1e-4)path.add(new THREE.LineCurve3(out[i-1],out[i]));path.corners=out;return path;}
@@ -169,10 +171,11 @@ function deviceDecal(parent,kind,x,y,z,size,stopped=false,symbolOnly=false){
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size,size),material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
 }
 function labelHeight(l){return ['vm','ghost'].includes(l.kind)?44:28;}
-function vmModel(vm,position,ghost=false){
+function vmModel(vm,position,ghost=false,color='#3ef0ff',px=640){
   const g=new THREE.Group();g.position.copy(position);
-  const os=core.detectOS(vm),cube=kit.vmCard({name:vm.name,os,running:vm.state==='running',detail:vm.ips?.[0]||(vm.state==='running'?'No IP':'Stopped')});
-  const size=ghost?4.4:5;cube.position.y=size*.6+.2;studioModel(g,cube,size);scene.add(g);return g;
+  const unit=studioModel(g,kit.workstation({name:vm.name,os:core.detectOS(vm),running:vm.state==='running',detail:vm.ips?.[0]||(vm.state==='running'?'No IP':'Stopped'),color,px}),ghost?3:3.6);
+  // Screens turn gently towards the globe but stay readable from the front.
+  unit.rotation.y=Math.max(-.42,Math.min(.42,-position.x*.011));scene.add(g);return g;
 }
 function selectVM(uuid){focusedZone=null;selectedVM=uuid;wake();$('#nw-three-wrap').classList.remove('nw-panel-closed');const button=host.querySelector('.nw-panel-toggle');button.textContent='Hide details';button.setAttribute('aria-expanded','true');window.NetworkUI.selectVM(uuid);
   const data=window.NetworkUI.getData(),vm=data.vms.find(v=>v.uuid===uuid);if(!vm)return;
@@ -211,21 +214,18 @@ function fit(){
   if(mode==='top'){scheduleTopLines();return;}
   if(!camera)return;
   const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
-  camera.zoom=1;fitAspect=w/h;camera.updateMatrixWorld();fitPoints=sceneFitPoints();if(!fitPoints.length)return;
-  const projected=fitPoints.map(p=>p.clone().applyMatrix4(camera.matrixWorldInverse));
-  const xs=projected.map(p=>p.x),ys=projected.map(p=>p.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
-  const offset=new THREE.Vector3((minX+maxX)/2,(minY+maxY)/2,0).applyQuaternion(camera.quaternion);camera.position.add(offset);controls.target.add(offset);camera.updateMatrixWorld();
-  const half=Math.max((maxY-minY)/2,(maxX-minX)/2/fitAspect)/.88;
-  camera.left=-half*fitAspect;camera.right=half*fitAspect;camera.top=half;camera.bottom=-half;camera.updateProjectionMatrix();
-  // Include measured HTML label rectangles, then center the combined projection.
-  for(let pass=0;pass<8;pass++){
+  fitAspect=w/h;camera.aspect=fitAspect;camera.zoom=1;camera.updateProjectionMatrix();camera.updateMatrixWorld();fitPoints=sceneFitPoints();if(!fitPoints.length)return;
+  // Frame the models and the HTML captions together, refining the distance each pass.
+  for(let pass=0;pass<14;pass++){
     layout(w,h);
     const ps=fitPoints.map(p=>project(p,w,h)),boxes=labels.filter(l=>!l.el.hidden).map(l=>({x:parseFloat(l.el.style.left),y:parseFloat(l.el.style.top),w:parseFloat(l.el.style.width),h:labelHeight(l)}));
     const left=Math.min(...ps.map(p=>p.x),...boxes.map(b=>b.x)),right=Math.max(...ps.map(p=>p.x),...boxes.map(b=>b.x+b.w)),top=Math.min(...ps.map(p=>p.y),...boxes.map(b=>b.y)),bottom=Math.max(...ps.map(p=>p.y),...boxes.map(b=>b.y+b.h));
-    const scale=Math.max((right-left)/(w*.88),(bottom-top)/(h*.88));
-    const shift=new THREE.Vector3(((left+right)/2-w/2)*(camera.right-camera.left)/w,(h/2-(top+bottom)/2)*(camera.top-camera.bottom)/h,0).applyQuaternion(camera.quaternion);
-    camera.position.add(shift);controls.target.add(shift);camera.updateMatrixWorld();camera.left*=scale;camera.right*=scale;camera.top*=scale;camera.bottom*=scale;camera.updateProjectionMatrix();
+    const scale=Math.max((right-left)/(w*.92),(bottom-top)/(h*.88)),distance=camera.position.distanceTo(controls.target),unit=2*distance*Math.tan(camera.fov*Math.PI/360)/h;
+    const shift=new THREE.Vector3(((left+right)/2-w/2)*unit,(h/2-(top+bottom)/2)*unit,0).applyQuaternion(camera.quaternion);
+    camera.position.add(shift);controls.target.add(shift);camera.position.sub(controls.target).multiplyScalar(scale).add(controls.target);
+    const reach=camera.position.distanceTo(controls.target);camera.near=Math.max(1,reach*.04);camera.far=reach*5+600;camera.updateProjectionMatrix();camera.updateMatrixWorld();
   }
+  const distance=camera.position.distanceTo(controls.target);controls.minDistance=distance*.2;controls.maxDistance=distance*3;layout(w,h);
 }
 function reset(){
   focusedZone=null;selectedVM=null;hover=null;hoveredObject=null;pathFocus=null;applyZoneFocus();colors();
@@ -234,7 +234,7 @@ function reset(){
   const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
   const extent=bounds.getSize(new THREE.Vector3()).length();
   camera.up.set(0,1,0);camera.zoom=1;controls.target.copy(center);
-  camera.position.copy(center).add(new THREE.Vector3(0,70,86).normalize().multiplyScalar(extent+50));
+  camera.position.copy(center).add(new THREE.Vector3(0,62,80).normalize().multiplyScalar(extent*1.6+50));
   camera.far=Math.max(1000,extent*4+200);controls.enableRotate=true;
   controls.update();fit();wake();
 }
@@ -282,52 +282,45 @@ function update() {
   const networks=[...data.networks].sort((a,b)=>(a.name==='default'?-1:b.name==='default'?1:(a.vlan||1)-(b.vlan||1)));
   const positions=new Map(), layerMap=new Map(), layers=core.dioramaLayout(networks,data.vms,$('#nw-stopped').checked);
   zones=layers;zoneNetworks=networks;
-  const serviceX=0, infraZ=-16;
   const names=[...new Set([...(data.nodes||[]).map(n=>n.name),...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)])];
-  const trunk=new THREE.Vector3(serviceX,.4,infraZ),external=new THREE.Vector3(-34,3,infraZ),firewall=new THREE.Vector3(-18,3,infraZ);
-  kit.lights(scene,9,false);const ground=studioModel(scene,kit.floor({streams:false}),9);ground.position.set(0,-.4,infraZ+6);ground.traverse(o=>{o.userData.noFit=true;});
-  const fabric=new THREE.Group();scene.add(fabric);
-  const switchGroup=new THREE.Group();fabric.add(switchGroup);
-  const hub=studioModel(switchGroup,kit.hub(),3.5),cloud=studioModel(switchGroup,kit.nodeMesh(),3.5);hub.position.set(serviceX,0,infraZ);cloud.position.set(serviceX,8.9,infraZ);
-  addLabel('3 · Virtual switch · all nodes',trunk,'equipment',null,switchGroup);
-  physicalGroups=[];
-  const floorY=.12;
-  core.nodeLayout(names,layers).forEach(({name,x,y,z},i)=>{
-    const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name),status=node?(node.online?'Online':'Offline'):'Unknown';fabric.add(rackGroup);
-    const screen=studioModel(rackGroup,kit.tile({title:name,subtitle:status,kind:'node',state:node?.online?'online':'offline',width:1.9,height:1.5}),4.6);screen.position.set(x,y+4,z);equipment.push(screen);
-    addLabel(name+' · '+status,new THREE.Vector3(x,y,z),'node',null,rackGroup);
-    const lane=infraZ+3.4+(i%3)*.7;
-    cable(new THREE.Vector3(x,floorY,z+1.6),trunk,'#55cddd',null,false,[[x,floorY,lane],[5.4,floorY,lane]]);beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
-  });
+  const trunk=new THREE.Vector3(0,.5,9),external=new THREE.Vector3(0,16,0),ringEdge=(x,z,r,y=.34)=>{const k=r/Math.hypot(x,z);return new THREE.Vector3(x*k,y,z*k);};
+  kit.lights(scene,9,false);const ground=studioModel(scene,kit.gridFloor());ground.position.y=-.05;ground.userData.noFit=true;
+  const switchGroup=new THREE.Group();scene.add(switchGroup);studioModel(switchGroup,kit.switchRing({radius:9.5}));
+  addLabel('Virtual switch',trunk,'equipment',null,switchGroup);
   const globeGroup=new THREE.Group();scene.add(globeGroup);
-  const globe=studioModel(globeGroup,kit.globe(),3.5);globe.position.set(external.x,0,external.z);globe.traverse(o=>{o.userData.endpoint='any';});equipment.push(globe);
-  addLabel('1 · Internet',external,'external',null,globeGroup);
+  const globe=studioModel(globeGroup,kit.worldGlobe(),7.6);globe.position.y=8.3;globe.traverse(o=>{o.userData.endpoint='any';});globe.children.at(-1).userData.noFit=true;equipment.push(globe);
+  addLabel('Internet',external,'external',null,globeGroup);
   const shieldGroup=new THREE.Group();scene.add(shieldGroup);
-  const guard=studioModel(shieldGroup,kit.shield(),3.5);guard.position.set(firewall.x,0,firewall.z);equipment.push(guard);
-  addLabel('2 · Firewall · '+data.rules.length+' rules',firewall,'shield',null,shieldGroup);
-  for(const dz of [-.7,0,.7]){const lane=(v,dx)=>new THREE.Vector3(v.x+dx,floorY,v.z+dz);cable(lane(external,3.2),lane(firewall,-3.2),'#70dfff',null,false,[]);cable(lane(firewall,3.2),lane(trunk,-5.5),'#b49bff',null,false,[]);}
+  const guard=studioModel(shieldGroup,kit.shield(),1.9);guard.position.set(0,.5,10.4);equipment.push(guard);
+  addLabel('Firewall · '+data.rules.length+' rule'+(data.rules.length===1?'':'s'),guard.position.clone(),'shield',null,shieldGroup);
+  physicalGroups=[];
+  core.nodeLayout(names,layers).forEach(({name,x,y,z})=>{
+    const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name),status=node?(node.online?'Online':'Offline'):'Unknown';scene.add(rackGroup);
+    const unit=studioModel(rackGroup,kit.nodeServer({name,status,online:!!node?.online}),3);unit.position.set(x,y,z);equipment.push(unit);
+    addLabel(name+' · '+status,new THREE.Vector3(x,y,z),'node',null,rackGroup);
+    cable(ringEdge(x,z,Math.hypot(x,z)-4.1),ringEdge(x,z,9.6),'#55cddd',null,false,[]);beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
+  });
   zoneGroups=[];
-  if(layers.length)addLabel('4 · VLAN zones',new THREE.Vector3(layers[0].x-layers[0].w/2,layers[0].y+1,layers[0].z-layers[0].d/2+3),'external');
   layers.forEach((layer,i)=>{
     const net=networks[i],color=prefs.colors?.[net.name]||palette[i%palette.length],origin=new THREE.Vector3(layer.x,layer.y,layer.z),group=new THREE.Group();group.position.copy(origin);scene.add(group);layerMap.set(net.name,origin);
-    // Each zone owns its floor, models, and local access cables.
-    const deck=studioModel(group,kit.platform({width:layer.w,depth:layer.d,height:.7,color,title:/^vlan[ -]?\d+$/i.test(net.name)?net.name:`${net.name} · VLAN ${net.vlan||1}`,detail:layer.slots.length?`${layer.slots.length} VM${layer.slots.length===1?'':'s'}`:'No VMs'}));deck.position.y=.76;
-    addLabel(layer.slots.length?net.name+' · VLAN '+(net.vlan||1)+' · '+layer.slots.length+' VMs':'VLAN '+(net.vlan||1)+' · '+(!$('#nw-stopped').checked&&data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs'),origin.clone().add(new THREE.Vector3(0,.8,layer.d/2)),'vlan');labels.at(-1).zone=layer;labels.at(-1).el.onclick=()=>focusZone(net.name);labels.at(-1).el.setAttribute('aria-pressed',String(focusedZone===net.name));
-    // One tidy trunk per zone: out of the switch, along a lane, then in through the back edge.
-    const junction=origin.clone().add(new THREE.Vector3(0,.95,-layer.d/2+.7)),empty=!layer.slots.length,lane=infraZ+8.2+i*Math.min(.9,4/layers.length);
-    for(const offset of [-.5,0,.5]){
-      const out=serviceX+(i-(layers.length-1)/2)*Math.min(1.6,8/layers.length)+offset*.6;
-      cable(new THREE.Vector3(out,floorY,infraZ+5),junction.clone().setY(empty?-.1:layer.y-.1).add(new THREE.Vector3(offset,0,0)),color,null,false,[[out,floorY,lane],[layer.x+offset,floorY,lane]]);beams.at(-1).zone=net.name;}
-    const owned=[group,beams.at(-1).line];
+    // Each zone owns its sector of the ring, its computers and their cables.
+    const deck=studioModel(group,kit.sector({...layer.arc,color,height:.36,empty:!layer.slots.length}));deck.position.set(-layer.x,.32,-layer.z);
+    const count=layer.slots.length,title=/^vlan[ -]?\d+$/i.test(net.name)?net.name:`${net.name} · VLAN ${net.vlan||1}`,mid=(layer.arc.a0+layer.arc.a1)/2;
+    const status=count?`${count} VM${count===1?'':'s'}`:!$('#nw-stopped').checked&&data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs';
+    addLabel(title+' · '+status,new THREE.Vector3(Math.sin(mid)*layer.arc.r1,.5,Math.cos(mid)*layer.arc.r1),'vlan');
+    const caption=labels.at(-1);caption.zone=layer;caption.angle=mid;caption.el.style.borderColor=color;caption.el.onclick=()=>focusZone(net.name);caption.el.setAttribute('aria-pressed',String(focusedZone===net.name));
+    const owned=[group];
+    if(!count){const x=Math.sin(mid),z=Math.cos(mid);cable(ringEdge(x,z,9.6),ringEdge(x,z,layer.arc.r0),color,null,false,[]);beams.at(-1).zone=net.name;owned.push(beams.at(-1).line);}
     core.arrangedSlots(layer,prefs.positions,net.name).forEach(slot=>{
-      const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost);
+      const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost,color,data.vms.length>40?400:640);
       model.userData={vm,net:net.name,locationKey,layer,origin,ghost:slot.ghost};nodes.push(model);if(!slot.ghost)positions.set(vm.uuid,[position]);
       const pending=data.pending?.includes(vm.uuid);
       const name=Array.from(vm.name),short=name.length>22?name.slice(0,22).join('')+'…':vm.name;
       addLabel(short+' · '+(vm.ips?.join(', ')||'No IP'),position,slot.ghost?'ghost':'vm',vm.uuid,model);
       if(pending)labels.at(-1).el.classList.add('pending');
       const beamStart=beams.length,particleStart=particles.length;
-      cable(position.clone().setY(layer.y+.98).add(new THREE.Vector3(0,0,-1.5)),junction,color,vm,pending,[[position.x,layer.y+.98,junction.z]]);
+      // A straight cable from the shared switch to the edge of the computer's disk.
+      cable(ringEdge(position.x,position.z,9.6),ringEdge(position.x,position.z,Math.hypot(position.x,position.z)-4.2,.74),color,vm,pending,[]);beams.at(-1).zone=net.name;
       owned.push(model,...beams.slice(beamStart).map(b=>b.line),...particles.slice(particleStart).map(p=>p.mesh));
     });
     zoneGroups.push({name:net.name,objects:owned});
@@ -358,9 +351,7 @@ function layout(w,h) {
   for(const l of labels){
     l.el.hidden=true;l.leader.setAttribute('visibility','hidden');
     // VM names are printed on the cubes; a caption appears for the pointed, selected or pending one.
-    // Zone names are printed on their floors.
     if(l.kind==='node'&&l.owner!==hoveredObject)continue;
-    if(l.zone&&zoneNetworks[zones.indexOf(l.zone)]?.name!==focusedZone)continue;
     if(l.uuid&&l.uuid!==hover&&l.uuid!==selectedVM&&l.owner!==hoveredObject&&!l.el.classList.contains('pending'))continue;
     if(!l.zone&&!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
     let anchor=project(l.position,w,h),depth=-l.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
@@ -372,16 +363,17 @@ function layout(w,h) {
     l.anchor=anchor;if(!anchor.visible)continue;
     const lines=l.kind==='vm'||l.kind==='ghost'?[[l.el.children[0].textContent,12],[l.el.children[1].textContent,12]]:[[l.el.textContent,12]];
     const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`600 ${size}px system-ui`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)*(l.zone?1.08:1)+20;}));
-    // Steps 1 to 3 line up above their models; step 4 sits beside its zone. VM and zone captions sit below.
-    const step=['external','shield','equipment'].includes(l.kind),own=l.owner&&models.find(m=>m.l===l).box;
-    if(step&&own)anchor.y=own.y;
-    const box={x:anchor.x-width/2,y:anchor.y+3,w:width,h:labelHeight(l)};
-    const prefer=!step?null:own?{x:box.x,y:stepTop-labelHeight(l)-12}:{x:anchor.x-width-14,y:anchor.y-labelHeight(l)/2};
-    points.push({l,box,prefer,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
+    // The globe, shield and switch have fixed spots; a zone name sits just outside its sector.
+    const own=l.owner&&models.find(m=>m.l===l).box,high=labelHeight(l),box={x:anchor.x-width/2,y:anchor.y+3,w:width,h:high};let prefer=null;
+    if(l.kind==='external'&&own){anchor.x=own.x+own.w*.16;anchor.y=own.y+own.h*.24;prefer={x:anchor.x-width-12,y:anchor.y-high};}
+    else if(l.kind==='shield'&&own){anchor.x=own.x+own.w;anchor.y=own.y+own.h*.5;prefer={x:anchor.x+10,y:anchor.y-high/2};}
+    else if(l.kind==='equipment'&&own){anchor.x=own.x+own.w*.06;anchor.y=own.y+own.h*.7;prefer={x:own.x-width*.35,y:anchor.y};}
+    else if(l.zone)prefer={x:anchor.x-width/2+Math.sin(l.angle)*(width/2+8),y:anchor.y-high/2+Math.cos(l.angle)*(high/2+8)};
+    points.push({l,box,prefer,fixed:!!own&&!!prefer,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
   }
   const order=[...points].sort((a,b)=>Number(b.active)-Number(a.active)||a.depth-b.depth);
-  const obstacles=[{x:0,y:0,w,h:58},{x:0,y:h-36,w,h:36},...models.filter(m=>m.box.visible).map(m=>m.box)];
-  const placed=core.placeLabels(order.map(p=>({x:p.box.x+p.box.w/2,y:p.box.y,w:p.box.w,h:p.box.h,prefer:p.prefer,p})),w,h,obstacles);
+  const obstacles=[{x:0,y:0,w,h:58},{x:0,y:h-36,w,h:36},...models.filter(m=>m.box.visible&&m.l.kind!=='equipment').map(m=>m.box)];
+  const placed=core.placeLabels(order.map(p=>({x:p.box.x+p.box.w/2,y:p.box.y,w:p.box.w,h:p.box.h,prefer:p.prefer,fixed:p.fixed,p})),w,h,obstacles);
   for(const item of placed){
     const {l,active}=item.p,box=item.box||item.p.box;l.height=box.h;
     const anchor=l.anchor;l.leader.setAttribute('visibility','visible');
@@ -460,8 +452,8 @@ function applyZoneFocus(){
     if(materialCache.has(o.material))o.material=o.material.clone();
     const m=o.material;if(!focusBase.has(m))focusBase.set(m,{opacity:m.opacity,depthWrite:m.depthWrite,transparent:m.transparent});
     const base=focusBase.get(m);o.userData.dimmed=!!dim;
-    if(m.uniforms?.fade)m.uniforms.fade.value=dim?.12:1;
-    m.opacity=base.opacity*(dim?.12:1);if(m.transparent!==(base.transparent||!!dim)){m.transparent=base.transparent||!!dim;m.needsUpdate=true;}m.depthWrite=dim?false:base.depthWrite;
+    if(m.uniforms?.fade)m.uniforms.fade.value=dim?.3:1;
+    m.opacity=base.opacity*(dim?.3:1);if(m.transparent!==(base.transparent||!!dim)){m.transparent=base.transparent||!!dim;m.needsUpdate=true;}m.depthWrite=dim?false:base.depthWrite;
   });
   for(const l of labels)if(l.zone)l.el.setAttribute('aria-pressed',String(zoneNetworks[zones.indexOf(l.zone)]?.name===focusedZone));
   for(const zone of zoneGroups)for(const object of zone.objects)fade(object,vm?!vm.nics.some(n=>n.network===zone.name):focusedZone&&zone.name!==focusedZone);
