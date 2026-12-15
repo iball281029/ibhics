@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .base import InvalidState
 from .distributed import Provider, ReplicasPending, valid_resource
-from .domain_xml import META_NS
+from .domain_xml import META_NS, source_matches, storage_slice
 
 LEGACY = Path("/mnt/ibhics/virtualstorage")
 JOURNALS = LEGACY / ".ibhics-migrations"
@@ -235,6 +235,7 @@ class Transfer:
                     source=str(source),
                     format=fmt,
                     size_gib=math.ceil(size / 1024**3),
+                    virtual_size=size,
                     resource=resource,
                     cluster_id=self.provider.cluster_id,
                     phase="planned",
@@ -298,10 +299,14 @@ class Transfer:
             if (
                 entry is None
                 or entry.find("source") is None
-                or entry.find("source").get("dev") != self.device(disk)
+                or not source_matches(entry, self.device(disk), disk.get("virtual_size"))
                 or meta is None
                 or meta.get("resource") != disk["resource"]
                 or meta.get("cluster_id") != disk["cluster_id"]
+                or (
+                    disk.get("virtual_size") is not None
+                    and meta.get("virtual_size") != str(disk["virtual_size"])
+                )
             ):
                 return False
         return True
@@ -320,7 +325,9 @@ class Transfer:
     def live_copy(self, disk, destination, fmt, progress, journal, *, forward):
         dev = disk["dev"]
         xml = ET.Element("disk", type="block" if forward else "file")
-        ET.SubElement(xml, "source", **{"dev" if forward else "file": destination})
+        source = ET.SubElement(xml, "source", **{"dev" if forward else "file": destination})
+        if forward:
+            storage_slice(source, disk.get("virtual_size"))
         ET.SubElement(xml, "driver", type=fmt)
         # No SHALLOW flag: copy the complete disk, including any backing content.
         flags = (
@@ -331,12 +338,15 @@ class Transfer:
             disk["phase"] = "copying" if forward else "rolling-back"
             self.save(journal)
             started = True  # also abort an ambiguously acknowledged blockCopy
+            reset_error = getattr(self.lv, "resetLastError", None)
+            if reset_error is not None:
+                reset_error()
             self.dom.blockCopy(dev, ET.tostring(xml, encoding="unicode"), None, flags)
             deadline = time.monotonic() + TIMEOUT
             while time.monotonic() < deadline:
                 info = self.dom.blockJobInfo(dev, 0)
                 if not info:
-                    raise InvalidState("Disk copy disappeared before pivot")
+                    raise InvalidState(self.copy_error(dev))
                 if info.get("end"):
                     progress(min(99, 100 * info["cur"] / info["end"]))
                 if info.get("end") and info["cur"] == info["end"]:
@@ -366,6 +376,25 @@ class Transfer:
                     ) from None
             raise
 
+    def copy_error(self, dev):
+        # Capture the thread-local error before further libvirt calls overwrite it.
+        details = []
+        try:
+            error = self.lv.getLastError()
+            if error and error[2]:
+                details.append(str(error[2]))
+        except (AttributeError, self.lv.libvirtError):
+            pass
+        try:
+            _, stats = self.dom.jobStats(getattr(self.lv, "VIR_DOMAIN_JOB_STATS_COMPLETED", 0))
+            message = stats.get("error-message")
+            if message:
+                details.append(str(message))
+        except (AttributeError, self.lv.libvirtError):
+            pass
+        reason = "; ".join(dict.fromkeys(details)) or "libvirt supplied no failure details"
+        return f"Disk copy failed for {dev} before pivot: {reason}"
+
     def definition(self, disk, *, forward):
         root = ET.fromstring(self.dom.XMLDesc(self.lv.VIR_DOMAIN_XML_INACTIVE))
         devices = root.find("devices")
@@ -382,11 +411,14 @@ class Transfer:
             replacement.set("type", "block")
             for source in replacement.findall("source") + replacement.findall("backingStore"):
                 replacement.remove(source)
-            ET.SubElement(replacement, "source", dev=self.device(disk))
+            source = ET.SubElement(replacement, "source", dev=self.device(disk))
+            storage_slice(source, disk.get("virtual_size"))
             replacement.find("driver").set("type", "raw")
             meta.set("resource", disk["resource"])
             meta.set("cluster_id", disk["cluster_id"])
             meta.set("volume", disk["resource"])
+            if disk.get("virtual_size") is not None:
+                meta.set("virtual_size", str(disk["virtual_size"]))
         devices.insert(list(devices).index(entry), replacement)
         devices.remove(entry)
         self.driver._conn.defineXML(ET.tostring(root, encoding="unicode"))
@@ -451,8 +483,7 @@ class Transfer:
                 if live or not self.dom.isActive():
                     self.provider.attach(disk["resource"], disk["cluster_id"])
                     self.provider.ready(disk["resource"], journal["rf"])
-                    # DRBD volumes round up to GiB; the retained qcow2/raw file may
-                    # be smaller than the now-visible block device. Grow it before reuse.
+                    # Reuse at the sliced guest size; legacy journals used a rounded size.
                     subprocess.run(
                         [
                             "qemu-img",
@@ -460,7 +491,7 @@ class Transfer:
                             "-f",
                             disk["format"],
                             str(source),
-                            str(disk["size_gib"] * 1024**3),
+                            str(disk.get("virtual_size", disk["size_gib"] * 1024**3)),
                         ],
                         check=True,
                         capture_output=True,
@@ -495,16 +526,25 @@ class Transfer:
         return journal
 
     def convert_back(self, disk):
+        source = self.device(disk)
+        if disk.get("virtual_size") is not None:
+            source = "json:" + json.dumps(
+                {
+                    "driver": "raw",
+                    "offset": 0,
+                    "size": disk["virtual_size"],
+                    "file": {"driver": "host_device", "filename": source},
+                }
+            )
         subprocess.run(
             [
                 "qemu-img",
                 "convert",
                 "-n",
-                "-f",
-                "raw",
+                *([] if disk.get("virtual_size") is not None else ["-f", "raw"]),
                 "-O",
                 disk["format"],
-                self.device(disk),
+                source,
                 disk["source"],
             ],
             check=True,

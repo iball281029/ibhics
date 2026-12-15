@@ -542,6 +542,11 @@ class LibvirtDriver(HypervisorDriver):
         for d in edit.disks:
             if d.index is not None and d.size_gb > current.spec.disks[d.index].size_gb:
                 el = disks[d.index]
+                if el.find("source/slices") is not None:
+                    raise InvalidState(
+                        "Resizing a migrated disk with a storage slice is not supported; "
+                        "roll back the storage transfer before resizing"
+                    )
                 resize.append((self._volume(el), el.find("target").get("dev"), d.size_gb * GIB))
         # Metadata for removed disks goes; that for kept ones stays.
         gone = {el.find("target").get("dev") for el, _pool, _vol in detach}
@@ -2358,6 +2363,7 @@ class LibvirtDriver(HypervisorDriver):
                     capacity, allocation, _physical = dom.blockInfo(path)
                 except (TypeError, libvirt.libvirtError):
                     continue
+            capacity = disk.virtual_size if disk.virtual_size is not None else capacity
             disk.size_gb = -(-capacity // GIB)
             disk.used_gb = round(allocation / GIB, 1)
         info = VMInfo(uuid=dom.UUIDString(), spec=spec, state=_state_from_libvirt(state))
@@ -2593,6 +2599,9 @@ def _spec_from_xml(xml: str) -> VMSpec:
             DiskSpec(
                 resource=entry.get("resource", "") if entry is not None else "",
                 cluster_id=entry.get("cluster_id", "") if entry is not None else "",
+                virtual_size=int(entry.get("virtual_size"))
+                if entry is not None and entry.get("virtual_size") is not None
+                else None,
                 size_gb=0,  # capacity lives on the volume, not in the domain XML
                 backend=backend,
                 pool=disk_source(root, disk)[0],

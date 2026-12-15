@@ -761,3 +761,41 @@ def test_ambiguous_vm_edit_retains_new_distributed_disk(provider, monkeypatch):
         )
     assert len(cli.definitions) == 1
     assert not any("delete" in args for args in cli.calls)
+
+
+def test_new_distributed_disks_have_no_slice(provider):
+    p, _cli, vol = provision(provider)
+    vm = spec()
+    vm.disks[0].resource = vol.resource
+    root = ET.fromstring(build_domain_xml(vm))
+    assert root.find("devices/disk/source/slices") is None
+    assert root.find(f"metadata/{{{META_NS}}}vm/{{{META_NS}}}disk").get("virtual_size") is None
+    assert dd.disks_from_xml(root) == [(vol.resource, CLUSTER)]
+
+
+def test_resize_sliced_disk_rejected_before_volume_resize(provider, monkeypatch):
+    from ibhics.hypervisor import DiskEdit, VMEdit
+
+    p, _cli, vol = provision(provider)
+    monkeypatch.setattr(dd, "Provider", lambda: p)
+    old = spec()
+    old.disks[0].resource = vol.resource
+    old.disks[0].virtual_size = 20 * 1024**3
+    root = ET.fromstring(build_domain_xml(old))
+    d = object.__new__(lv.LibvirtDriver)
+    d._volume = Mock()
+    resize = []
+    with pytest.raises(InvalidState, match="storage slice.*not supported"):
+        d._edit_disks(
+            root,
+            root.find(f"metadata/{{{META_NS}}}vm"),
+            "vm",
+            SimpleNamespace(spec=old),
+            VMEdit(disks=[DiskEdit(30, index=0)]),
+            [],
+            [],
+            resize,
+            [],
+        )
+    assert resize == []
+    d._volume.assert_not_called()
