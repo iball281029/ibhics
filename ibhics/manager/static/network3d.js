@@ -352,6 +352,8 @@ function layout(w,h) {
     l.el.hidden=true;l.leader.setAttribute('visibility','hidden');
     // VM names are printed on the cubes; a caption appears for the pointed, selected or pending one.
     if(l.kind==='node'&&l.owner!==hoveredObject)continue;
+    // On a phone the centre captions would cover the computers; they appear on touch.
+    if(w<560&&['external','shield','equipment'].includes(l.kind)&&l.owner!==hoveredObject)continue;
     if(l.uuid&&l.uuid!==hover&&l.uuid!==selectedVM&&l.owner!==hoveredObject&&!l.el.classList.contains('pending'))continue;
     if(!l.zone&&!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
     let anchor=project(l.position,w,h),depth=-l.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
