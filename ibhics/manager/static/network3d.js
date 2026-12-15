@@ -140,11 +140,13 @@ function route(a,b){
   const bend=Math.min(5,a.distanceTo(b)*.12);
   return new THREE.CubicBezierCurve3(a.clone(),a.clone().lerp(b,.3).add(new THREE.Vector3(0,bend,0)),a.clone().lerp(b,.72).add(new THREE.Vector3(0,bend,0)),b.clone());
 }
-function stream(curve,color,active,radius=.13){const mesh=kit.energyTube(curve.getPoints(16).map(p=>p.toArray()),{color,radius,active});mesh.userData.kit=true;mesh.userData.flows=active;scene.add(mesh);return mesh;}
+function stream(curve,color,active,radius=.13){const mesh=kit.energyTube((curve.corners||curve.getPoints(16)).map(p=>p.toArray()),{color,radius,active});mesh.userData.kit=true;mesh.userData.flows=active;scene.add(mesh);return mesh;}
 function tube(curve,color,opacity=.65,radius=.055){const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,48,radius,6,false),fill(color,opacity));scene.add(mesh);return mesh;}
+// Right-angled cable with small rounded corners.
+function elbow(points){const out=[points[0]];for(let i=1;i<points.length-1;i++){const p=points[i],before=p.clone().sub(points[i-1]),after=points[i+1].clone().sub(p),r=Math.min(.9,before.length()/2.2,after.length()/2.2);if(r<.01)continue;out.push(p.clone().addScaledVector(before.normalize(),-r),p.clone().addScaledVector(before,-r*.3).addScaledVector(after.normalize(),r*.3),p.clone().addScaledVector(after,r));}out.push(points.at(-1));const path=new THREE.CurvePath();for(let i=1;i<out.length;i++)if(out[i].distanceTo(out[i-1])>1e-4)path.add(new THREE.LineCurve3(out[i-1],out[i]));path.corners=out;return path;}
 const vmSpeed=vm=>{const s=window.NetworkUI.getData().stats?.[vm.uuid];return (s?.net_rx_bps||0)+(s?.net_tx_bps||0);};
 const traffic=()=>window.NetworkUI.getData().vms.some(v=>v.state==='running'&&vmSpeed(v)>0);
-function cable(a,b,color,vm=null,pending=false,flat=false){const curve=flat?new THREE.CatmullRomCurve3([a,a.clone().lerp(b,.5),b]):route(a,b);let line;if(pending){const g=new THREE.BufferGeometry().setFromPoints(curve.getPoints(80));line=new THREE.Line(g,new THREE.LineDashedMaterial({color,dashSize:.3,gapSize:.22}));line.computeLineDistances();scene.add(line);}else line=stream(curve,color,vm?vm.state==='running'&&vmSpeed(vm)>0:traffic(),vm?.1:.17);beams.push({curve,line,a,b,vm});const stats=vm&&window.NetworkUI.getData().stats[vm.uuid],speed=(stats?.net_rx_bps||0)+(stats?.net_tx_bps||0);
+function cable(a,b,color,vm=null,pending=false,corners=null){const curve=corners?elbow([a,...corners.map(c=>new THREE.Vector3(...c)),b]):route(a,b);let line;if(pending){const g=new THREE.BufferGeometry().setFromPoints(curve.getPoints(80));line=new THREE.Line(g,new THREE.LineDashedMaterial({color,dashSize:.3,gapSize:.22}));line.computeLineDistances();scene.add(line);}else line=stream(curve,color,vm?vm.state==='running'&&vmSpeed(vm)>0:traffic(),vm?.1:.17);beams.push({curve,line,a,b,vm});const stats=vm&&window.NetworkUI.getData().stats[vm.uuid],speed=(stats?.net_rx_bps||0)+(stats?.net_tx_bps||0);
   if(vm?.state==='running'&&speed>0){const intensity=Math.min(1,Math.log10(1+speed)/8);for(let i=0;i<1+Math.floor(intensity*4);i++){const dot=new THREE.Mesh(unitSphere,fill('#cfffff',1));dot.scale.setScalar(.08);scene.add(dot);particles.push({mesh:dot,curve,offset:i/5,speed:.08+intensity*.25});}}
 }
 function rack(parent,color,x,z,online=null){equipment.push(box(parent,color,x,1.9,z,1.45,2.65,1.2,.45));box(parent,'#092b46',x,1.9,z+.62,1.23,2.38,.06,.9);for(let i=0;i<6;i++){box(parent,color,x,.92+i*.37,z+.69,1.08,.23,.1);lamps.push(box(parent,online===true?'#69ffc5':'#8193a5',x+.39,.92+i*.37,z+.76,.09,.055,.04,1));}deviceDecal(parent,'node',x,1.9,z+.8,1.15);halo(parent,color,x,1.6,z,4);}
@@ -169,8 +171,8 @@ function deviceDecal(parent,kind,x,y,z,size,stopped=false,symbolOnly=false){
 function labelHeight(l){return ['vm','ghost'].includes(l.kind)?44:28;}
 function vmModel(vm,position,ghost=false){
   const g=new THREE.Group();g.position.copy(position);
-  const os=core.detectOS(vm),cube=kit.vmCube({name:vm.name,os,running:vm.state==='running',detail:vm.ips?.[0]||(vm.state==='running'?'No IP':'Stopped')});
-  cube.position.y=ghost?2.5:2.95;studioModel(g,cube,ghost?3.9:4.7);scene.add(g);return g;
+  const os=core.detectOS(vm),cube=kit.vmCard({name:vm.name,os,running:vm.state==='running',detail:vm.ips?.[0]||(vm.state==='running'?'No IP':'Stopped')});
+  const size=ghost?4.4:5;cube.position.y=size*.6+.2;studioModel(g,cube,size);scene.add(g);return g;
 }
 function selectVM(uuid){focusedZone=null;selectedVM=uuid;wake();$('#nw-three-wrap').classList.remove('nw-panel-closed');const button=host.querySelector('.nw-panel-toggle');button.textContent='Hide details';button.setAttribute('aria-expanded','true');window.NetworkUI.selectVM(uuid);
   const data=window.NetworkUI.getData(),vm=data.vms.find(v=>v.uuid===uuid);if(!vm)return;
@@ -232,7 +234,7 @@ function reset(){
   const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
   const extent=bounds.getSize(new THREE.Vector3()).length();
   camera.up.set(0,1,0);camera.zoom=1;controls.target.copy(center);
-  camera.position.copy(center).add(new THREE.Vector3(24,74,90).normalize().multiplyScalar(extent+50));
+  camera.position.copy(center).add(new THREE.Vector3(0,70,86).normalize().multiplyScalar(extent+50));
   camera.far=Math.max(1000,extent*4+200);controls.enableRotate=true;
   controls.update();fit();wake();
 }
@@ -280,19 +282,22 @@ function update() {
   const networks=[...data.networks].sort((a,b)=>(a.name==='default'?-1:b.name==='default'?1:(a.vlan||1)-(b.vlan||1)));
   const positions=new Map(), layerMap=new Map(), layers=core.dioramaLayout(networks,data.vms,$('#nw-stopped').checked);
   zones=layers;zoneNetworks=networks;
-  const serviceX=-4;
+  const serviceX=0, infraZ=-16;
   const names=[...new Set([...(data.nodes||[]).map(n=>n.name),...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)])];
-  const trunk=new THREE.Vector3(serviceX,1,12),external=new THREE.Vector3(-29,3,12),firewall=new THREE.Vector3(-17,3,12);
-  kit.lights(scene,9,false);const ground=studioModel(scene,kit.floor({streams:false}),9);ground.position.set(0,-.4,14);ground.traverse(o=>{o.userData.noFit=true;});
+  const trunk=new THREE.Vector3(serviceX,.4,infraZ),external=new THREE.Vector3(-34,3,infraZ),firewall=new THREE.Vector3(-18,3,infraZ);
+  kit.lights(scene,9,false);const ground=studioModel(scene,kit.floor({streams:false}),9);ground.position.set(0,-.4,infraZ+6);ground.traverse(o=>{o.userData.noFit=true;});
   const fabric=new THREE.Group();scene.add(fabric);
   const switchGroup=new THREE.Group();fabric.add(switchGroup);
-  const hub=studioModel(switchGroup,kit.hub(),3.5),cloud=studioModel(switchGroup,kit.nodeMesh(),3.5);hub.position.set(serviceX,0,12);cloud.position.set(serviceX,8.9,12);
+  const hub=studioModel(switchGroup,kit.hub(),3.5),cloud=studioModel(switchGroup,kit.nodeMesh(),3.5);hub.position.set(serviceX,0,infraZ);cloud.position.set(serviceX,8.9,infraZ);
   addLabel('3 · Virtual switch · all nodes',trunk,'equipment',null,switchGroup);
   physicalGroups=[];
-  core.nodeLayout(names,layers).forEach(({name,x,z})=>{
-    const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name);fabric.add(rackGroup);const chassis=studioModel(rackGroup,kit.server({open:false}),2.05);chassis.position.set(x,.7,z);equipment.push(chassis);
-    addLabel(name+' · '+(node?(node.online?'Online':'Offline'):'Unknown'),new THREE.Vector3(x,1,z),'equipment',null,rackGroup);
-    cable(new THREE.Vector3(x,1.2,z-3),trunk.clone().add(new THREE.Vector3(0,-.4,5.4)),'#55cddd');beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
+  const floorY=.12;
+  core.nodeLayout(names,layers).forEach(({name,x,y,z},i)=>{
+    const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name),status=node?(node.online?'Online':'Offline'):'Unknown';fabric.add(rackGroup);
+    const screen=studioModel(rackGroup,kit.tile({title:name,subtitle:status,kind:'node',state:node?.online?'online':'offline',width:1.9,height:1.5}),4.6);screen.position.set(x,y+4,z);equipment.push(screen);
+    addLabel(name+' · '+status,new THREE.Vector3(x,y,z),'node',null,rackGroup);
+    const lane=infraZ+3.4+(i%3)*.7;
+    cable(new THREE.Vector3(x,floorY,z+1.6),trunk,'#55cddd',null,false,[[x,floorY,lane],[5.4,floorY,lane]]);beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
   });
   const globeGroup=new THREE.Group();scene.add(globeGroup);
   const globe=studioModel(globeGroup,kit.globe(),3.5);globe.position.set(external.x,0,external.z);globe.traverse(o=>{o.userData.endpoint='any';});equipment.push(globe);
@@ -300,19 +305,19 @@ function update() {
   const shieldGroup=new THREE.Group();scene.add(shieldGroup);
   const guard=studioModel(shieldGroup,kit.shield(),3.5);guard.position.set(firewall.x,0,firewall.z);equipment.push(guard);
   addLabel('2 · Firewall · '+data.rules.length+' rules',firewall,'shield',null,shieldGroup);
-  for(const dz of [-.7,0,.7]){const lane=(v,dx)=>new THREE.Vector3(v.x+dx,1,v.z+dz);cable(lane(external,3.2),lane(firewall,-3.2),'#70dfff');cable(lane(firewall,3.2),lane(trunk,-5.6),'#b49bff');}
+  for(const dz of [-.7,0,.7]){const lane=(v,dx)=>new THREE.Vector3(v.x+dx,floorY,v.z+dz);cable(lane(external,3.2),lane(firewall,-3.2),'#70dfff',null,false,[]);cable(lane(firewall,3.2),lane(trunk,-5.5),'#b49bff',null,false,[]);}
   zoneGroups=[];
-  if(layers.length)addLabel('4 · VLAN zones',new THREE.Vector3(25,1,-7),'external');
+  if(layers.length)addLabel('4 · VLAN zones',new THREE.Vector3(layers[0].x-layers[0].w/2,layers[0].y+1,layers[0].z-layers[0].d/2+3),'external');
   layers.forEach((layer,i)=>{
     const net=networks[i],color=prefs.colors?.[net.name]||palette[i%palette.length],origin=new THREE.Vector3(layer.x,layer.y,layer.z),group=new THREE.Group();group.position.copy(origin);scene.add(group);layerMap.set(net.name,origin);
     // Each zone owns its floor, models, and local access cables.
     const deck=studioModel(group,kit.platform({width:layer.w,depth:layer.d,height:.7,color,title:/^vlan[ -]?\d+$/i.test(net.name)?net.name:`${net.name} · VLAN ${net.vlan||1}`,detail:layer.slots.length?`${layer.slots.length} VM${layer.slots.length===1?'':'s'}`:'No VMs'}));deck.position.y=.76;
     addLabel(layer.slots.length?net.name+' · VLAN '+(net.vlan||1)+' · '+layer.slots.length+' VMs':'VLAN '+(net.vlan||1)+' · '+(!$('#nw-stopped').checked&&data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs'),origin.clone().add(new THREE.Vector3(0,.8,layer.d/2)),'vlan');labels.at(-1).zone=layer;labels.at(-1).el.onclick=()=>focusZone(net.name);labels.at(-1).el.setAttribute('aria-pressed',String(focusedZone===net.name));
-    const junction=origin.clone().add(new THREE.Vector3(-layer.w/2+1,.81,0));
-    for(const offset of [-.7,0,.7]){
-      // Links to empty zones run under the occupied floors, so they never cross a name.
-      const empty=!layer.slots.length,from=trunk.clone().add(new THREE.Vector3(5.6,empty?-1:0,offset)),to=junction.clone().add(new THREE.Vector3(-1,-.3,offset));if(empty)to.y=-.1;
-      cable(from,to,color,null,false,empty);beams.at(-1).zone=net.name;}
+    // One tidy trunk per zone: out of the switch, along a lane, then in through the back edge.
+    const junction=origin.clone().add(new THREE.Vector3(0,.95,-layer.d/2+.7)),empty=!layer.slots.length,lane=infraZ+8.2+i*Math.min(.9,4/layers.length);
+    for(const offset of [-.5,0,.5]){
+      const out=serviceX+(i-(layers.length-1)/2)*Math.min(1.6,8/layers.length)+offset*.6;
+      cable(new THREE.Vector3(out,floorY,infraZ+5),junction.clone().setY(empty?-.1:layer.y-.1).add(new THREE.Vector3(offset,0,0)),color,null,false,[[out,floorY,lane],[layer.x+offset,floorY,lane]]);beams.at(-1).zone=net.name;}
     const owned=[group,beams.at(-1).line];
     core.arrangedSlots(layer,prefs.positions,net.name).forEach(slot=>{
       const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost);
@@ -322,7 +327,7 @@ function update() {
       addLabel(short+' · '+(vm.ips?.join(', ')||'No IP'),position,slot.ghost?'ghost':'vm',vm.uuid,model);
       if(pending)labels.at(-1).el.classList.add('pending');
       const beamStart=beams.length,particleStart=particles.length;
-      cable(position.clone().setY(layer.y+.81),junction,color,vm,pending);
+      cable(position.clone().setY(layer.y+.98).add(new THREE.Vector3(0,0,-1.5)),junction,color,vm,pending,[[position.x,layer.y+.98,junction.z]]);
       owned.push(model,...beams.slice(beamStart).map(b=>b.line),...particles.slice(particleStart).map(p=>p.mesh));
     });
     zoneGroups.push({name:net.name,objects:owned});
@@ -349,11 +354,12 @@ function modelScreenBox(model,w,h){
 function layout(w,h) {
   host.setAttribute('data-view',mode);scene.updateMatrixWorld();camera.updateMatrixWorld();
   const models=labels.filter(l=>l.owner).map(l=>({l,box:modelScreenBox(l.owner,w,h)}));
-  const points=[];
+  const points=[],stepTop=Math.min(...models.filter(m=>['external','shield','equipment'].includes(m.l.kind)).map(m=>m.box.y));
   for(const l of labels){
     l.el.hidden=true;l.leader.setAttribute('visibility','hidden');
     // VM names are printed on the cubes; a caption appears for the pointed, selected or pending one.
     // Zone names are printed on their floors.
+    if(l.kind==='node'&&l.owner!==hoveredObject)continue;
     if(l.zone&&zoneNetworks[zones.indexOf(l.zone)]?.name!==focusedZone)continue;
     if(l.uuid&&l.uuid!==hover&&l.uuid!==selectedVM&&l.owner!==hoveredObject&&!l.el.classList.contains('pending'))continue;
     if(!l.zone&&!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
@@ -366,12 +372,16 @@ function layout(w,h) {
     l.anchor=anchor;if(!anchor.visible)continue;
     const lines=l.kind==='vm'||l.kind==='ghost'?[[l.el.children[0].textContent,12],[l.el.children[1].textContent,12]]:[[l.el.textContent,12]];
     const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`600 ${size}px system-ui`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)*(l.zone?1.08:1)+20;}));
+    // Steps 1 to 3 line up above their models; step 4 sits beside its zone. VM and zone captions sit below.
+    const step=['external','shield','equipment'].includes(l.kind),own=l.owner&&models.find(m=>m.l===l).box;
+    if(step&&own)anchor.y=own.y;
     const box={x:anchor.x-width/2,y:anchor.y+3,w:width,h:labelHeight(l)};
-    points.push({l,box,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
+    const prefer=!step?null:own?{x:box.x,y:stepTop-labelHeight(l)-12}:{x:anchor.x-width-14,y:anchor.y-labelHeight(l)/2};
+    points.push({l,box,prefer,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
   }
   const order=[...points].sort((a,b)=>Number(b.active)-Number(a.active)||a.depth-b.depth);
   const obstacles=[{x:0,y:0,w,h:58},{x:0,y:h-36,w,h:36},...models.filter(m=>m.box.visible).map(m=>m.box)];
-  const placed=core.placeLabels(order.map(p=>({x:p.box.x+p.box.w/2,y:p.box.y,w:p.box.w,h:p.box.h,p})),w,h,obstacles);
+  const placed=core.placeLabels(order.map(p=>({x:p.box.x+p.box.w/2,y:p.box.y,w:p.box.w,h:p.box.h,prefer:p.prefer,p})),w,h,obstacles);
   for(const item of placed){
     const {l,active}=item.p,box=item.box||item.p.box;l.height=box.h;
     const anchor=l.anchor;l.leader.setAttribute('visibility','visible');

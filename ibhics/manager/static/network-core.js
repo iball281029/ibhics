@@ -86,6 +86,9 @@
     const occupied = [...obstacles], out = [];
     for (const p of points) {
       let box = null;
+      // A preferred spot wins whenever it is free.
+      const want=p.prefer&&{x:p.prefer.x,y:p.prefer.y,w:p.w,h:p.h};
+      if(want&&want.x>=4&&want.y>=4&&want.x+p.w<=width-4&&want.y+p.h<=height-4&&!occupied.some(b=>overlaps(want,b,2)))box=want;
       // Search near the front anchor first, then expand in small steps. Sparse
       // six-direction placement left avoidable holes in a 20-VM isometric scene.
       for (let radius = 12; radius <= 240 && !box; radius += 12) {
@@ -119,29 +122,31 @@
   function dioramaLayout(networks, vms, stopped = true) {
     const zones = networks.map(net => {
       const members = vms.filter(v => v.nics?.some(n => n.network === net.name) && (stopped || v.state === 'running'));
-      const pitch = 8.4;
-      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(members.length))));
+      const cols = Math.min(8, Math.max(1, members.length > 4 ? Math.ceil(Math.sqrt(members.length * 2)) : members.length));
       const rows = Math.max(1, Math.ceil(members.length / cols));
-      return {x:0,y:0,z:0,w:members.length ? cols*pitch+4 : 17,d:members.length ? rows*8.8+5 : 4,
+      return {x:0,y:0,z:0,w:members.length ? Math.max(20, cols*11.2+3) : 19,d:members.length ? rows*11+3.4 : 3.5,
         dense:members.length>12, slots:members.map((v,j)=>({uuid:v.uuid,ghost:v.nics[0].network!==net.name,
-          x:(j%cols-(cols-1)/2)*pitch,z:(Math.floor(j/cols)-(rows-1)/2)*8.8-1.6}))};
+          x:(j%cols-(Math.min(cols,members.length-Math.floor(j/cols)*cols)-1)/2)*11.2,z:(Math.floor(j/cols)-(rows-1)/2)*11+.4}))};
     });
     const occupied=zones.map((z,i)=>i).filter(i=>zones[i].slots.length);
     const empty=zones.map((z,i)=>i).filter(i=>!zones[i].slots.length);
-    const columns=Math.min(3, Math.max(1,Math.ceil(Math.sqrt(occupied.length))));
+    // Rows are centred on the switch. Rows further back stand higher, so nothing is hidden.
+    const widest=Math.max(0,...occupied.map(i=>zones[i].w)),columns=Math.min(4,Math.max(1,widest>40?2:Math.ceil(Math.sqrt(occupied.length*1.6))));
+    const rows=[];
+    for(let i=0;i<occupied.length;i+=columns)rows.push(occupied.slice(i,i+columns));
+    for(let i=0;i<empty.length;i+=3)rows.push(empty.slice(i,i+3));
     let back=0;
-    for(let row=0;row*columns<occupied.length;row++){
-      const ids=occupied.slice(row*columns,(row+1)*columns),depth=Math.max(...ids.map(i=>zones[i].d));
-      let left=7;
-      ids.forEach(i=>{const z=zones[i];z.x=left+z.w/2;z.z=back+depth/2;z.y=row*3;left+=z.w+6;});
-      back+=depth+9;
-    }
-    empty.forEach((i,j)=>{zones[i].x=16+(j%3)*20;zones[i].z=back+5+Math.floor(j/3)*10;zones[i].y=1;});
+    rows.forEach((ids,row)=>{
+      const depth=Math.max(...ids.map(i=>zones[i].d));let left=-(ids.reduce((sum,i)=>sum+zones[i].w,0)+(ids.length-1)*4)/2;
+      ids.forEach(i=>{const z=zones[i];z.x=left+z.w/2;z.z=back+depth/2;z.y=(rows.length-1-row)*1.2;left+=z.w+4;});
+      back+=depth+3.5;
+    });
     return zones;
   }
-  function nodeLayout(names, zones) {
-    const back=Math.max(12,...zones.map(z=>z.z+z.d/2))+11;
-    return names.map((name,i)=>({name,x:-27+i*12.5,z:back,y:0,w:12,d:8}));
+  // Physical nodes stand behind the zones, to the right of the switch.
+  function nodeLayout(names, zones = []) {
+    const front=Math.min(0,...zones.map(z=>z.z-z.d/2))-16;
+    return names.map((name,i)=>({name,x:15+(i%3)*9.4,z:front-Math.floor(i/3)*7,y:Math.floor(i/3)*4.5,w:9,d:5}));
   }
   // Saved positions are snapped to free grid cells, so stale or colliding
   // arrangements cannot put two models (and their captions) in one slot.
