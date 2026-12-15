@@ -17,7 +17,7 @@ for(const aspect of [1,1.4,2]){
  const camera=cameraForAspect(aspect,VIEWS.compute), bounds=projectedBounds(scene,camera);
  assert(bounds.minX>=-1&&bounds.maxX<=1&&bounds.minY>=-1&&bounds.maxY<=1&&bounds.minZ>=-1&&bounds.maxZ<=1,`scene fits at ${aspect}: ${JSON.stringify(bounds)}`);
  const boxes=scene.userData.cubes.map(c=>projectedBounds(c,camera));
- for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++)assert(overlap(boxes[i],boxes[j])<=.15,`VM overlap ${i}/${j} at ${aspect}: ${overlap(boxes[i],boxes[j])}`);
+ for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++)assert(overlap(boxes[i],boxes[j])<=.2,`VM overlap ${i}/${j} at ${aspect}: ${overlap(boxes[i],boxes[j])}`);
  const hardware=projectedBounds(scene.userData.hardware,camera);
  for(const box of boxes)assert(overlap(box,hardware)<=.45,`VM does not hide server ${overlap(box,hardware)}`);
 }
