@@ -16,7 +16,9 @@ window.MainNavigation = (() => {
     document.body.classList.toggle('navigation-compact', compact);
     sidebar.hidden = phone.matches && !opened;
     collapse.setAttribute('aria-expanded', String(!compact));
-    collapse.querySelector('span').textContent = compact ? 'Expand' : 'Collapse';
+    const action = compact ? 'Expand menu' : 'Collapse menu';
+    collapse.setAttribute('aria-label', action);
+    collapse.title = action;
   }
   function close() {
     if (!opened) return;
@@ -55,6 +57,7 @@ window.MainNavigation = (() => {
   scrim.addEventListener('click', close);
   menu.addEventListener('click', event => { if (event.target.closest('a')) close(); });
   collapse.addEventListener('click', () => {
+    hideTip();
     preference = String(!document.body.classList.contains('navigation-compact'));
     try { localStorage.setItem(key, preference); } catch { /* storage unavailable */ }
     layout();
@@ -71,6 +74,22 @@ window.MainNavigation = (() => {
   });
   phone.addEventListener('change', () => { close(); layout(); });
   desktop.addEventListener('change', layout);
+  // Icons only: name the pointed or focused item beside the sidebar.
+  const tip = document.getElementById('navigation-tip');
+  function showTip(event) {
+    const link = event.target.closest?.('a[data-page]');
+    if (!link || !document.body.classList.contains('navigation-compact')) { tip.hidden = true; return; }
+    tip.textContent = link.querySelector('.nav-label').textContent;
+    tip.hidden = false;
+    const box = link.getBoundingClientRect();
+    tip.style.top = `${box.top + box.height / 2}px`;
+  }
+  const hideTip = () => { tip.hidden = true; };
+  menu.addEventListener('pointerover', showTip);
+  menu.addEventListener('focusin', showTip);
+  menu.addEventListener('pointerleave', hideTip);
+  menu.addEventListener('focusout', hideTip);
+  menu.addEventListener('scroll', hideTip, {passive:true});
   function activate(page) {
     const section = {vm:'compute', node:'cluster', recycle:'compute', fabric:'home'}[page] || page;
     menu.querySelectorAll('a[data-page]').forEach(link => {

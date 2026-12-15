@@ -58,7 +58,7 @@ def test_obsolete_menu_removed_and_responsive_contract():
     for old in ['rail-toggle', 'spatial-scrim', 'orbit-more', 'orbit-item', 'CONTROL / PLANE', 'setRailExpanded', 'rail-expanded']:
         assert old not in source
     css = (STATIC / 'navigation.css').read_text()
-    for feature in ['232px', '84px', 'max-width:700px', 'overflow-y:auto', 'min-height:44px', 'prefers-reduced-motion', 'forced-colors', ':focus-visible']:
+    for feature in ['232px', '68px', 'nav-pulse', 'max-width:700px', 'overflow-y:auto', 'min-height:44px', 'prefers-reduced-motion', 'forced-colors', ':focus-visible']:
         assert feature in css
     assert 'MainNavigation.activate(page)' in (STATIC / 'app.js').read_text()
 
@@ -78,7 +78,7 @@ function boot(width, stored=null, storageFails=false) {
    querySelector:()=>({textContent:''}),querySelectorAll:()=>[]};elements[id]=x;return x;
  }
  document.body.classList=el('body').classList;
- for(const id of ['main-sidebar','menu','navigation-open','navigation-close','navigation-collapse','navigation-scrim','navigation-health','shell','ai-launcher','ai-panel'])el(id);
+ for(const id of ['main-sidebar','menu','navigation-open','navigation-close','navigation-collapse','navigation-scrim','navigation-health','navigation-tip','shell','ai-launcher','ai-panel'])el(id);
  for(const page of ['home','compute','cluster','activity','tasks','alerts']) {const a=el(page);a.dataset.page=page;links.push(a);}
  elements.menu.querySelectorAll=()=>links;
  elements['main-sidebar'].querySelectorAll=()=>[elements['navigation-close'],...links];
@@ -94,6 +94,7 @@ assert.equal(t.saves['ibhics-navigation-compact-v1'],'true');
 assert(boot(1440,'true').document.body.classList.contains('navigation-compact'));
 assert(boot(1024).document.body.classList.contains('navigation-compact'));
 assert(!boot(1024,'false').document.body.classList.contains('navigation-compact'));
+assert.equal(boot(1440,'true').e['navigation-collapse'].attrs['aria-label'],'Expand menu');
 boot(1440,null,true).e['navigation-collapse'].events.click();
 for (const [page,destination] of Object.entries({vm:'compute',node:'cluster',recycle:'compute',fabric:'home',tasks:'tasks',alerts:'alerts'})) {
  t.api.activate(page);assert.equal(t.e[destination].attrs['aria-current'],'page');
