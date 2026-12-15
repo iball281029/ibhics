@@ -365,12 +365,23 @@ def create_app(
                     await asyncio.sleep(10)
 
             metrics_task = asyncio.create_task(sample_usage())
-        task = None
+        task = health_task = None
         if heartbeat_interval > 0:
+
+            async def health() -> None:
+                # Own loop: slow HA/balance ticks must not age members past the heartbeat
+                # timeout, or a healthy cluster reads as lost quorum.
+                while True:
+                    try:
+                        await asyncio.to_thread(cluster.refresh)
+                    except Exception:
+                        logging.getLogger(__name__).exception("Health check failed")
+                    await asyncio.sleep(heartbeat_interval)
+
+            health_task = asyncio.create_task(health())
 
             async def beat() -> None:
                 while True:
-                    await asyncio.to_thread(cluster.refresh)
                     if ha is not None:
                         try:
                             await asyncio.to_thread(ha.tick)
@@ -431,7 +442,7 @@ def create_app(
 
             scheduler = asyncio.create_task(schedule())
         yield
-        for t in (task, scheduler, metrics_task):
+        for t in (task, health_task, scheduler, metrics_task):
             if t:
                 t.cancel()
 
