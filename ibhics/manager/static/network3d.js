@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = s => document.querySelector(s), core = window.NetworkCore;
 const host = $('#nw-three'), motion = matchMedia('(prefers-reduced-motion: reduce)');
+let pathFocus=null, physicalGroups=[];
 let selectedVM=null, editMode=false, zones=[], zoneNetworks=[], rulePreview=null;
 let focusedZone=null, zoneGroups=[], hoveredObject=null, lamps=[], scans=[], equipment=[], fitAspect=0, fitPoints=[], editHintDismissed=false;
 const bounds=new THREE.Box3(), unitBox=new THREE.BoxGeometry(1,1,1), unitSphere=new THREE.SphereGeometry(1,12,8), edgeCache=new Map(), materialCache=new Set(), fills=new Map();
@@ -14,6 +15,8 @@ let renderer, scene, camera, controls, frame = 0, nodes = [], labels = [], beams
 const ray = new THREE.Raycaster(), pointer = new THREE.Vector2(), plane = new THREE.Plane(), intersection = new THREE.Vector3();
 const overlay = document.createElement('div'); overlay.className = 'nw-labels';
 host.append(overlay);
+const leaders=document.createElementNS('http://www.w3.org/2000/svg','svg');leaders.classList.add('nw-leaders');leaders.setAttribute('aria-hidden','true');host.append(leaders);
+const themeColors=new WeakMap();
 // The top view has its own DOM layout and never renders a Three.js scene.
 const topBoard=document.createElement('div');topBoard.className='nw-top-board';topBoard.hidden=true;host.append(topBoard);
 let topDrag=null,topFrame=0,topRefs=null;
@@ -87,8 +90,8 @@ function drawTopLines(){
 }
 
 const palette = ['#3ef0ff','#b49bff','#ffcb66','#6effbd','#ff8fd8'];
-function readPrefs(k) {try{const value=JSON.parse(localStorage.getItem(k+':hologram') || '{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
-function savePrefs() {try{localStorage.setItem(key+':hologram',JSON.stringify(prefs));}catch{/* Storage may be disabled. Arrangement still works for this session. */}}
+function readPrefs(k) {try{const value=JSON.parse(localStorage.getItem(k+':hologram-v2') || 'null'),old=JSON.parse(localStorage.getItem(k+':hologram') || '{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{colors:old?.colors||{}};}catch{return {};}}
+function savePrefs() {try{localStorage.setItem(key+':hologram-v2',JSON.stringify(prefs));}catch{/* Storage may be disabled. Arrangement still works for this session. */}}
 function active() {return mode==='3d' && !!renderer && !document.hidden && $('#page-network').classList.contains('active') && $('#tab-net-topology').classList.contains('active') && !$('#nw-three-wrap').hidden;}
 function ensure() {
   ensureChrome();
@@ -127,14 +130,14 @@ function roundedPlate(w,d){
   const g=new THREE.ExtrudeGeometry(s,{depth:.58,bevelEnabled:true,bevelSegments:2,steps:1,bevelSize:.1,bevelThickness:.1,curveSegments:6});g.rotateX(-Math.PI/2);return g;
 }
 function route(a,b){
-  const z=(a.z+b.z)/2,points=[a.clone(),new THREE.Vector3(a.x,a.y,z),new THREE.Vector3(b.x,a.y,z),b.clone()],curve=new THREE.CurvePath();let previous=points[0];
-  for(let i=1;i<points.length-1;i++){const at=points[i],before=at.clone().lerp(points[i-1],Math.min(.25,.35/Math.max(.001,at.distanceTo(points[i-1])))),after=at.clone().lerp(points[i+1],Math.min(.25,.35/Math.max(.001,at.distanceTo(points[i+1]))));curve.add(new THREE.LineCurve3(previous,before));curve.add(new THREE.QuadraticBezierCurve3(before,at,after));previous=after;}curve.add(new THREE.LineCurve3(previous,b));return curve;
+  const bend=Math.min(5,a.distanceTo(b)*.12);
+  return new THREE.CubicBezierCurve3(a.clone(),a.clone().lerp(b,.3).add(new THREE.Vector3(0,bend,0)),a.clone().lerp(b,.72).add(new THREE.Vector3(0,bend,0)),b.clone());
 }
 function tube(curve,color,opacity=.65,radius=.055){const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,48,radius,6,false),fill(color,opacity));scene.add(mesh);return mesh;}
 function cable(a,b,color,vm=null,pending=false){const curve=route(a,b);let line;if(pending){const g=new THREE.BufferGeometry().setFromPoints(curve.getPoints(80));line=new THREE.Line(g,new THREE.LineDashedMaterial({color,dashSize:.3,gapSize:.22}));line.computeLineDistances();scene.add(line);}else line=tube(curve,color,vm&&vm.state!=='running'?.16:.65);beams.push({curve,line,a,b,vm});const stats=vm&&window.NetworkUI.getData().stats[vm.uuid],speed=(stats?.net_rx_bps||0)+(stats?.net_tx_bps||0);
   if(vm?.state==='running'&&speed>0){const intensity=Math.min(1,Math.log10(1+speed)/8);for(let i=0;i<1+Math.floor(intensity*4);i++){const dot=new THREE.Mesh(unitSphere,fill('#cfffff',1));dot.scale.setScalar(.08);scene.add(dot);particles.push({mesh:dot,curve,offset:i/5,speed:.08+intensity*.25});}}
 }
-function rack(parent,color,x,z){equipment.push(box(parent,color,x,1.9,z,1.45,2.65,1.2,.45));box(parent,'#092b46',x,1.9,z+.62,1.23,2.38,.06,.9);for(let i=0;i<6;i++){box(parent,color,x,.92+i*.37,z+.69,1.08,.23,.1);lamps.push(box(parent,'#69ffc5',x+.39,.92+i*.37,z+.76,.09,.055,.04,1));}deviceDecal(parent,'node',x,1.9,z+.8,1.15);halo(parent,color,x,1.6,z,4);}
+function rack(parent,color,x,z,online=null){equipment.push(box(parent,color,x,1.9,z,1.45,2.65,1.2,.45));box(parent,'#092b46',x,1.9,z+.62,1.23,2.38,.06,.9);for(let i=0;i<6;i++){box(parent,color,x,.92+i*.37,z+.69,1.08,.23,.1);lamps.push(box(parent,online===true?'#69ffc5':'#8193a5',x+.39,.92+i*.37,z+.76,.09,.055,.04,1));}deviceDecal(parent,'node',x,1.9,z+.8,1.15);halo(parent,color,x,1.6,z,4);}
 function switchModel(parent,color,x,z){equipment.push(box(parent,color,x,.87,z,2.5,.42,1.05,.5));for(let i=0;i<8;i++)lamps.push(box(parent,'#69ffc5',x-.95+i*.27,.87,z+.55,.14,.13,.05,1));deviceDecal(parent,'switch',x,.9,z+.59,.65);for(const dx of [-1,1])box(parent,color,x+dx,1.35,z-.36,.06,.8,.06,.8);}
 // Decode our shared SVG once per kind/state into a retained CanvasTexture.
 // Textures survive scene refreshes; per-model materials are disposed by update().
@@ -153,24 +156,17 @@ function deviceDecal(parent,kind,x,y,z,size,stopped=false,symbolOnly=false){
   const material=new THREE.MeshBasicMaterial({map:deviceTexture(kind,stopped,symbolOnly),transparent:true,opacity:stopped ? .5 : 1,depthWrite:false,side:THREE.DoubleSide});
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size,size),material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
 }
-function labelHeight(l){return l.kind==='vm'?32:20;}
+function labelHeight(l){return ['vm','ghost'].includes(l.kind)?44:28;}
 function vmModel(vm,position,ghost=false){
   const g=new THREE.Group();g.position.copy(position);const stopped=vm.state!=='running',color=stopped?'#768da7':'#6dffb3',os=core.detectOS(vm);
-  if(os==='windows'){
-    box(g,color,0,1.05,0,1.35,.9,.18);box(g,'#061a29',0,1.05,.105,1.2,.76,.03,.95);
-    box(g,color,0,.48,0,.12,.35,.12);box(g,color,0,.28,.08,.78,.12,.52);
-    deviceDecal(g,os,0,1.05,.13,.96,stopped,true);
-  }else if(os==='linux'){
-    box(g,color,0,.95,0,1.05,1.65,.75);box(g,'#061a29',0,1.05,.4,.9,1.3,.04,.95);
-    deviceDecal(g,os,0,1.05,.43,1.1,stopped,true);
-  }else{
-    box(g,color,0,.7,0,1.05,.95,.85);deviceDecal(g,os,0,.7,.44,.85,stopped,true);
-  }
-  if(!ghost)halo(g,color,0,.45,0,2.8);g.scale.setScalar(ghost ? .95 : 1.8);scene.add(g);return g;
+  box(g,stopped?'#596779':'#296b85',0,.7,0,2.4,1.3,1.7,.86);
+  box(g,color,0,1.38,0,2.5,.12,1.8,.65);
+  deviceDecal(g,os,0,.85,.88,1.3,stopped,true);
+  if(!ghost)halo(g,color,0,.45,0,2.8);g.scale.setScalar(ghost ? .9 : 1.2);scene.add(g);return g;
 }
-function selectVM(uuid){selectedVM=uuid;wake();$('#nw-three-wrap').classList.remove('nw-panel-closed');const button=host.querySelector('.nw-panel-toggle');button.textContent='Hide details';button.setAttribute('aria-expanded','true');window.NetworkUI.selectVM(uuid);
+function selectVM(uuid){focusedZone=null;selectedVM=uuid;wake();$('#nw-three-wrap').classList.remove('nw-panel-closed');const button=host.querySelector('.nw-panel-toggle');button.textContent='Hide details';button.setAttribute('aria-expanded','true');window.NetworkUI.selectVM(uuid);
   const data=window.NetworkUI.getData(),vm=data.vms.find(v=>v.uuid===uuid);if(!vm)return;
-  const panel=$('#nw-vm-panel');
+  const panel=$('#nw-vm-panel');pathSummary(uuid);
   if(editMode){
     const title=document.createElement('h3');title.textContent='NIC editor · staged';panel.append(title);
     const hint=document.createElement('p');hint.className='hint';hint.textContent=vm.restart_needed?'Restart to apply changes. Network adapter changes take effect immediately, including while running.':'Network adapter changes take effect immediately when saved, including while running.';panel.append(hint);
@@ -183,12 +179,13 @@ function addLabel(text,position,kind,uuid=null,owner=null) {
   const el=document.createElement('button');el.className=`nw-label ${kind}`;el.textContent=text;el.title=text;el.setAttribute('aria-label',text);if(kind==='vm'||kind==='ghost'){if(owner?.userData.vm)el.setAttribute('data-state',owner.userData.vm.state);const [name,...ip]=text.split(' · ');el.replaceChildren();const strong=document.createElement('span'),small=document.createElement('small');strong.textContent=name;small.textContent=ip.join(' · ')||(owner?.userData.vm.ips?.[0]||'No IP');el.append(strong,small);}
   if(owner?.userData.vm){el.title=[owner.userData.vm.name,...(owner.userData.ghost?['Also connected to '+owner.userData.net]:[]),...(owner.userData.vm.ips||[]),...owner.userData.vm.nics.map(n=>n.network)].join(' · ');el.setAttribute('aria-label',el.title);}
   if(uuid)el.onclick=()=>selectVM(uuid);
-  el.onpointerenter=el.onfocus=()=>{hoveredObject=owner;wake();};
-  el.onpointerleave=el.onblur=()=>{hoveredObject=null;wake();};
+  el.onpointerenter=el.onfocus=()=>{hoveredObject=owner;hover=uuid;wake();};
+  el.onpointerleave=el.onblur=()=>{hoveredObject=null;hover=null;wake();};
   let icon=null;
   const device=owner?.userData.vm?core.detectOS(owner.userData.vm):kind==='shield'?'firewall':kind==='external'?'internet':kind==='equipment'?(text.startsWith('Node:')?'node':'switch'):null;
   if(device){icon=document.createElement('span');icon.className='nw-top-device';icon.innerHTML=core.deviceIcon(device,{stopped:owner?.userData.vm&&owner.userData.vm.state!=='running'});el.append(icon);}
-  overlay.append(el);labels.push({el,position,kind,uuid,owner,icon});
+  const leader=document.createElementNS(leaders.namespaceURI||'http://www.w3.org/2000/svg','line');leaders.append(leader);
+  overlay.append(el);labels.push({el,position,kind,uuid,owner,icon,leader});
 }
 // Project each object's bounds independently to avoid an oversized world-axis box.
 function sceneFitPoints(){
@@ -209,7 +206,7 @@ function fit(){
   const half=Math.max((maxY-minY)/2,(maxX-minX)/2/fitAspect)/.88;
   camera.left=-half*fitAspect;camera.right=half*fitAspect;camera.top=half;camera.bottom=-half;camera.updateProjectionMatrix();
   // Include measured HTML label rectangles, then center the combined projection.
-  for(let pass=0;pass<3;pass++){
+  for(let pass=0;pass<8;pass++){
     layout(w,h);
     const ps=fitPoints.map(p=>project(p,w,h)),boxes=labels.filter(l=>!l.el.hidden).map(l=>({x:parseFloat(l.el.style.left),y:parseFloat(l.el.style.top),w:parseFloat(l.el.style.width),h:labelHeight(l)}));
     const left=Math.min(...ps.map(p=>p.x),...boxes.map(b=>b.x)),right=Math.max(...ps.map(p=>p.x),...boxes.map(b=>b.x+b.w)),top=Math.min(...ps.map(p=>p.y),...boxes.map(b=>b.y)),bottom=Math.max(...ps.map(p=>p.y),...boxes.map(b=>b.y+b.h));
@@ -219,62 +216,103 @@ function fit(){
   }
 }
 function reset(){
-  focusedZone=null;applyZoneFocus();
+  focusedZone=null;selectedVM=null;hover=null;hoveredObject=null;pathFocus=null;applyZoneFocus();colors();
   if(mode==='top'){host.scrollTop=0;host.scrollLeft=0;return;}
   if(!camera)return;
   const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
   const extent=bounds.getSize(new THREE.Vector3()).length();
   camera.up.set(0,1,0);camera.zoom=1;controls.target.copy(center);
-  camera.position.copy(center).add(new THREE.Vector3(30,20,64).normalize().multiplyScalar(extent+50));
+  camera.position.copy(center).add(new THREE.Vector3(0,65,90).normalize().multiplyScalar(extent+50));
   camera.far=Math.max(1000,extent*4+200);controls.enableRotate=true;
   controls.update();fit();wake();
 }
 function colors() {
-  const box=$('#nw-zone-colors');if(!box || !window.NetworkUI)return;
-  box.replaceChildren();const title=document.createElement('h3');title.textContent='Zone colors';box.append(title);
-  window.NetworkUI.getData().networks.forEach((n,i)=>{const label=document.createElement('label');label.textContent=n.name;const input=document.createElement('input');input.type='color';input.value=prefs.colors?.[n.name] || palette[i%palette.length];input.oninput=()=>{(prefs.colors ||= {})[n.name]=input.value;savePrefs();update();};label.append(input);box.append(label);});
+  let box=$('#nw-zone-colors');if(!box || !window.NetworkUI)return;
+  const data=window.NetworkUI.getData(),panel=$('#nw-vm-panel');
+  if(!selectedVM){
+    panel.replaceChildren(topText('h3','Network at a glance'));
+    const counts=topText('div','','nw-glance-counts');
+    for(const [value,name] of [[data.networks.length,'Networks'],[data.vms.filter(v=>v.nics?.some(n=>data.networks.some(z=>z.name===n.network))).length,'VMs connected'],[(data.nodes||[]).length,'Nodes'],[data.rules.length,'Firewall rules']]){
+      const item=topText('div','');item.append(topText('strong',String(value)),topText('small',name));counts.append(item);
+    }
+    panel.append(counts,topText('p','Nodes share the virtual switch; each VLAN isolates its connected VMs.','nw-path-summary'));
+    box=topText('div','');box.id='nw-zone-colors';panel.append(box);
+  }
+  box.replaceChildren();
+  const pickerLabel=topText('label','Inspect a VM'),picker=document.createElement('select');picker.setAttribute('aria-label','Inspect a VM');
+  const prompt=topText('option','Choose a VM');prompt.value='';picker.append(prompt);
+  data.vms.forEach(vm=>{const option=topText('option',vm.name);option.value=vm.uuid;option.selected=vm.uuid===selectedVM;picker.append(option);});
+  picker.onchange=()=>{if(picker.value)selectVM(picker.value);};pickerLabel.append(picker);box.append(pickerLabel,topText('h3','VLAN zones'));
+  data.networks.forEach((n,i)=>{
+    const row=topText('div','','nw-zone-row'),input=document.createElement('input'),button=document.createElement('button');
+    input.type='color';input.value=prefs.colors?.[n.name]||palette[i%palette.length];input.setAttribute('aria-label','Color for '+n.name);
+    input.oninput=()=>{(prefs.colors ||= {})[n.name]=input.value;savePrefs();update();};
+    button.append(topText('strong',n.name),topText('small',`VLAN ${n.vlan||1} · ${data.vms.filter(v=>v.nics.some(nic=>nic.network===n.name)).length} VMs`));button.onclick=()=>focusZone(n.name);
+    row.append(input,button);box.append(row);
+  });
+}
+function pathSummary(uuid){
+  const data=window.NetworkUI.getData(),vm=data.vms.find(v=>v.uuid===uuid);let p=$('#nw-vm-panel .nw-path-summary');
+  if(!p){p=topText('p','','nw-path-summary');$('#nw-vm-panel').prepend(p);}
+  p.textContent=vm?`${vm.name} connects to ${vm.nics.map(n=>n.network).join(', ')} on ${vm.node||'an unreported node'}, through the shared virtual switch and firewall toward Internet (logical path; reachability is not measured).`:'Nodes share the virtual switch; each VLAN isolates its connected VMs.';
 }
 function update() {
   if(!window.NetworkUI)return;
   ensureChrome();
   if(mode==='3d'&&!ensure())return;
-  const data=window.NetworkUI.getData();if(key!==data.key){key=data.key;prefs=readPrefs(key);update.signature='';}
+  const data=window.NetworkUI.getData();if(selectedVM&&!data.vms.some(v=>v.uuid===selectedVM)){selectedVM=null;pathFocus=null;}if(key!==data.key){key=data.key;prefs=readPrefs(key);update.signature='';}
   if(drag||topDrag)return;
   if(mode==='edit'){syncEditToolbar();return;}
   if(mode==='top'){renderTop(data);return;}
   const shared=new Set([unitBox,unitSphere,...edgeCache.values()]),disposed=new Set();
   scene.traverse(o=>{if(o.geometry&&!shared.has(o.geometry)&&!disposed.has(o.geometry)){o.geometry.dispose();disposed.add(o.geometry);}if(o.material&&!materialCache.has(o.material)){o.material.dispose();}});scene.clear();materialCache.forEach(m=>m.dispose());materialCache.clear();fills.clear();
-  overlay.replaceChildren();nodes=[];labels=[];beams=[];particles=[];lamps=[];scans=[];equipment=[];fitPoints=[];bounds.makeEmpty();
+  overlay.replaceChildren();leaders.replaceChildren();nodes=[];labels=[];beams=[];particles=[];lamps=[];scans=[];equipment=[];fitPoints=[];bounds.makeEmpty();
   const networks=[...data.networks].sort((a,b)=>(a.name==='default'?-1:b.name==='default'?1:(a.vlan||1)-(b.vlan||1)));
   const positions=new Map(), layerMap=new Map(), layers=core.dioramaLayout(networks,data.vms,$('#nw-stopped').checked);
   zones=layers;zoneNetworks=networks;
-  const serviceX=-Math.max(18,...layers.map(l=>l.w))/2-8;
+  const serviceX=-8;
   const names=[...new Set([...(data.nodes||[]).map(n=>n.name),...networks.flatMap(n=>n.nodes||[n.node].filter(Boolean)),...data.vms.map(v=>v.node).filter(Boolean)])];
-  const topY=Math.max(0,...layers.map(l=>l.y));
-  const trunk=new THREE.Vector3(serviceX,.79,1.5);
+  const trunk=new THREE.Vector3(serviceX,3,12),external=new THREE.Vector3(-43,4,12),firewall=new THREE.Vector3(-27,4,12);
   const fabric=new THREE.Group();scene.add(fabric);
   const switchGroup=new THREE.Group();fabric.add(switchGroup);
-  switchModel(switchGroup,'#3ef0ff',serviceX,1.5);addLabel('Trunk switch',trunk,'equipment',null,switchGroup);
-  names.forEach((name,j)=>{const z=-2-j*3.4,rackGroup=new THREE.Group();fabric.add(rackGroup);rack(rackGroup,'#3ef0ff',serviceX,z);addLabel('Node: '+name,new THREE.Vector3(serviceX,3.7,z),'equipment',null,rackGroup);});
-  cable(trunk,new THREE.Vector3(serviceX,topY+7,1.5),'#3ef0ff');
+  for(let j=0;j<3;j++){
+    modelPart(switchGroup,new THREE.CylinderGeometry(4.5,4.8,.7,64),'#203c66',serviceX,1+j*.95,12,1,1,1,.9);
+    const rim=new THREE.Mesh(new THREE.TorusGeometry(4.55,.095,8,80),fill(j===1?'#b49bff':'#66edff',1));rim.rotation.x=Math.PI/2;rim.position.set(serviceX,1.4+j*.95,12);switchGroup.add(rim);
+  }
+  halo(switchGroup,'#54dfff',serviceX,3,12,15);
+  addLabel('3 · Virtual switch · all nodes',trunk,'equipment',null,switchGroup);
+  physicalGroups=[];
+  core.nodeLayout(names,layers).forEach(({name,x,z})=>{
+    const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name);fabric.add(rackGroup);rack(rackGroup,node?.online?'#65dbef':'#8193a5',x,z,node?.online);
+    addLabel(name+' · '+(node?(node.online?'Online':'Offline'):'Unknown'),new THREE.Vector3(x,1,z),'equipment',null,rackGroup);
+    cable(new THREE.Vector3(x,1,z),trunk,'#55cddd');beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
+  });
+  const globeGroup=new THREE.Group();scene.add(globeGroup);
+  const globe=modelPart(globeGroup,unitSphere,'#70dfff',external.x,external.y,external.z,2.3,2.3,2.3,.22);globe.userData.endpoint='any';equipment.push(globe);
+  globe.add(new THREE.LineSegments(new THREE.WireframeGeometry(unitSphere),new THREE.LineBasicMaterial({color:'#70dfff',transparent:true,opacity:.5})));halo(globeGroup,'#45e5ff',external.x,external.y,external.z,8);
+  addLabel('1 · Internet',external,'external',null,globeGroup);
+  const shieldGroup=new THREE.Group();scene.add(shieldGroup);
+  equipment.push(deviceDecal(shieldGroup,'firewall',firewall.x,firewall.y,firewall.z,5));
+  addLabel('2 · Firewall · '+data.rules.length+' rules',firewall,'shield',null,shieldGroup);
+  cable(external,firewall,'#70dfff');cable(firewall,trunk,'#b49bff');
   zoneGroups=[];
+  if(layers.length)addLabel('4 · VLAN zones',new THREE.Vector3(25,1,-7),'external');
   layers.forEach((layer,i)=>{
     const net=networks[i],color=prefs.colors?.[net.name]||palette[i%palette.length],origin=new THREE.Vector3(layer.x,layer.y,layer.z),group=new THREE.Group();group.position.copy(origin);scene.add(group);layerMap.set(net.name,origin);
     // Each zone owns its floor, models, and local access cables.
     const shape=roundedPlate(layer.w,layer.d);modelPart(group,shape,color,0,.72,0,1,.015,1,.10);
     const outline=new THREE.EdgesGeometry(shape),rim=new THREE.LineSegments(outline,new THREE.LineBasicMaterial({color,transparent:true,opacity:.85}));rim.scale.y=.015;rim.position.y=.72;group.add(rim);
     const grid=new THREE.GridHelper(1,12,color,color);grid.scale.set(layer.w,1,layer.d);grid.position.y=.74;grid.material.transparent=true;grid.material.opacity=.10;group.add(grid);
-    addLabel(net.name+' · VLAN '+(net.vlan||1)+' · '+layer.slots.length+' VMs',origin.clone().add(new THREE.Vector3(-layer.w/2+2,.8,-layer.d/2+1)),'vlan');labels.at(-1).zone=layer;labels.at(-1).el.onclick=()=>focusZone(net.name);labels.at(-1).el.setAttribute('aria-pressed',String(focusedZone===net.name));
-    if(!layer.slots.length)addLabel(data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs',origin.clone().add(new THREE.Vector3(0,.8,0)),'empty');
+    addLabel(layer.slots.length?net.name+' · VLAN '+(net.vlan||1)+' · '+layer.slots.length+' VMs':'VLAN '+(net.vlan||1)+' · '+(!$('#nw-stopped').checked&&data.vms.some(v=>v.nics.some(n=>n.network===net.name))?'No running VMs':'No VMs'),origin.clone().add(new THREE.Vector3(0,.8,layer.d/2)),'vlan');labels.at(-1).zone=layer;labels.at(-1).el.onclick=()=>focusZone(net.name);labels.at(-1).el.setAttribute('aria-pressed',String(focusedZone===net.name));
     const junction=origin.clone().add(new THREE.Vector3(-layer.w/2+1,.81,0));
-    cable(new THREE.Vector3(serviceX,layer.y+.81,1.5),junction,color);
+    for(const offset of [-.24,0,.24]){cable(trunk.clone().add(new THREE.Vector3(0,offset,0)),junction.clone().add(new THREE.Vector3(0,offset,0)),color);beams.at(-1).zone=net.name;}
     const owned=[group,beams.at(-1).line];
-    layer.slots.forEach(slot=>{
-      const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(prefs.positions?.[locationKey]||slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost);
+    core.arrangedSlots(layer,prefs.positions,net.name).forEach(slot=>{
+      const vm=data.vms.find(v=>v.uuid===slot.uuid),locationKey=vm.uuid+':'+net.name,local=core.clampSlot(slot,layer),position=origin.clone().add(new THREE.Vector3(local.x,.76,local.z)),model=vmModel(vm,position,slot.ghost);
       model.userData={vm,net:net.name,locationKey,layer,origin,ghost:slot.ghost};nodes.push(model);if(!slot.ghost)positions.set(vm.uuid,[position]);
       const pending=data.pending?.includes(vm.uuid);
-      const name=Array.from(vm.name),short=name.length>24?name.slice(0,23).join('')+'…':vm.name;
-      addLabel(slot.ghost?(name.length>12?name.slice(0,11).join('')+'…':vm.name)+' ↗':short+' · '+(vm.ips?.[0]||'No IP'),position,slot.ghost?'ghost':'vm',vm.uuid,model);
+      const name=Array.from(vm.name),short=name.length>22?name.slice(0,22).join('')+'…':vm.name;
+      addLabel(short+' · '+(vm.ips?.join(', ')||'No IP'),position,slot.ghost?'ghost':'vm',vm.uuid,model);
       if(pending)labels.at(-1).el.classList.add('pending');
       const beamStart=beams.length,particleStart=particles.length;
       cable(position.clone().setY(layer.y+.81),junction,color,vm,pending);
@@ -283,17 +321,8 @@ function update() {
     zoneGroups.push({name:net.name,objects:owned});
   });
   if(layers.length){
-    const shield=new THREE.Shape();shield.moveTo(-.65,.65);shield.lineTo(0,.9);shield.lineTo(.65,.65);shield.lineTo(.55,-.2);shield.quadraticCurveTo(.3,-.65,0,-.9);shield.quadraticCurveTo(-.3,-.65,-.55,-.2);shield.closePath();
-    const shieldGroup=new THREE.Group();scene.add(shieldGroup);
-    const mesh=modelPart(shieldGroup,new THREE.ExtrudeGeometry(shield,{depth:.12,bevelEnabled:false}),'#b49bff',serviceX,4,1.5);mesh.rotation.y=Math.PI/4;equipment.push(mesh);const badge=deviceDecal(shieldGroup,'firewall',serviceX,4,1.62,1.5);badge.rotation.y=Math.PI/4;
-    addLabel('Firewall · '+data.rules.length,new THREE.Vector3(serviceX,5.2,1.5),'shield',null,shieldGroup);
-    const external=new THREE.Vector3(serviceX,topY+7,1.5);
-    const globeGroup=new THREE.Group();scene.add(globeGroup);
-    const globe=modelPart(globeGroup,unitSphere,'#70dfff',external.x,external.y,external.z,1.3,1.3,1.3,.18);globe.userData.endpoint='any';equipment.push(globe);deviceDecal(globeGroup,'internet',external.x,external.y,external.z+1.32,1.9);globe.add(new THREE.LineSegments(new THREE.WireframeGeometry(unitSphere),new THREE.LineBasicMaterial({color:'#70dfff',transparent:true,opacity:.4})));halo(scene,'#45e5ff',external.x,external.y,external.z,6);
-    addLabel('Internet',external,'external',null,globeGroup);bounds.expandByPoint(external.clone().addScalar(2));
-
     if($('#nw-lines').checked){const ends=end=>{if(end==='any')return [external];if(layerMap.has(end))return [layerMap.get(end).clone().add(new THREE.Vector3(0,2,0))];return data.vms.filter(v=>core.matches(end,{vm:v,ips:v.ips||[],networks:v.nics.map(n=>n.network)},data.groups.members)).flatMap(v=>positions.get(v.uuid)?.slice(0,1)||[]);};
-      for(const rule of data.rules)for(const a of ends(rule.src))for(const b of ends(rule.dst)){if(a.distanceTo(b)<.1)continue;const from=a.clone().add(new THREE.Vector3(0,1.5,0)),to=b.clone().add(new THREE.Vector3(0,1.5,0)),mid=from.clone().lerp(to,.5);mid.y+=3;const curve=new THREE.QuadraticBezierCurve3(from,mid,to);tube(curve,rule.action==='allow'?'#6dffb3':'#ff6b7a',rule.enabled===false?.16:.6,.035);beams.push({curve,rule:true});}
+      for(const rule of data.rules)for(const a of ends(rule.src))for(const b of ends(rule.dst)){if(a.distanceTo(b)<.1)continue;const from=a.clone().add(new THREE.Vector3(0,1.5,0)),to=b.clone().add(new THREE.Vector3(0,1.5,0)),mid=from.clone().lerp(to,.5);mid.y+=3;const curve=new THREE.QuadraticBezierCurve3(from,mid,to);const line=tube(curve,rule.action==='allow'?'#6dffb3':'#ff6b7a',rule.enabled===false?.16:.6,.035);beams.push({curve,line,rule:true});}
     }
     bounds.setFromObject(scene);
     const dust=new Float32Array(72*3);for(let i=0;i<72;i++){dust[i*3]=bounds.min.x+(Math.sin(i*127.1)*.5+.5)*(bounds.max.x-bounds.min.x);dust[i*3+1]=2+(i%11)*.7;dust[i*3+2]=bounds.min.z+(Math.cos(i*311.7)*.5+.5)*(bounds.max.z-bounds.min.z);}
@@ -315,43 +344,40 @@ function modelScreenBox(model,w,h){
 }
 function layout(w,h) {
   host.setAttribute('data-view',mode);scene.updateMatrixWorld();camera.updateMatrixWorld();
+  const overview=nodes.length*165*44>w*h*.55;
   const models=labels.filter(l=>l.owner).map(l=>({l,box:modelScreenBox(l.owner,w,h)}));
   const points=[];
   for(const l of labels){
-    l.el.hidden=true;
+    l.el.hidden=true;l.leader.setAttribute('visibility','hidden');
+    if((l.owner?.userData.layer?.dense||overview&&l.uuid)&&l.uuid!==hover&&l.uuid!==selectedVM&&camera.zoom<1.8&&l.owner!==hoveredObject)continue;
     if(!l.zone&&!$('#nw-labels').checked&&(!l.uuid||l.uuid!==hover)&&(!l.owner||l.owner!==hoveredObject))continue;
     let anchor=project(l.position,w,h),depth=-l.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
     if(l.owner){
       const box=models.find(m=>m.l===l).box;
       anchor={x:box.x+box.w/2,y:box.y+box.h,visible:box.visible};
       depth=-new THREE.Box3().setFromObject(l.owner).getCenter(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse).z;
-    }else if(l.zone){
-      const z=l.zone,corners=[];
-      for(const x of [z.x-z.w/2,z.x+z.w/2])for(const zz of [z.z-z.d/2,z.z+z.d/2])corners.push(new THREE.Vector3(x,z.y+.74,zz));
-      corners.sort((a,b)=>a.distanceToSquared(camera.position)-b.distanceToSquared(camera.position));anchor=project(corners[0],w,h);depth=-corners[0].clone().applyMatrix4(camera.matrixWorldInverse).z;
     }
     l.anchor=anchor;if(!anchor.visible)continue;
-    const lines=l.kind==='vm'||l.kind==='ghost'?[[l.el.children[0].textContent,11],...(l.kind==='vm'?[[l.el.children[1].textContent,10]]:[])]:[[l.el.textContent,11]];
-    const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`${l.zone?'bold ':''}${size}px monospace`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)*(l.zone?1.08:1)+(l.zone?18:10);}));
+    const lines=l.kind==='vm'||l.kind==='ghost'?[[l.el.children[0].textContent,12],[l.el.children[1].textContent,12]]:[[l.el.textContent,12]];
+    const width=Math.max(40,...lines.map(([text,size])=>{ctx.font=`600 ${size}px system-ui`;return (ctx.measureText?ctx.measureText(text).width:text.length*size*.62)*(l.zone?1.08:1)+20;}));
     const box={x:anchor.x-width/2,y:anchor.y+3,w:width,h:labelHeight(l)};
     points.push({l,box,depth,active:!!l.owner&&(l.owner===hoveredObject||!!l.uuid&&(l.uuid===hover||l.uuid===selectedVM))});
   }
-  // Greedy placement: zone labels and the active label first, then nearest first.
-  // A label only yields to labels that are actually shown, so one collision no
-  // longer hides every caption in a dense floor.
-  const order=[...points].sort((a,b)=>(b.l.zone?1:0)-(a.l.zone?1:0)||(b.active?1:0)-(a.active?1:0)||a.depth-b.depth);
-  const placed=[];
-  for(const p of order){
-    const {l,box}=p;let dim=false;
-    if(!l.zone&&!p.active){
-      dim=placed.some(q=>core.overlaps(box,q));
-    }
-    if(!dim)placed.push(box);
-    l.el.hidden=dim&&!!l.uuid;l.height=box.h;l.el.classList.toggle('nw-label-dim',dim);l.el.classList.toggle('nw-label-active',p.active);
-    l.el.style.opacity=focusedZone&&l.owner?.userData.net&&l.owner.userData.net!==focusedZone?'.15':dim?'.25':'1';l.el.style.zIndex=p.active?'10000':String(1+points.filter(q=>q.depth>p.depth).length);
-    l.el.style.width=`${box.w}px`;l.el.style.height=`${box.h}px`;l.el.style.left=`${box.x}px`;l.el.style.top=`${box.y}px`;
-    if(l.kind==='vm')l.el.children[1].hidden=dim;
+  const order=[...points].sort((a,b)=>Number(b.active)-Number(a.active)||a.depth-b.depth);
+  const obstacles=[{x:0,y:0,w,h:58},{x:0,y:h-36,w,h:36},...models.filter(m=>m.box.visible).map(m=>m.box)];
+  const placed=core.placeLabels(order.map(p=>({x:p.box.x+p.box.w/2,y:p.box.y,w:p.box.w,h:p.box.h,p})),w,h,obstacles);
+  for(const item of placed){
+    const {l,active}=item.p,box=item.box||item.p.box;l.height=box.h;
+    const anchor=l.anchor;l.leader.setAttribute('visibility','visible');
+    for(const [k,v] of Object.entries({x1:anchor.x,y1:anchor.y,x2:Math.max(box.x,Math.min(box.x+box.w,anchor.x)),y2:Math.max(box.y,Math.min(box.y+box.h,anchor.y))}))l.leader.setAttribute(k,String(v));
+    l.el.hidden=false;l.el.classList.toggle('nw-label-active',active);
+    const id=hover||selectedVM,vm=window.NetworkUI.getData().vms.find(v=>v.uuid===id);
+    const network=l.owner?.userData.net||(l.zone?zoneNetworks[zones.indexOf(l.zone)]?.name:null);
+    const dim=vm?(l.uuid?l.uuid!==id:network?!vm.nics.some(n=>n.network===network):false):focusedZone&&network&&network!==focusedZone;
+    l.el.style.opacity=dim?'.25':'1';l.el.style.zIndex=active?'10000':'5';
+    Object.assign(l.el.style,{width:box.w+'px',height:box.h+'px',left:box.x+'px',top:box.y+'px'});
   }
+
 }
 function draw(time=0) {
   frame=0;if(mode==='top'){drawTopLines();return;}if(!active())return;
@@ -359,6 +385,12 @@ function draw(time=0) {
   if(renderer.domElement.width!==Math.round(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.round(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);
   if(Math.abs(fitAspect-w/h)>.001)fit();
   for(const p of particles){p.mesh.visible=$('#nw-traffic').checked;if(p.mesh.visible)p.mesh.position.copy(p.curve.getPoint(motion.matches?p.offset:(time/1000*p.speed+p.offset)%1));}
+  const focus=hover||selectedVM;if(pathFocus!==focus){pathFocus=focus;applyZoneFocus();pathSummary(focus);}
+  const light=document.documentElement?.dataset.theme==='light';
+  scene.traverse(o=>{const m=o.material;if(!m?.color||m.map)return;
+    if(!themeColors.has(m))themeColors.set(m,m.color.clone());
+    m.color.copy(themeColors.get(m));if(light){const hsl={};m.color.getHSL(hsl);m.color.setHSL(hsl.h,Math.min(.75,hsl.s),Math.min(.38,hsl.l));}
+  });
   renderer.render(scene,camera);layout(w,h);
   if(!motion.matches&&$('#nw-traffic').checked&&particles.length)frame=requestAnimationFrame(draw);
 }
@@ -399,22 +431,23 @@ function floorPoint(e, fallback=false){
   return null;
 }
 function applyZoneFocus(){
-  for(const l of labels)if(l.zone)l.el.setAttribute('aria-pressed',String(zoneNetworks[zones.indexOf(l.zone)]?.name===focusedZone));
-  for(const zone of zoneGroups)for(const object of zone.objects)object.traverse(o=>{
+  const id=hover||selectedVM,vm=window.NetworkUI?.getData().vms.find(v=>v.uuid===id);
+  const fade=(object,dim)=>object.traverse(o=>{
     if(!o.material)return;
-    if(o.userData.focusOpacity===undefined){
-      // Cached fill materials are shared across zones; isolate them once.
-      if(materialCache.has(o.material))o.material=o.material.clone();
-      o.userData.focusOpacity=o.material.opacity;o.userData.focusDepth=o.material.depthWrite;
-    }
-    const dim=focusedZone&&zone.name!==focusedZone;
+    if(o.userData.focusOpacity===undefined){if(materialCache.has(o.material))o.material=o.material.clone();o.userData.focusOpacity=o.material.opacity;o.userData.focusDepth=o.material.depthWrite;}
     o.material.opacity=o.userData.focusOpacity*(dim?.12:1);o.material.transparent=true;o.material.depthWrite=dim?false:o.userData.focusDepth;
   });
+  for(const l of labels)if(l.zone)l.el.setAttribute('aria-pressed',String(zoneNetworks[zones.indexOf(l.zone)]?.name===focusedZone));
+  for(const zone of zoneGroups)for(const object of zone.objects)fade(object,vm?!vm.nics.some(n=>n.network===zone.name):focusedZone&&zone.name!==focusedZone);
+  for(const node of nodes)fade(node,vm?node.userData.vm.uuid!==id:focusedZone&&node.userData.net!==focusedZone);
+  for(const node of physicalGroups)fade(node.object,vm&&vm.node!==node.name);
+  for(const beam of beams)if(beam.line)fade(beam.line,vm?(beam.vm?beam.vm.uuid!==id:beam.node?beam.node!==vm.node:beam.zone?!vm.nics.some(n=>n.network===beam.zone):!!beam.rule):focusedZone&&beam.zone&&beam.zone!==focusedZone);
 }
 function focusZone(name){
+  if(mode==='top'){const index=core.topViewLayout(window.NetworkUI.getData().networks,window.NetworkUI.getData().vms).findIndex(z=>z.network.name===name);topBoard.querySelectorAll('.nw-top-zone')[index]?.scrollIntoView?.({block:'nearest'});return;}
   if(focusedZone===name){reset();return;}
   const i=zoneNetworks.findIndex(n=>n.name===name);if(i<0)return;
-  focusedZone=name;applyZoneFocus();
+  hover=null;selectedVM=null;pathFocus=null;focusedZone=name;colors();applyZoneFocus();
   const target=new THREE.Vector3(zones[i].x,zones[i].y+1,zones[i].z),delta=target.clone().sub(controls.target);
   camera.position.add(delta);controls.target.copy(target);controls.update();wake();
 }
@@ -471,6 +504,7 @@ for(const id of ['nw-labels','nw-traffic','nw-lines','nw-stopped'])$('#'+id).onc
 new MutationObserver(wake).observe($('#page-network'),{attributes:true,attributeFilter:['class']});
 new MutationObserver(wake).observe($('#tab-net-topology'),{attributes:true,attributeFilter:['class']});
 document.addEventListener('visibilitychange',wake);motion.addEventListener('change',wake);
+if(document.documentElement)new MutationObserver(wake).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 window.Network3D={update,colors,dragging:()=>Boolean(drag||topDrag)};
 let initialView='3d';try{initialView=localStorage.getItem('nw-topology-view')||'3d';}catch{/* 3D is the storage-free default. */}
 setView(initialView);

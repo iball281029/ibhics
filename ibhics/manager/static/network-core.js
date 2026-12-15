@@ -115,22 +115,43 @@
     }
     return out;
   }
-  // Preserve input indices for consumers; height follows default, VLAN, name.
+  // World-space footprints reserve a caption lane per VM. Keep input indices.
   function dioramaLayout(networks, vms, stopped = true) {
-    const order = [...networks].sort((a,b) => Number(b.name === 'default') - Number(a.name === 'default') ||
-      (Number(a.vlan) || 1) - (Number(b.vlan) || 1) || a.name.localeCompare(b.name));
-    const spacing = 6.8;
     const zones = networks.map(net => {
       const members = vms.filter(v => v.nics?.some(n => n.network === net.name) && (stopped || v.state === 'running'));
-      const cols = Math.max(2, Math.ceil(Math.sqrt(members.length))), rows = Math.max(1, Math.ceil(members.length / cols));
-      return {x: 0, z: 0, w: Math.max(18, cols * spacing + 4), d: Math.max(14, rows * spacing + 6),
-        slots: members.map((v,j) => ({uuid:v.uuid, ghost:v.nics[0].network !== net.name,
-          x:(j % cols - (cols - 1) / 2) * spacing, z:(Math.floor(j / cols) - (rows - 1) / 2) * spacing}))};
+      const pitch = Math.max(12, ...members.map(v => Math.max(Math.min(22, Array.from(v.name || '').length), (v.ips || []).join(', ').length) * .52 + 3));
+      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(members.length * 1.5))));
+      const rows = Math.max(1, Math.ceil(members.length / cols));
+      return {x:0,y:0,z:0,w:members.length ? cols*pitch+4 : 17,d:members.length ? rows*12+7 : 4,
+        dense:members.length>12, slots:members.map((v,j)=>({uuid:v.uuid,ghost:v.nics[0].network!==net.name,
+          x:(j%cols-(cols-1)/2)*pitch,z:(Math.floor(j/cols)-(rows-1)/2)*12}))};
     });
-    // At the default shallow angle, even the deepest lower floor clears the
-    // next floor's front edge, including the tallest VM and its caption.
-    const gap = Math.max(8, Math.max(0, ...zones.map(z => z.d)) * .38 + 4);
-    return zones.map((zone,i) => ({...zone, y:order.indexOf(networks[i]) * gap}));
+    const occupied=zones.map((z,i)=>i).filter(i=>zones[i].slots.length);
+    const empty=zones.map((z,i)=>i).filter(i=>!zones[i].slots.length);
+    const columns=Math.min(3, Math.max(1,Math.ceil(Math.sqrt(occupied.length))));
+    let back=0;
+    for(let row=0;row*columns<occupied.length;row++){
+      const ids=occupied.slice(row*columns,(row+1)*columns),depth=Math.max(...ids.map(i=>zones[i].d));
+      let left=12;
+      ids.forEach(i=>{const z=zones[i];z.x=left+z.w/2;z.z=back+depth/2;z.y=row*2.5;left+=z.w+10;});
+      back+=depth+16;
+    }
+    empty.forEach((i,j)=>{zones[i].x=22+(j%3)*23;zones[i].z=back+5+Math.floor(j/3)*10;zones[i].y=1;});
+    return zones;
+  }
+  function nodeLayout(names, zones) {
+    const back=Math.max(12,...zones.map(z=>z.z+z.d/2))+19;
+    return names.map((name,i)=>({name,x:-22+i*14,z:back,y:0,w:12,d:8}));
+  }
+  // Saved positions are snapped to free grid cells, so stale or colliding
+  // arrangements cannot put two models (and their captions) in one slot.
+  function arrangedSlots(zone, positions, network) {
+    const free=[...zone.slots];
+    return zone.slots.map(slot=>{
+      const p=positions?.[slot.uuid+':'+network] || slot;
+      let best=0;free.forEach((q,i)=>{if(Math.hypot(q.x-p.x,q.z-p.z)<Math.hypot(free[best].x-p.x,free[best].z-p.z))best=i;});
+      return {...slot,x:free[best].x,z:free.splice(best,1)[0].z};
+    });
   }
   // Ordered membership only; CSS grid owns all dimensions and containment.
   function topViewLayout(networks, vms, stopped = true) {
@@ -162,7 +183,7 @@
     if(!vm || !target || target === `vm:${vm.name}`) return null;
     return {src:`vm:${vm.name}`,dst:target};
   }
-  const api = { topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
+  const api = { nodeLayout, arrangedSlots, topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
   if (typeof module !== 'undefined') module.exports = api;
   else root.NetworkCore = api;
 })(globalThis);
