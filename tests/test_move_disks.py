@@ -102,7 +102,13 @@ def test_live_move_copies_then_pivots(monkeypatch):
     dom.blockCopy = lambda dev, xml, params, flags: calls.append(("copy", dev, xml, flags))
     dom.blockJobInfo = lambda dev, _f: next(polls)
     dom.blockJobAbort = lambda dev, flags: calls.append(("abort", dev, flags))
+    metadata = []
+    dom.setMetadata = lambda *args: metadata.append(args)
     d.move_disks("u", {0: "raid"})
+    [(kind, payload, prefix, uri, flags)] = metadata
+    assert (kind, prefix, uri, flags) == (2, "ibhics", META_NS, 1)
+    assert "xmlns" not in payload and "ibhics:" not in payload
+    assert ET.fromstring(payload).find("disk").get("pool") == "raid"
     assert calls[0][0] == "copy" and calls[0][1] == "vda" and "type='block'" in calls[0][2]
     assert calls[0][3] == 5 and calls[-1] == ("abort", "vda", 2)  # pivot
     assert made[0].n == "npm-vm-disk0"  # raw LV, no .qcow2
@@ -194,7 +200,11 @@ def test_live_move_returns_the_new_pool(monkeypatch):
         root = ET.fromstring(live["xml"])
         md = root.find("metadata")
         md.remove(md.find(f"{{{META_NS}}}vm"))
-        md.append(ET.fromstring(xml))
+        element = ET.fromstring(xml)
+        for node in element.iter():
+            assert "{" not in node.tag
+            node.tag = f"{{{uri}}}{node.tag}"
+        md.append(element)
         live["xml"] = ET.tostring(root, encoding="unicode")
 
     dom.setMetadata = set_meta

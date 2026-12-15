@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .base import InvalidState
 from .distributed import Provider, ReplicasPending, valid_resource
-from .domain_xml import META_NS, source_matches, storage_slice
+from .domain_xml import META_NS, metadata_payload, source_matches, storage_slice
 
 LEGACY = Path("/mnt/ibhics/virtualstorage")
 JOURNALS = LEGACY / ".ibhics-migrations"
@@ -426,7 +426,7 @@ class Transfer:
             vm_meta = root.find(f"metadata/{{{META_NS}}}vm")
             self.dom.setMetadata(
                 self.lv.VIR_DOMAIN_METADATA_ELEMENT,
-                ET.tostring(vm_meta, encoding="unicode"),
+                metadata_payload(vm_meta),
                 "ibhics",
                 META_NS,
                 self.lv.VIR_DOMAIN_AFFECT_LIVE,

@@ -19,7 +19,6 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape, quoteattr
-from xml.sax.saxutils import escape as xml_escape
 
 from . import customize, distributed, edge, hybrid, pci, terminal, vmstats
 from .base import (
@@ -72,6 +71,7 @@ from .domain_xml import (
     hostdevs_from_xml,
     hotplug_ready,
     make_hotplug_ready,
+    metadata_payload,
     nic_element,
     normalize_disk_error_policy,
     normalize_disk_io,
@@ -862,7 +862,9 @@ class LibvirtDriver(HypervisorDriver):
         flags = libvirt.VIR_DOMAIN_AFFECT_CONFIG
         if live:
             flags |= libvirt.VIR_DOMAIN_AFFECT_LIVE
-        xml = f"<name>{xml_escape(name)}</name>" if name else None
+        element = ET.Element("name")
+        element.text = name
+        xml = metadata_payload(element) if name else None
         try:
             dom.setMetadata(libvirt.VIR_DOMAIN_METADATA_ELEMENT, xml, "ibhics-name", NAME_NS, flags)
         except libvirt.libvirtError:
@@ -997,7 +999,7 @@ class LibvirtDriver(HypervisorDriver):
         if dom.isActive() and vm_meta is not None:
             # The running domain keeps its own copy of the metadata, which VMInfo reads.
             dom.setMetadata(libvirt.VIR_DOMAIN_METADATA_ELEMENT,
-                            ET.tostring(vm_meta, encoding="unicode"), "ibhics", META_NS,
+                            metadata_payload(vm_meta), "ibhics", META_NS,
                             libvirt.VIR_DOMAIN_AFFECT_LIVE)  # fmt: skip
         src.delete(0)
         progress(100)
