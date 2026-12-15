@@ -3,8 +3,26 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from ibhics.hypervisor import DiskSpec, Firmware, NicSpec, VMSpec
-from ibhics.hypervisor.domain_xml import build_domain_xml, build_volume_xml
+from ibhics.hypervisor.domain_xml import build_domain_xml, build_volume_xml, metadata_payload
 from ibhics.hypervisor.libvirt_driver import _spec_from_xml
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_metadata_payload_strips_all_namespaces_without_mutating(registered, monkeypatch):
+    uri = "urn:ibhics:metadata-payload-test"
+    monkeypatch.setattr(ET, "_namespace_map", dict(ET._namespace_map))
+    if registered:
+        ET.register_namespace("ibhics", uri)
+    element = ET.fromstring(
+        f'<vm xmlns="{uri}" xmlns:a="urn:attrs" a:owner="cluster">'
+        '<disk a:dev="vda"><size>42 &amp; more</size></disk>tail</vm>'
+    )
+    before = ET.tostring(element)
+    payload = metadata_payload(element)
+    assert payload == (
+        '<vm owner="cluster"><disk dev="vda"><size>42 &amp; more</size></disk>tail</vm>'
+    )
+    assert ET.tostring(element) == before
 
 
 def spec(**kw):

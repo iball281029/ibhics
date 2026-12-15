@@ -81,9 +81,16 @@ class Domain:
             raise RuntimeError("pivot acknowledgement lost")
 
     def setMetadata(self, kind, xml, prefix, uri, flags):
+        element = ET.fromstring(xml)
+        assert kind == 2 and prefix == "ibhics" and uri == META_NS and flags == 1
+        assert "xmlns" not in xml
+        for node in element.iter():
+            assert "{" not in node.tag and ":" not in node.tag
+            assert all("{" not in key and ":" not in key for key in node.attrib)
+            node.tag = f"{{{uri}}}{node.tag}"
         meta = self.live.find("metadata")
         meta.remove(meta.find(f"{{{META_NS}}}vm"))
-        meta.append(ET.fromstring(xml))
+        meta.append(element)
 
 
 @pytest.fixture
@@ -298,6 +305,41 @@ def test_restart_between_pivot_and_definition_resumes_without_stale_copy(env):
     assert e.t.run("move")["state"] == "done"
     assert e.dom.copies[1][1].get("type") == "file"
     assert len(e.resources) == 2
+
+
+def test_metadata_failure_recovery_pending_retries_and_cleans_up(env):
+    e = env
+    original = e.dom.setMetadata
+    e.dom.setMetadata = Mock(side_effect=RuntimeError("failed to create a new XML namespace"))
+    with pytest.raises(InvalidState, match="recovery pending"):
+        e.t.run("move")
+    assert e.t.status()["state"] == "recovering"
+    retained_resources = set(e.resources)
+    assert retained_resources and not e.dom.jobs
+    assert not disks_from_xml(e.dom.XMLDesc(0))
+    assert not disks_from_xml(e.dom.XMLDesc(2))
+    assert all(path.exists() for path in e.paths)
+    e.dom.setMetadata = original
+    restarted = st.Transfer(e.driver, UUID, provider=e.p, root=e.t.root)
+    assert restarted.run("move")["state"] == "done"
+    assert retained_resources.isdisjoint(e.resources)
+    assert restarted.run("cleanup")["cleanup_complete"]
+
+
+def test_no_metadata_or_definition_before_block_copy(env):
+    e = env
+    e.dom.setMetadata = Mock(side_effect=AssertionError("metadata before blockCopy"))
+
+    def fail_before_job(*args):
+        e.dom.setMetadata.assert_not_called()
+        e.driver._conn.defineXML.assert_not_called()
+        raise RuntimeError("blockCopy failed before pivot")
+
+    e.dom.blockCopy = fail_before_job
+    with pytest.raises(RuntimeError, match="blockCopy failed before pivot"):
+        e.t.run("move")
+    assert e.t.status()["state"] == "rolled-back"
+    assert not e.resources and not e.dom.jobs
 
 
 def test_cleanup_disables_rollback_and_is_idempotent(env):
