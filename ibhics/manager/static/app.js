@@ -164,7 +164,6 @@ try {
   // Start the selected command design in its intended palette once; later choices persist.
   if (localStorage.getItem("ibhics-command-design") !== "1") {
     localStorage.setItem("ibhics-theme", "dark");
-    localStorage.setItem("ibhics-rail-expanded", "false");
     localStorage.setItem("ibhics-command-design", "1");
   }
   applyTheme(localStorage.getItem("ibhics-theme") || "dark");
@@ -199,7 +198,7 @@ function positionActionMenu(details) {
   const available = Math.min(height - 2 * pad, Math.max(below, above));
   menu.style.maxHeight = `${Math.max(40, available)}px`;
   const rect = menu.getBoundingClientRect();
-  const rail = document.querySelector(".rail")?.getBoundingClientRect().right || 0;
+  const rail = document.querySelector(".main-sidebar:not([hidden])")?.getBoundingClientRect().right || 0;
   const minimumLeft = width - rail - pad >= rect.width ? rail + pad : pad;
   const left = Math.max(minimumLeft, Math.min(anchor.right - rect.width, width - rect.width - pad));
   const top = Math.max(pad, Math.min(down ? anchor.bottom + 4 : anchor.top - rect.height - 4,
@@ -259,44 +258,6 @@ async function loadMe() {
 }
 
 
-// Dedicated orbital navigation button below the home logo.
-const railToggle = document.getElementById("rail-toggle");
-const spatialMenu = document.getElementById("menu"), spatialScrim = document.getElementById("spatial-scrim");
-function setRailExpanded(expanded) {
-  document.body.classList.remove("rail-expanded");
-  spatialMenu.hidden = !expanded; spatialScrim.hidden = !expanded;
-  if (!expanded) setOrbitExtra(false);
-  railToggle.setAttribute("aria-expanded", String(expanded));
-  railToggle.setAttribute("aria-label", expanded ? "Close navigation" : "Open navigation");
-  const scale = Math.min(1, (innerHeight - 130) / 560, (innerWidth - (innerWidth < 700 ? 60 : 95)) / 400);
-  spatialMenu.style.setProperty("--orbit-scale", String(Math.max(.45, scale)));
-}
-// The bouncing arrow swaps the two menu sets: pointing at it is enough with a mouse,
-// a tap or a key press does it elsewhere. It sits below the first set (pointing down)
-// and above the second (pointing up), so it moves away from the pointer once used.
-const orbitMore = document.getElementById("orbit-more");
-let orbitSwapped = 0;
-function setOrbitExtra(extra) {
-  spatialMenu.classList.toggle("show-extra", extra);
-  orbitMore.setAttribute("aria-label", extra ? "Back to the main navigation" : "More: Containers, Templates, Activity, Terminal");
-  orbitMore.title = extra ? "Main navigation" : "Containers · Templates · Activity · Terminal";
-}
-orbitMore.addEventListener("pointerenter", (event) => {
-  if (event.pointerType !== "mouse") return;
-  orbitSwapped = Date.now();
-  setOrbitExtra(!spatialMenu.classList.contains("show-extra"));
-});
-orbitMore.addEventListener("click", () => {
-  if (Date.now() - orbitSwapped < 600) return; // the pointer already swapped it
-  setOrbitExtra(!spatialMenu.classList.contains("show-extra"));
-});
-setRailExpanded(false);
-railToggle.addEventListener("click", () => setRailExpanded(spatialMenu.hidden));
-spatialScrim.addEventListener("click", () => { setRailExpanded(false); railToggle.focus(); });
-spatialMenu.addEventListener("click", (event) => { if (event.target.closest("a")) setRailExpanded(false); });
-document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !spatialMenu.hidden) { setRailExpanded(false); railToggle.focus(); } });
-addEventListener("resize", () => { if (!spatialMenu.hidden) setRailExpanded(true); });
-
 // ---------- navigation ----------
 
 const PAGES = ["home", "fabric", "compute", "storage", "network", "cluster", "backup", "migrate", "activity", "system", "alerts", "tasks", "templates", "recycle", "terminal", "containers"];
@@ -312,7 +273,7 @@ const currentPage = () => {
 const vmFromHash = () => decodeURIComponent(location.hash.slice(4));
 
 function show() {
-  setRailExpanded(false);
+  MainNavigation.close();
   const page = state.security?.required && !state.security.enabled ? "system" : currentPage();
   document.body.classList.toggle("can-operate", canOperate());
   if (location.hash === "#nodes") history.replaceState(null, "", "#cluster");
@@ -324,8 +285,7 @@ function show() {
   document.body.dataset.section = page;
   const sectionTitle = {fabric:"Infrastructure map",home:"Overview",compute:"Virtual machines",containers:"Containers",templates:"Templates",storage:"Storage",network:"Network",cluster:"Cluster",backup:"Data protection",migrate:"Migration",activity:"Activity",alerts:"Alerts",system:"Settings",tasks:"Jobs",recycle:"Recycle bin",terminal:"Terminal",vm:"Virtual machine",node:"Cluster node"};
   $("#workspace-section").textContent = sectionTitle[page] || page;
-  const section = { vm: "compute", node: "cluster", recycle: "compute", fabric: "home" }[page] || page;
-  $$(".rail a[data-page]").forEach((a) => a.classList.toggle("active", a.dataset.page === section));
+  MainNavigation.activate(page);
   if (page === "vm") selectTab("vm-tabs", "vm-summary");
   if (page === "node") selectTab("node-tabs", "node-summary");
   refresh(page).catch(fail);
@@ -513,6 +473,7 @@ $$("form").forEach((form) => {
 async function loadCluster() {
   const c = await api("/cluster");
   state.cluster = c;
+  MainNavigation.health(c);
   $("#topology").textContent = c.name || TOPOLOGY[c.topology] || c.topology;
   $("#quorum").innerHTML = `<span class="dot ${c.quorum ? "ok" : "bad"}"></span> ${c.quorum ? "OK" : "Lost"}`;
   const hosts = await Promise.all(computeMembers().filter((m) => m.healthy).map((m) =>
@@ -1157,6 +1118,10 @@ function renderHome() {
   updateHomeScene(".nexus-alt-compute .home-scene-slot", HomeScenes.compute(sceneModel));
   updateHomeScene(".nexus-alt-network .home-scene-slot", HomeScenes.network(sceneModel));
   updateHomeScene("#home-cluster-scene", HomeScenes.cluster(sceneModel));
+  if (typeof window !== "undefined") {
+    window.homeScenesModel = sceneModel;
+    window.dispatchEvent(new CustomEvent("home-scenes-model", {detail: sceneModel}));
+  }
 
   const partial = t.measured < t.cpus || t.memMeasured < t.mem;
   $("#usage").innerHTML = `<div class="usage-row"><h4>Allocated to running VMs</h4>${[

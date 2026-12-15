@@ -335,6 +335,7 @@ class Stage {
       if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
       this.labels.render(this.scene, this.camera);
     };
+    this.loop = loop;
     loop();
   }
   tick(dt, t) {
@@ -585,25 +586,31 @@ function hero(container, kind) {
       const b = beam(new THREE.Vector3(x * 0.42, 0.05, z * 0.42), new THREE.Vector3(x * 0.74, 0.05, z * 0.74), color, 0); b.userData.beam.level = 0.6; spin.add(b);
     });
   }
-  return { dispose: () => stage.dispose() };
+  return { dispose: () => stage.dispose(), setPaused(paused) {
+    cancelAnimationFrame(stage.frame);
+    if (paused) { stage.tick(0, 0); stage.renderer.render(stage.scene, stage.camera); stage.labels.render(stage.scene, stage.camera); }
+    else stage.loop();
+  } };
 }
 
 window.Fabric3D = { inside, hero };
 
 
-// Overview: the whole system at rest; pointing at Compute, Storage or Network projects its hologram.
+// Home keeps Storage on its existing hologram, alive only while selected.
 (() => {
-  const visual = document.querySelector(".nexus-visual");
-  if (!visual) return;
-  const homeBox = visual.querySelector(".nexus-alt-home .nexus-3d");
-  if (homeBox) { try { hero(homeBox, "home"); visual.classList.add("has-3d"); } catch (err) { console.error(err); } }
-  for (const kind of ["storage"]) {
-    const link = visual.querySelector(`.nexus-${kind}`), box = visual.querySelector(`.nexus-alt-${kind} .nexus-3d`);
-    if (!link || !box) continue;
-    let live = null, timer = 0;
-    const show = () => { clearTimeout(timer); if (!live) { try { live = hero(box, kind); } catch (err) { console.error(err); } } };
-    const hide = () => { timer = setTimeout(() => { live?.dispose(); live = null; }, 450); };
-    link.addEventListener("pointerenter", show); link.addEventListener("focus", show);
-    link.addEventListener("pointerleave", hide); link.addEventListener("blur", hide);
-  }
+  const visual = document.querySelector('.nexus-visual');
+  const box = visual?.querySelector('.nexus-alt-storage .nexus-3d');
+  if (!box) return;
+  let live = null;
+  const sync = () => {
+    const shown = visual.dataset.scene === 'storage' && !visual.classList.contains('has-home-webgl') && !document.hidden && !visual.closest('.nexus-hero').classList.contains('is-offscreen');
+    if (shown && !live) { try { live = hero(box, 'storage'); } catch (error) { console.warn('Storage hologram unavailable', error); } }
+    if (shown && live) live.setPaused(visual.classList.contains('is-paused') || reduced.matches);
+    if (!shown && live) { live.dispose(); live = null; }
+  };
+  visual.addEventListener('home-scene-selected', sync);
+  new MutationObserver(sync).observe(visual, {attributes:true,attributeFilter:['class']});
+  new MutationObserver(sync).observe(visual.closest('.nexus-hero'), {attributes:true,attributeFilter:['class']});
+  document.addEventListener('visibilitychange', sync);
+  window.addEventListener('pagehide', () => live?.dispose(), {once:true});
 })();

@@ -8,10 +8,6 @@
 :root[data-theme="light"] body.command-workspace {background:#f4f7fb;background-attachment:initial}
 :root[data-theme="light"] body.command-workspace::before,:root[data-theme="light"] body.command-workspace::after {display:none}
 :root[data-theme="light"] .spatial-workspace .appbar {background:#f4f7fbf5;border-color:#dce4ef;box-shadow:none}
-:root[data-theme="light"] .spatial-workspace .spatial-rail {background:#fff;border-color:#dce4ef;box-shadow:0 5px 22px #253b5b0a}
-:root[data-theme="light"] .spatial-workspace .orbit-toggle {background:#edf3ff;border-color:#d4def5;box-shadow:0 2px 8px #345be512}
-:root[data-theme="light"] .spatial-workspace .rail-caption {color:#687d96}
-:root[data-theme="light"] .spatial-workspace #menu {background:#fff;border-color:#dce4ef;box-shadow:0 15px 45px #17243b1a}
 :root[data-theme="light"] .brand-holo::before {background:linear-gradient(120deg,#e7effc,#eef0fb);box-shadow:inset 0 1px #fff}
 :root[data-theme="light"] .brand-holo::after {background:#dde6f4;border-color:#d4def0}
 :root[data-theme="light"] .brand-holo .brand-word {filter:none}
@@ -286,49 +282,6 @@
 :root[data-theme="light"] #page-network #nw-three .nw-label :is(span,small) {color:#c2d8e8}
 :root[data-theme="light"] #page-network #nw-three .nw-label.empty {color:#c2d8e8;opacity:1}
 :root[data-theme="light"] #page-network :is(button,input,select):focus-visible {outline:2px solid #3153b7;outline-offset:3px}
-
-/* Keep the orbit menu transparent with readable labels. */
-:root[data-theme="light"] #spatial-scrim {
-  background:linear-gradient(90deg,#f2f6fcfa 0%,#f2f6fcf5 35%,#f2f6fcd9 100%);
-  backdrop-filter:blur(16px);
-  -webkit-backdrop-filter:blur(16px);
-}
-:root[data-theme="light"] .spatial-workspace #menu {
-  background:none;
-  border:0;
-  border-radius:0;
-  box-shadow:none;
-  filter:none;
-  height:608px;
-}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-more {
-  background:#eaf0ff;
-  border-color:#b8c8ed;
-  color:#3153b7;
-  box-shadow:none;
-}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-label,
-:root[data-theme="light"] .spatial-workspace #menu .orbit-item.active .orbit-label {
-  color:#17243b;
-  text-shadow:none;
-}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-label small {
-  color:#52647c;
-  opacity:1;
-}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-tile {
-  --icon:#2863a4;
-}
-:root[data-theme="light"] .spatial-workspace #menu :is([data-page="storage"],[data-page="cluster"],[data-page="templates"]) .orbit-tile {
-  --icon:#6545c0;
-}
-:root[data-theme="light"] .spatial-workspace #menu [data-page="backup"] .orbit-tile {--icon:#9b6500}
-:root[data-theme="light"] .spatial-workspace #menu [data-page="network"] .orbit-tile {--icon:#087d58}
-:root[data-theme="light"] .spatial-workspace #menu [data-page="migrate"] .orbit-tile {--icon:#bd5032}
-:root[data-theme="light"] .spatial-workspace #menu [data-page="system"] .orbit-tile {--icon:#aa397e}
-:root[data-theme="light"] .spatial-workspace #menu .semantic-icon {filter:none}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-tile::after {background:none}
-:root[data-theme="light"] .spatial-workspace #menu .orbit-caption {color:#52647c}
 
 /* Virtual machine list and panel surfaces share the same daylight palette. */
 :root[data-theme="light"] #page-compute :is(.vgroups,.vmp-bar,.vm-metrics,#vm-view) {

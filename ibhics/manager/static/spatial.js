@@ -53,7 +53,7 @@ window.SpatialUI = (() => {
     button.disabled = reduced.matches;
     button.setAttribute('aria-pressed', String(paused));
     button.setAttribute('aria-label', paused ? 'Resume infrastructure animation' : 'Pause infrastructure animation');
-    button.textContent = reduced.matches ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion';
+    button.textContent = paused ? '▶' : 'Ⅱ';
   };
   button.addEventListener('click', () => { paused = !paused; sync(); });
   reduced.addEventListener('change', () => { paused = reduced.matches; sync(); });
