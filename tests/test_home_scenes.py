@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Home overview: safe models/markup, studio geometry and camera composition."""
 
 import shutil

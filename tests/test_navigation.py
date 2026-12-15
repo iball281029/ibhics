@@ -1,4 +1,6 @@
+# ruff: noqa: E501
 """Navigation destinations, role boundaries and keyboard/persistence behavior."""
+
 import shutil
 import subprocess
 from html.parser import HTMLParser
@@ -6,9 +8,23 @@ from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).parents[1] / 'ibhics/manager/static'
-DESTINATIONS = ['home', 'compute', 'containers', 'templates', 'storage', 'network',
-                'cluster', 'backup', 'migrate', 'activity', 'tasks', 'alerts', 'terminal', 'system']
+STATIC = Path(__file__).parents[1] / "ibhics/manager/static"
+DESTINATIONS = [
+    "home",
+    "compute",
+    "containers",
+    "templates",
+    "storage",
+    "network",
+    "cluster",
+    "backup",
+    "migrate",
+    "activity",
+    "tasks",
+    "alerts",
+    "terminal",
+    "system",
+]
 
 
 class NavigationTree(HTMLParser):
@@ -23,48 +39,84 @@ class NavigationTree(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == 'symbol': self.symbols.add(attrs['id'])
-        if tag == 'nav' and attrs.get('id') == 'menu':
+        if tag == "symbol":
+            self.symbols.add(attrs["id"])
+        if tag == "nav" and attrs.get("id") == "menu":
             self.inside = True
-            assert attrs['aria-label'] == 'Main navigation'
-            assert 'hidden' not in attrs
-        if self.inside and tag == 'a': self.links.append(attrs)
-        if self.inside and tag == 'use': self.icons.append(attrs['href'][1:])
-        if self.inside and tag == 'h2':
+            assert attrs["aria-label"] == "Main navigation"
+            assert "hidden" not in attrs
+        if self.inside and tag == "a":
+            self.links.append(attrs)
+        if self.inside and tag == "use":
+            self.icons.append(attrs["href"][1:])
+        if self.inside and tag == "h2":
             self.heading = True
-            self.groups.append('')
+            self.groups.append("")
 
     def handle_endtag(self, tag):
-        if tag == 'nav': self.inside = False
-        if tag == 'h2': self.heading = False
+        if tag == "nav":
+            self.inside = False
+        if tag == "h2":
+            self.heading = False
 
     def handle_data(self, data):
-        if self.heading: self.groups[-1] += data
+        if self.heading:
+            self.groups[-1] += data
 
 
 def test_destinations_groups_roles_and_icons():
     tree = NavigationTree()
-    tree.feed((STATIC / 'index.html').read_text())
-    assert [a['data-page'] for a in tree.links] == DESTINATIONS
-    assert [a['href'] for a in tree.links] == ['#' + p for p in DESTINATIONS]
-    assert tree.groups == ['WORKLOADS', 'INFRASTRUCTURE', 'PROTECTION', 'SYSTEM']
-    assert [a['data-page'] for a in tree.links if 'admin-only' in a['class']] == ['terminal']
+    tree.feed((STATIC / "index.html").read_text())
+    assert [a["data-page"] for a in tree.links] == DESTINATIONS
+    assert [a["href"] for a in tree.links] == ["#" + p for p in DESTINATIONS]
+    assert tree.groups == ["WORKLOADS", "INFRASTRUCTURE", "PROTECTION", "SYSTEM"]
+    assert [a["data-page"] for a in tree.links if "admin-only" in a["class"]] == ["terminal"]
     assert all(icon in tree.symbols for icon in tree.icons)
     assert len(tree.icons) == len(DESTINATIONS)
 
 
 def test_obsolete_menu_removed_and_responsive_contract():
-    source = ''.join((STATIC / f).read_text() for f in ['index.html', 'app.js', 'app.css', 'spatial.css', 'command.css', 'future.css', 'light-theme.css'])
-    for old in ['rail-toggle', 'spatial-scrim', 'orbit-more', 'orbit-item', 'CONTROL / PLANE', 'setRailExpanded', 'rail-expanded']:
+    source = "".join(
+        (STATIC / f).read_text()
+        for f in [
+            "index.html",
+            "app.js",
+            "app.css",
+            "spatial.css",
+            "command.css",
+            "future.css",
+            "light-theme.css",
+        ]
+    )
+    for old in [
+        "rail-toggle",
+        "spatial-scrim",
+        "orbit-more",
+        "orbit-item",
+        "CONTROL / PLANE",
+        "setRailExpanded",
+        "rail-expanded",
+    ]:
         assert old not in source
-    css = (STATIC / 'navigation.css').read_text()
-    for feature in ['232px', '84px', 'max-width:700px', 'overflow-y:auto', 'min-height:44px', 'prefers-reduced-motion', 'forced-colors', ':focus-visible']:
+    css = (STATIC / "navigation.css").read_text()
+    for feature in [
+        "232px",
+        "68px",
+        "nav-pulse",
+        "max-width:700px",
+        "overflow-y:auto",
+        "min-height:44px",
+        "prefers-reduced-motion",
+        "forced-colors",
+        ":focus-visible",
+    ]:
         assert feature in css
-    assert 'MainNavigation.activate(page)' in (STATIC / 'app.js').read_text()
+    assert "MainNavigation.activate(page)" in (STATIC / "app.js").read_text()
 
 
 def test_navigation_logic_in_node():
-    if not shutil.which('node'): pytest.skip('Node.js is required')
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required")
     code = r"""
 const assert = require('node:assert/strict'), vm = require('node:vm'), fs = require('node:fs');
 function boot(width, stored=null, storageFails=false) {
@@ -78,7 +130,7 @@ function boot(width, stored=null, storageFails=false) {
    querySelector:()=>({textContent:''}),querySelectorAll:()=>[]};elements[id]=x;return x;
  }
  document.body.classList=el('body').classList;
- for(const id of ['main-sidebar','menu','navigation-open','navigation-close','navigation-collapse','navigation-scrim','navigation-health','shell','ai-launcher','ai-panel'])el(id);
+ for(const id of ['main-sidebar','menu','navigation-open','navigation-close','navigation-collapse','navigation-scrim','navigation-health','navigation-tip','shell','ai-launcher','ai-panel'])el(id);
  for(const page of ['home','compute','cluster','activity','tasks','alerts']) {const a=el(page);a.dataset.page=page;links.push(a);}
  elements.menu.querySelectorAll=()=>links;
  elements['main-sidebar'].querySelectorAll=()=>[elements['navigation-close'],...links];
@@ -94,6 +146,7 @@ assert.equal(t.saves['ibhics-navigation-compact-v1'],'true');
 assert(boot(1440,'true').document.body.classList.contains('navigation-compact'));
 assert(boot(1024).document.body.classList.contains('navigation-compact'));
 assert(!boot(1024,'false').document.body.classList.contains('navigation-compact'));
+assert.equal(boot(1440,'true').e['navigation-collapse'].attrs['aria-label'],'Expand menu');
 boot(1440,null,true).e['navigation-collapse'].events.click();
 for (const [page,destination] of Object.entries({vm:'compute',node:'cluster',recycle:'compute',fabric:'home',tasks:'tasks',alerts:'alerts'})) {
  t.api.activate(page);assert.equal(t.e[destination].attrs['aria-current'],'page');
@@ -113,5 +166,7 @@ t.api.open();t.e.menu.events.click({target:{closest:()=>({})}});assert(t.e['main
 t.api.open();t.media[0].matches=false;t.media[0].change();assert(!t.e['main-sidebar'].hidden);assert.equal(t.document.body.style.overflow,'clip');
 t.api.health({});assert(t.e['navigation-health'].hidden);t.api.health({quorum:false});assert.equal(t.e['navigation-health'].textContent,'● Cluster quorum lost');
 """
-    result = subprocess.run(['node', '-e', code, str(STATIC / 'navigation.js')], capture_output=True, text=True)
+    result = subprocess.run(
+        ["node", "-e", code, str(STATIC / "navigation.js")], capture_output=True, text=True
+    )
     assert result.returncode == 0, result.stderr

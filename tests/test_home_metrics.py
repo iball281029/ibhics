@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Exercise dashboard calculations and actual SVG rendering in Node, without a browser."""
 
 import shutil
