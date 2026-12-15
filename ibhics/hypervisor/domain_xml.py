@@ -5,6 +5,7 @@ Kept free of the libvirt bindings so it can be unit tested on any machine.
 
 from __future__ import annotations
 
+import copy
 import json
 import xml.etree.ElementTree as ET
 
@@ -17,6 +18,20 @@ META_NS = "https://ibhics.org/xmlns/vm/1"  # ibHiCS's own facts about a VM, kept
 
 
 ET.register_namespace("ibhics", META_NS)
+
+
+def metadata_payload(element: ET.Element) -> str:
+    """Serialize a private copy without namespaces for libvirt setMetadata.
+
+    libvirt adds the supplied namespace/prefix itself; reusing that prefix in
+    the payload can fail with 'failed to create a new XML namespace'. Keep
+    namespaces on the original tree used for full-domain defineXML calls.
+    """
+    element = copy.deepcopy(element)
+    for node in element.iter():
+        node.tag = node.tag.rsplit("}", 1)[-1]
+        node.attrib = {key.rsplit("}", 1)[-1]: value for key, value in node.attrib.items()}
+    return ET.tostring(element, encoding="unicode")
 
 
 def video_element(model: str) -> ET.Element:
