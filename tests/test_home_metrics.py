@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Exercise dashboard calculations and actual SVG rendering in Node, without a browser."""
 
 import shutil
@@ -12,7 +13,9 @@ def test_home_allocation_and_live_history():
         pytest.skip("Node.js is required for dashboard JavaScript checks")
     source = (Path(__file__).parents[1] / "ibhics/manager/static/app.js").read_text()
     static = Path(__file__).parents[1] / "ibhics/manager/static"
-    helpers = "\n".join((static / f).read_text() for f in ("history-time.js", "storage-view.js"))
+    helpers = "\n".join(
+        (static / f).read_text() for f in ("history-time.js", "storage-view.js", "home-scenes.js")
+    )
     home = source.split("// ---------- home ----------", 1)[1].split(
         "// ---------- compute ----------", 1
     )[0]

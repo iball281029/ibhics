@@ -86,6 +86,9 @@
     const occupied = [...obstacles], out = [];
     for (const p of points) {
       let box = null;
+      // A preferred spot wins whenever it is free.
+      const want=p.prefer&&{x:p.prefer.x,y:p.prefer.y,w:p.w,h:p.h};
+      if(want&&want.x>=4&&want.y>=4&&want.x+p.w<=width-4&&want.y+p.h<=height-4&&!(p.fixed?out.map(o=>o.box).filter(Boolean):occupied).some(b=>overlaps(want,b,2)))box=want;
       // Search near the front anchor first, then expand in small steps. Sparse
       // six-direction placement left avoidable holes in a 20-VM isometric scene.
       for (let radius = 12; radius <= 240 && !box; radius += 12) {
@@ -115,22 +118,66 @@
     }
     return out;
   }
-  // Preserve input indices for consumers; height follows default, VLAN, name.
+  // Networks share one ring around the globe. Each network owns a sector of it;
+  // physical nodes stand in the gap at the back. Angle 0 faces the viewer.
+  const PITCH = 9.6, ROW = 11.5, ARC = 4.8, GAP = .07;
+  function ringPlan(counts) {
+    let best=null;
+    for (let inner=23; inner<=23+4*60; inner+=4) {
+      if (best&&inner+ROW>=best.outer) break;
+      for (let rows=1; rows<=12; rows++) {
+        const outer=inner+rows*ROW;
+        if (best&&outer>=best.outer) break;
+        const spans=counts.map(n=>{
+          if (!n) return PITCH*.8/inner;
+          for (let span=PITCH/inner;;span+=.01) {
+            let room=0;for (let r=0;r<rows;r++) room+=Math.floor(span*(inner+r*ROW)/PITCH+1e-6);
+            if (room>=n) return span;
+          }
+        });
+        const total=spans.reduce((a,b)=>a+b,0)+GAP*Math.max(0,counts.length-1);
+        if (total<=ARC) {best={inner,rows,outer,spans,total};break;}
+      }
+    }
+    return best;
+  }
   function dioramaLayout(networks, vms, stopped = true) {
-    const order = [...networks].sort((a,b) => Number(b.name === 'default') - Number(a.name === 'default') ||
-      (Number(a.vlan) || 1) - (Number(b.vlan) || 1) || a.name.localeCompare(b.name));
-    const spacing = 6.8;
-    const zones = networks.map(net => {
-      const members = vms.filter(v => v.nics?.some(n => n.network === net.name) && (stopped || v.state === 'running'));
-      const cols = Math.max(2, Math.ceil(Math.sqrt(members.length))), rows = Math.max(1, Math.ceil(members.length / cols));
-      return {x: 0, z: 0, w: Math.max(18, cols * spacing + 4), d: Math.max(14, rows * spacing + 6),
-        slots: members.map((v,j) => ({uuid:v.uuid, ghost:v.nics[0].network !== net.name,
-          x:(j % cols - (cols - 1) / 2) * spacing, z:(Math.floor(j / cols) - (rows - 1) / 2) * spacing}))};
+    const members=networks.map(net=>vms.filter(v=>v.nics?.some(n=>n.network===net.name)&&(stopped||v.state==='running')));
+    if (!networks.length) return [];
+    const plan=ringPlan(members.map(m=>m.length)),spare=Math.min(1.5,(ARC-GAP*(networks.length-1))/plan.spans.reduce((a,b)=>a+b,0));
+    const spans=plan.spans.map(s=>s*spare);
+    let start=-(spans.reduce((a,b)=>a+b,0)+GAP*(networks.length-1))/2;
+    return networks.map((net,i)=>{
+      const list=members[i],a0=start,a1=start+spans[i],mid=(a0+a1)/2,r0=plan.inner-5;start=a1+GAP;
+      const counts=[];let left=list.length;
+      for (let r=0;r<plan.rows&&left>0;r++) {const n=Math.min(left,Math.floor(plan.spans[i]*(plan.inner+r*ROW)/PITCH+1e-6));counts.push(n);left-=n;}
+      const r1=plan.inner+(Math.max(1,counts.length)-1)*ROW+5.2,centre=(r0+r1)/2,x=Math.sin(mid)*centre,z=Math.cos(mid)*centre,slots=[];
+      counts.forEach((n,r)=>{for (let j=0;j<n;j++) {const v=list[slots.length],a=a0+(a1-a0)*(j+.5)/n,radius=plan.inner+r*ROW;slots.push({uuid:v.uuid,ghost:v.nics[0].network!==net.name,x:Math.sin(a)*radius-x,z:Math.cos(a)*radius-z});}});
+      const reach=Math.max(...[a0,mid,a1].flatMap(a=>[r0,r1].map(r=>Math.max(Math.abs(Math.sin(a)*r-x),Math.abs(Math.cos(a)*r-z)))));
+      return {x,y:0,z,w:reach*2,d:reach*2,arc:{a0,a1,r0,r1},dense:list.length>12,slots};
     });
-    // At the default shallow angle, even the deepest lower floor clears the
-    // next floor's front edge, including the tallest VM and its caption.
-    const gap = Math.max(8, Math.max(0, ...zones.map(z => z.d)) * .38 + 4);
-    return zones.map((zone,i) => ({...zone, y:order.indexOf(networks[i]) * gap}));
+  }
+  // Physical nodes stand at the back, clear of every network sector.
+  function nodeLayout(names, zones = []) {
+    const inner=Math.max(34,...zones.filter(z=>z.arc.a1>2.1||z.arc.a0<-2.1).map(z=>z.arc.r1>34?34:0));
+    const out=[];let row=0;
+    while (out.length<names.length) {
+      const radius=inner+row*9,room=Math.max(1,Math.floor(1.2*radius/8.4)),list=names.slice(out.length,out.length+room),step=Math.min(8.8/radius,1.2/list.length);
+      list.forEach((name,j)=>{const a=Math.PI-(j-(list.length-1)/2)*step;out.push({name,x:Math.sin(a)*radius,z:Math.cos(a)*radius,y:0,w:7,d:5});});row++;
+    }
+    return out;
+  }
+  // Polar position of a world point: angle from the viewer and distance from the globe.
+  const polar = (x, z) => ({a: Math.atan2(x, z), r: Math.hypot(x, z)});
+  // Saved positions are snapped to free grid cells, so stale or colliding
+  // arrangements cannot put two models (and their captions) in one slot.
+  function arrangedSlots(zone, positions, network) {
+    const free=[...zone.slots];
+    return zone.slots.map(slot=>{
+      const p=positions?.[slot.uuid+':'+network] || slot;
+      let best=0;free.forEach((q,i)=>{if(Math.hypot(q.x-p.x,q.z-p.z)<Math.hypot(free[best].x-p.x,free[best].z-p.z))best=i;});
+      return {...slot,x:free[best].x,z:free.splice(best,1)[0].z};
+    });
   }
   // Ordered membership only; CSS grid owns all dimensions and containment.
   function topViewLayout(networks, vms, stopped = true) {
@@ -139,14 +186,16 @@
         .map(vm => ({ vm, ghost: vm.nics[0].network !== network.name })) }));
   }
   function clampSlot(p, zone) {
-    return { x: Math.max(-zone.w / 2 + 1.8, Math.min(zone.w / 2 - 1.8, p.x)), z: Math.max(-zone.d / 2 + 2.5, Math.min(zone.d / 2 - 1.8, p.z)) };
+    const {a0,a1,r0,r1}=zone.arc,at=polar(p.x+zone.x,p.z+zone.z),pad=Math.min((a1-a0)/2,3.6/Math.max(r0,at.r));
+    const a=Math.max(a0+pad,Math.min(a1-pad,at.a)),r=Math.max(r0+4,Math.min(r1-4,at.r));
+    return Math.abs(a-at.a)<1e-9&&Math.abs(r-at.r)<1e-9?{x:p.x,z:p.z}:{x:Math.sin(a)*r-zone.x,z:Math.cos(a)*r-zone.z};
   }
   function zoneAt(zones, point) {
     if (!Number.isFinite(point.y)) return -1;
     let index = -1, distance = Infinity;
     zones.forEach((z,i) => {
-      const dy = Math.abs(point.y - (z.y + .76));
-      if (dy <= 1 && dy < distance && Math.abs(point.x-z.x)<=z.w/2 && Math.abs(point.z-z.z)<=z.d/2) {
+      const dy = Math.abs(point.y - (z.y + .76)), at = polar(point.x, point.z);
+      if (dy <= 1 && dy < distance && at.a>=z.arc.a0 && at.a<=z.arc.a1 && at.r>=z.arc.r0 && at.r<=z.arc.r1) {
         index = i; distance = dy;
       }
     });
@@ -162,7 +211,7 @@
     if(!vm || !target || target === `vm:${vm.name}`) return null;
     return {src:`vm:${vm.name}`,dst:target};
   }
-  const api = { topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
+  const api = { nodeLayout, arrangedSlots, topViewLayout, detectOS, deviceIcon, deviceLegend, zoneAt, stageNicMove, draftRuleFromDrag, dioramaLayout, clampSlot, ipNumber, inCIDR, ports, endpoint, matches, simulate, overlaps, placeLabels };
   if (typeof module !== 'undefined') module.exports = api;
   else root.NetworkCore = api;
 })(globalThis);
