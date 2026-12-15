@@ -570,7 +570,7 @@ def test_capacity_api_groups_once_and_uses_catalog_rf(tmp_path, monkeypatch):
 
 def test_failed_create_reports_resource_id_without_deleting_uncertain_state(provider):
     p, cli = provider
-    cli.fail = lambda args: args[:2] == ["resource", "auto-place"]
+    cli.fail = lambda args: args[:2] == ["resource-definition", "auto-place"]
     with pytest.raises(InvalidState, match=r"create incomplete \(ibvm-[0-9a-f]{32}\)"):
         p.create(20, 2)
     assert len(cli.definitions) == 1

@@ -125,3 +125,29 @@ def test_nesting_keeps_generated_profile_after_nesting_conf():
     include = text.index("nesting.conf")
     assert text.rindex("lxc.apparmor.profile = generated") > include
     assert "mount options=(rw, rbind)," in text
+
+
+def test_compose_ports_for_open_links():
+    from ibhics.hypervisor.containers import compose_ports
+
+    text = (
+        "services:\n  web:\n    image: wordpress\n    ports: [\"80:80\", '8443:443/tcp']\n"
+        '  admin:\n    image: x\n    ports:\n      - 127.0.0.1:81:81\n      - "9000:9000"\n'
+        "    environment:\n      - TIME=12:30\n"
+    )
+    assert compose_ports(text) == [80, 8443, 81, 9000]
+    assert spec(compose=text).public()["app"]["ports"] == [80, 8443, 81, 9000]
+
+
+def test_docker_bridge_addresses_are_hidden():
+    from ibhics.hypervisor.containers import _docker_bridge
+
+    assert _docker_bridge("172.17.0.1") and _docker_bridge("172.18.0.1")
+    assert not _docker_bridge("172.16.12.175") and not _docker_bridge("172.17.5.1")
+    assert not _docker_bridge("10.0.0.1")
+
+
+def test_public_view_of_a_remote_public_spec_is_stable():
+    first = spec(compose='services:\n  web:\n    image: nginx\n    ports: ["8080:80"]\n').public()
+    again = ContainerSpec(**first).public()
+    assert again["app"]["compose"] is True and again["app"]["ports"] == [8080]

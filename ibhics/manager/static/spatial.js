@@ -53,7 +53,7 @@ window.SpatialUI = (() => {
     button.disabled = reduced.matches;
     button.setAttribute('aria-pressed', String(paused));
     button.setAttribute('aria-label', paused ? 'Resume infrastructure animation' : 'Pause infrastructure animation');
-    button.textContent = reduced.matches ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion';
+    button.textContent = paused ? '▶' : 'Ⅱ';
   };
   button.addEventListener('click', () => { paused = !paused; sync(); });
   reduced.addEventListener('change', () => { paused = reduced.matches; sync(); });
@@ -75,4 +75,15 @@ window.SpatialUI = (() => {
     hero.classList.toggle('is-offscreen', document.hidden || hero.getBoundingClientRect().bottom < 0);
   });
   sync();
+})();
+
+// Observe the stable mount, so data refreshes do not need a new observer.
+(() => {
+  const panel = document.getElementById('home-cluster-scene');
+  if (!panel) return;
+  let visible = false;
+  const sync = () => panel.classList.toggle('is-offscreen', !visible || document.hidden);
+  const observer = new IntersectionObserver(entries => { visible = entries[0].isIntersecting; sync(); });
+  observer.observe(panel);
+  document.addEventListener('visibilitychange', sync);
 })();

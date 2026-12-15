@@ -1,0 +1,106 @@
+/* Permanent, labelled navigation. The content alone scrolls at short heights. */
+body { --navigation-width:232px; --nav-surface:#101a2b; --nav-text:#d8dfeb; --nav-muted:#abb7ca; --nav-gold:#d6bd88; --nav-hover:#1d2a3d; --nav-active:#263348; }
+:root[data-theme="light"] body { --nav-surface:#fffdf8; --nav-text:#17273d; --nav-muted:#536178; --nav-gold:#806023; --nav-hover:#f1eee7; --nav-active:#eae6dc; }
+body.navigation-compact { --navigation-width:68px; }
+.main-sidebar { position:fixed;inset:0 auto 0 0;width:var(--navigation-width);display:flex;flex-direction:column;background:var(--nav-surface);color:var(--nav-text);border-right:1px solid color-mix(in srgb,var(--nav-gold) 45%,transparent);z-index:20;box-sizing:border-box; }
+.sidebar-brand { display:flex;align-items:center;gap:12px;flex-shrink:0;height:88px;padding:0 22px;font-size:23px;font-weight:650;letter-spacing:-.6px; }
+.sidebar-brand>svg { width:34px;height:34px;flex-shrink:0; }
+#menu { flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:4px 12px 16px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--nav-muted) transparent; }
+.nav-group { margin:22px 12px 8px;color:var(--nav-muted);font:600 11px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:1.3px; }
+#menu .nav-link { position:relative;display:flex;align-items:center;gap:13px;min-height:44px;margin:3px 0;padding:8px 12px;box-sizing:border-box;border-radius:8px;color:var(--nav-text);font:500 14px/1.3 "Segoe UI",system-ui,sans-serif;text-decoration:none;transition:background-color .15s; }
+#menu .nav-link:hover { background:var(--nav-hover); }
+#menu .nav-link.active { background:var(--nav-active);color:var(--nav-text); }
+#menu .nav-link.active::before { content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--nav-gold); }
+.main-sidebar svg,#navigation-open svg { width:20px;height:20px;flex-shrink:0; }
+.sidebar-brand>svg { width:34px;height:34px; }
+.sidebar-footer { flex-shrink:0;padding:10px 12px 14px;border-top:1px solid color-mix(in srgb,var(--nav-gold) 22%,transparent); }
+#navigation-health { margin:3px 8px 10px;font:500 11px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--nav-muted); }
+.main-sidebar :is(a,button):focus-visible,#navigation-open:focus-visible { outline:2px solid var(--nav-gold);outline-offset:2px; }
+body .shell { margin-left:var(--navigation-width);min-width:0; }
+body.spatial-workspace .appbar { position:sticky;top:0;z-index:30; }
+body .appbar>.brand,#navigation-open,#navigation-close { display:none; }
+.navigation-compact .nav-label { position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap; }
+#menu .admin-only,#menu .operator-only { display:none; }
+.can-admin #menu .admin-only,.can-operate #menu .operator-only { display:flex; }
+#navigation-scrim { position:fixed;inset:0;background:#050b18a6;z-index:60; }
+@media(max-width:700px) {
+  body { --navigation-width:0px; }
+  body .shell { margin-left:0; }
+  .main-sidebar { width:min(300px,calc(100vw - 40px));z-index:70;height:100dvh; }
+  body.spatial-workspace .appbar { gap:10px;margin:0 12px;flex-wrap:wrap;height:auto;min-height:76px;padding:8px 0; }
+  body.spatial-workspace .appbar>.brand { display:flex;min-width:0;height:50px;padding:6px 10px; }
+  body .appbar>.brand .brand-word { font-size:22px; }
+  body .appbar>.brand small { display:none; }
+  #navigation-open { display:flex;padding:0 10px; }
+  #navigation-close { display:flex;margin-left:auto;width:44px;font-size:24px; }
+  #navigation-collapse { display:none; }
+  .sidebar-brand { padding:0 16px; }
+  body .appbar>.notification-menu { margin-left:auto; }
+  body .appbar>.spacer { display:none; }
+}
+@media(prefers-reduced-motion:reduce) { #menu .nav-link { transition:none; } }
+@media(forced-colors:active) {
+  .main-sidebar { border-right:1px solid CanvasText; }
+  #menu .nav-link.active { outline:1px solid Highlight; }
+  #menu .nav-link.active::before { background:Highlight; }
+  .main-sidebar :is(a,button):focus-visible,#navigation-open:focus-visible { outline-color:Highlight; }
+}
+
+@media(prefers-reduced-motion:reduce) { body .shell { transition:none; } }
+
+/* Whole list visible on a normal laptop screen; the gold edge is a light, not a box. */
+.main-sidebar { background:linear-gradient(178deg,color-mix(in srgb,var(--nav-surface) 88%,#33456b),var(--nav-surface) 32%,color-mix(in srgb,var(--nav-surface) 82%,#000)); }
+:root[data-theme="light"] .main-sidebar { background:linear-gradient(178deg,#fff,#fffdf8 40%,#f8f4ea); }
+.main-sidebar::after { content:"";position:absolute;top:0;bottom:0;right:-1px;width:1px;background:linear-gradient(180deg,transparent,var(--nav-gold) 18%,color-mix(in srgb,var(--nav-gold) 25%,transparent) 70%,transparent);pointer-events:none; }
+.sidebar-brand { border-bottom:1px solid color-mix(in srgb,var(--nav-gold) 22%,transparent);height:76px; }
+#menu { padding-top:10px; }
+#menu .nav-link.active { background:linear-gradient(90deg,color-mix(in srgb,var(--nav-gold) 20%,transparent),color-mix(in srgb,var(--nav-gold) 5%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nav-gold) 26%,transparent);font-weight:600; }
+#menu .nav-link.active svg { color:var(--nav-gold); }
+#navigation-health::first-letter { color:var(--ok); }
+#navigation-health.bad::first-letter { color:var(--bad,#ff6b7a); }
+@media(min-width:701px) {
+  body:not(.navigation-compact) #menu .nav-link { min-height:38px;margin:1px 0;padding:6px 12px; }
+  body:not(.navigation-compact) .nav-group { margin:13px 12px 5px; }
+}
+@media(min-width:701px) and (max-height:800px) {
+  body:not(.navigation-compact) #menu .nav-link { min-height:33px;padding:4px 12px; }
+  body:not(.navigation-compact) .nav-group { margin:9px 12px 3px; }
+  .sidebar-brand { height:60px; }
+}
+@media(max-width:700px) { body.spatial-workspace .appbar { flex-wrap:nowrap; } body .appbar #tasks-menu small,body .appbar #tasks-count,body .appbar #user-menu small { font-size:0; } body .appbar #tasks-count .dot { display:none; } }
+/* Wide tables scroll inside their own box now that the sidebar is permanent. */
+.vmp-main { min-width:0; }
+#page-compute .table-wrap { max-width:100%;overflow-x:auto; }
+@media(min-width:701px) and (max-height:760px) { #navigation-health { display:none; } .sidebar-footer { padding:4px 12px; } body:not(.navigation-compact) #menu .nav-link { min-height:32px;margin:0; } #menu { padding-top:6px;padding-bottom:6px; } }
+
+/* Icons only, with the name shown beside the pointed item. */
+.main-sidebar { transition:width .28s cubic-bezier(.3,.7,.2,1); }
+body .shell { transition:margin-left .28s cubic-bezier(.3,.7,.2,1); }
+#menu .nav-label,.sidebar-brand>span { white-space:nowrap;transition:opacity .18s; }
+#menu { scrollbar-gutter:auto; }
+.navigation-compact .sidebar-brand { padding:0 17px; }
+.navigation-compact .sidebar-brand>span { opacity:0; }
+.sidebar-brand { overflow:hidden; }
+.navigation-compact #menu { padding-left:10px;padding-right:10px;scrollbar-width:none; }
+.navigation-compact #menu .nav-link { gap:0;padding:0;justify-content:center;min-height:40px;margin:2px 0; }
+.navigation-compact #menu .nav-link svg { width:22px;height:22px; }
+.navigation-compact .nav-label { position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden; }
+.navigation-compact .nav-group { height:1px;margin:7px 10px;padding:0;overflow:hidden;color:transparent;background:color-mix(in srgb,var(--nav-gold) 30%,transparent); }
+.navigation-compact #navigation-health { width:12px;margin:4px auto;overflow:hidden;white-space:nowrap;font-size:13px; }
+#navigation-tip { position:fixed;left:calc(var(--navigation-width) + 12px);transform:translateY(-50%);z-index:80;padding:8px 13px;border-radius:8px;background:var(--nav-surface);color:var(--nav-text);border:1px solid color-mix(in srgb,var(--nav-gold) 55%,transparent);box-shadow:0 8px 24px #0005;font:600 13px/1.3 "Segoe UI",system-ui,sans-serif;white-space:nowrap;pointer-events:none; }
+/* The pulsing gold button on the edge collapses and expands the menu. */
+#navigation-collapse { position:absolute;right:-17px;top:21px;width:34px;height:34px;min-height:0;padding:0;display:grid;place-items:center;border-radius:50%;border:1px solid #f1dfb4;background:linear-gradient(145deg,#f0dcab,#c39d55);color:#1b2233;box-shadow:0 3px 12px #0007;z-index:2;cursor:pointer; }
+#navigation-collapse::before { content:"";position:absolute;inset:-9px;border-radius:50%; }
+#navigation-collapse::after { content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid #e8cd8c;pointer-events:none;animation:nav-pulse 1.8s ease-out infinite; }
+#navigation-collapse svg { width:18px;height:18px;stroke-width:2.6;transition:transform .28s;animation:nav-blink 1.8s ease-in-out infinite; }
+#navigation-collapse:hover { background:linear-gradient(145deg,#fff0c8,#d4ae64); }
+.navigation-compact #navigation-collapse svg { transform:rotate(180deg); }
+@keyframes nav-pulse { 0% { transform:scale(1);opacity:.95; } 75%,100% { transform:scale(1.75);opacity:0; } }
+@keyframes nav-blink { 50% { opacity:.4; } }
+@media(max-width:700px) { #navigation-collapse { display:none; } .main-sidebar,body .shell { transition:none; } }
+@media(min-width:701px) and (max-height:760px) { .navigation-compact #menu .nav-link { min-height:34px;margin:1px 0; } }
+@media(prefers-reduced-motion:reduce) { .main-sidebar,body .shell,#menu .nav-label,#navigation-collapse svg { transition:none; } #navigation-collapse::after,#navigation-collapse svg { animation:none; } #navigation-collapse::after { opacity:.8;transform:scale(1.15); } }
+/* The button sits on the line under the logo, clear of the mark and the first item. */
+#navigation-collapse { top:59px; }
+@media(min-width:701px) { #menu { padding-top:22px; } }
+@media(min-width:701px) and (max-height:800px) { #navigation-collapse { top:43px; } #menu { padding-top:18px; } }
