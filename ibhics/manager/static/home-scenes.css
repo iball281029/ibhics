@@ -53,3 +53,13 @@
 @media(max-width:900px){.home-webgl-stage{inset:0 -28px -90px}}@media(max-width:600px){.home-webgl-stage{inset:0 -4px -90px}}
 .nexus-visual .nexus-motion{display:grid;place-items:center;line-height:1;text-indent:0;letter-spacing:0}
 @media(max-width:900px){.home-webgl-stage{mask-image:linear-gradient(transparent,#000 12%,#000 88%,transparent)}:root[data-theme] .nexus-motion{top:8px}}
+
+/* The whole picture opens the live map: globe, then site, then the inside of the cluster. */
+.nexus-visual .nexus-open-map{inset:8px 0 108px;width:auto;height:auto;z-index:5;padding:0;place-items:start center;border-radius:24px;cursor:pointer}
+.nexus-visual .nexus-open-map span{display:flex;align-items:center;gap:8px;margin-top:14px;padding:8px 15px;opacity:1;transform:none;font:600 12.5px system-ui,sans-serif;letter-spacing:0;text-transform:none;text-shadow:none;color:#eafaff;background:#10223bd9;border:1px solid #7ddcff80;border-radius:999px;box-shadow:0 4px 18px #020a1c55;transition:background .2s,border-color .2s}
+.nexus-visual .nexus-open-map:hover span{background:#1a4a66;border-color:#aef0ff}
+.nexus-visual .nexus-open-map i{width:8px;height:8px;border-radius:50%;background:#4df2b0;animation:home-live 1.8s ease-in-out infinite}
+.nexus-visual.is-paused .nexus-open-map i{animation:none}
+@keyframes home-live{50%{box-shadow:0 0 0 6px #4df2b000;opacity:.55}0%,100%{box-shadow:0 0 0 0 #4df2b080}}
+@media (prefers-reduced-motion:reduce){.nexus-visual .nexus-open-map i{animation:none}}
+:root[data-theme="light"] .nexus-visual .nexus-open-map span{color:#143a5c;background:#fffffff0;border-color:#8fb8d8;box-shadow:0 4px 15px #19395718}

@@ -130,3 +130,10 @@ assert.equal((panel.match(/class="hs-fact"/g)||[]).length,4);
 assert(panel.indexOf('class="hs-shared"')<panel.indexOf('class="hs-local-line"'));
 assert(!panel.includes('hs-node-tier'));
 """)
+
+
+def test_home_picture_opens_the_live_map():
+    html = (STATIC / "index.html").read_text()
+    visual = html[html.index('class="nexus-visual"') : html.index('class="home-scene-selector"')]
+    assert 'class="nexus-open-map" href="#fabric"' in visual
+    assert 'id="fabric-canvas"' in html and 'id="fx-back"' in html
