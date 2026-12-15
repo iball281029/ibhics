@@ -4,6 +4,9 @@ set -Eeuo pipefail
 wheel=$(realpath "${1:?wheel required}")
 role=${2:?compute or witness required}
 [[ $role == compute || $role == witness ]] || exit 2
+# An agent-only compute node (setup role 2) has the manager disabled: never start it there.
+manager=no
+if [[ $role == compute && $(systemctl is-enabled ibhics-manager 2>/dev/null) == enabled ]]; then manager=yes; fi
 venv=/opt/ibhics/venv
 current=$("$venv/bin/python" -c 'import ibhics; print(ibhics.__version__)')
 case "$current" in
@@ -34,7 +37,7 @@ backup=/opt/ibhics/vstore3.26-backup-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 "$backup"
 cp -a "$venv" "$backup/venv"
 services=(ibhics-agent)
-if [[ $role == compute ]]; then services+=(ibhics-manager); fi
+if [[ $manager == yes ]]; then services+=(ibhics-manager); fi
 if [[ $(systemctl show -p LoadState --value ibhics-arbiter-ui) == loaded ]]; then
     services+=(ibhics-arbiter-ui)
 fi
@@ -49,7 +52,7 @@ rollback() {
 }
 trap rollback ERR
 systemctl stop "${services[@]}"
-if [[ $role == compute ]]; then
+if [[ $manager == yes ]]; then
     # The manager VIP goes when the manager stops, however it stops.
     install -d /etc/systemd/system/ibhics-manager.service.d
     printf '[Service]\nExecStopPost=%s -m ibhics.manager.leader release-vip\n' "$venv/bin/python" \
@@ -58,7 +61,7 @@ if [[ $role == compute ]]; then
 fi
 "$venv/bin/python" -m pip install --no-index --no-deps --force-reinstall "$wheel"
 systemctl start "${services[@]}"
-"$venv/bin/python" - "$role" <<'PY'
+"$venv/bin/python" - "$([[ $manager == yes ]] && echo compute || echo agent)" <<'PY'
 import json, ssl, sys, time, urllib.error, urllib.request
 from pathlib import Path
 env = {line.split('=', 1)[0]: line.split('=', 1)[1].strip().strip('"\'')
