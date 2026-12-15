@@ -171,7 +171,7 @@ class Provider:
             for key, value in POLICY.items():
                 self.command("resource-definition", "set-property", resource, key, value)
             self.command("volume-definition", "create", resource, f"{size_gb}G")
-            self.command("resource", "auto-place", resource)
+            self.command("resource-definition", "auto-place", resource)
             self.attach(resource, self.cluster_id)
         except Exception as exc:
             raise InvalidState(

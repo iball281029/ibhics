@@ -147,7 +147,7 @@ def validate_command(args, machine, *, cluster_id, nodes):
             allowed = resource(rest[0]) and size(rest[1], "G")
         elif kind == "volume-definition" and action == "set-size" and len(rest) == 3:
             allowed = resource(rest[0]) and rest[1] == "0" and size(rest[2], "K")
-        elif kind == "resource" and action == "auto-place" and len(rest) == 1:
+        elif kind == "resource-definition" and action == "auto-place" and len(rest) == 1:
             allowed = resource(rest[0])
         elif kind == "resource" and action in ("create", "delete"):
             allowed = (
