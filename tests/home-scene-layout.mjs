@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import {THREE,models,materials,disposeObject} from '../ibhics/manager/static/scene-kit.js';
+import {THREE,models,materials,disposeObject,dataCore,panelTower} from '../ibhics/manager/static/scene-kit.js';
 import {buildCompute,buildNetwork,networkColumns,towerList,buildStorage,projectedBounds,overlap,cameraForAspect,computeLayout,VIEWS} from '../ibhics/manager/static/home-hero3d.js';
+import {buildLoginScene} from '../ibhics/manager/static/login-scene.js';
 const model={cluster:{members:[0,1,2].map(i=>({name:`node-${i}`,role:'compute',healthy:i!==1}))},vms:Array.from({length:8},(_,i)=>({name:'Development-workspace-'+i,os_type:i%2?'windows':'linux',state:i===7?'stopped':'running'})),networks:[0,1,2,3].map(i=>({name:'Production '+i,vlan:i*10}))};
 for(const [name,build] of Object.entries(models)){
  const object=build({name:'Long-VM-name-123456789',title:'Production',subtitle:'VLAN 20',open:true});
@@ -38,3 +39,39 @@ for(const pools of [[],[{name:'virtualstorage',shared:true,allocation_gb:10,capa
  disposeObject(storage);
 }
 console.log('All kit models, finite geometry, camera fit and VM separation passed.');
+
+// Public login variants retain finite geometry and a reflected, generic composition.
+const emblem=dataCore({emblem:true});assert.equal(emblem.userData.emblem,true);disposeObject(emblem);
+for(const kind of ['compute','storage','network','protection']){
+ const tower=panelTower({name:kind,status:'Public illustration',kind});
+ assert.equal(tower.userData.kind,kind);
+ const bounds=new THREE.Box3().setFromObject(tower);assert(!bounds.isEmpty());
+ assert([...bounds.min.toArray(),...bounds.max.toArray()].every(Number.isFinite));disposeObject(tower);
+}
+const login=buildLoginScene();assert(login.getObjectByName('reflection'));
+const towers=[];login.traverse(o=>{if(o.name==='panelTower'&&o.userData.kind)towers.push(o.userData.kind);});
+assert.deepEqual(towers,['compute','storage','network','protection']);
+assert(login.getObjectByName('dataCore').userData.emblem);disposeObject(login);
+// Exercise the texture drawing paths too: geometry-only Node checks skip canvas callbacks.
+const ink=[];let paths=0;
+const context=new Proxy({
+ createLinearGradient:()=>({addColorStop(){}}),
+ measureText:text=>({width:String(text).length*8}),
+ fillText(text){ink.push({text,color:this.fillStyle});},
+ fill(path){if(path instanceof Path2D)paths++;}
+},{get:(target,key)=>key in target?target[key]:()=>{}});
+globalThis.document={createElement:()=>({getContext:()=>context})};
+globalThis.Path2D=class {constructor(path){this.path=path;}};
+const branded=dataCore({emblem:true});assert.equal(paths,4);
+assert(ink.some(i=>i.text==='ibHiCS'));assert(!ink.some(i=>/VIRTUAL SWITCH|No VMs/.test(i.text)));disposeObject(branded);
+for(const kind of ['compute','storage','network','protection']){
+ ink.length=0;const panel=panelTower({name:kind,status:'Generic description',kind});
+ assert(ink.some(i=>i.text===kind));
+ assert(ink.some(i=>i.text==='Generic description'&&i.color==='#b3efff'));
+ disposeObject(panel);
+}
+ink.length=0;const legacy=panelTower({status:'Online'});
+assert(ink.some(i=>i.text==='Online'&&i.color==='#7dffc4'));disposeObject(legacy);
+// Legacy node signage still draws with the same status palette.
+const oldNode=models.nodeServer({name:'Existing node',status:'Online'});disposeObject(oldNode);
+delete globalThis.document;delete globalThis.Path2D;
