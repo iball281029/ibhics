@@ -181,7 +181,14 @@ def validate_command(args, machine, *, cluster_id, nodes):
     if action == "list" and machine:
         allowed = (
             not rest
-            and kind in ("resource-group", "resource-definition", "resource", "storage-pool")
+            and kind
+            in (
+                "resource-group",
+                "resource-definition",
+                "volume-definition",
+                "resource",
+                "storage-pool",
+            )
         ) or (
             kind == "volume-definition" and len(rest) == 2 and rest[0] == "-r" and resource(rest[1])
         )

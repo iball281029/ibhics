@@ -244,7 +244,7 @@ def test_api_settings_rules_validation_apply_and_task_reason(env):
     path = f"/api/v1/vms/{peer}/balance"
     assert client.put(path, json={"no_move": "false"}).status_code == 422
     assert client.put(path, json={"no_move": True}).json()["no_move"]
-    warm(env)
+    warm(env, tick=True)
     rec = client.get("/api/v1/balance").json()["recommendation"]
     result = client.post("/api/v1/balance/apply", json={"id": rec["id"]})
     assert result.status_code == 202, result.text
@@ -311,3 +311,50 @@ def test_wall_cooldowns_expire_across_restart(env, tmp_path):
     )
     assert env.uuid not in restored._cooldown
     assert restored._next_move == env.clock()
+
+
+def test_status_does_not_wait_for_slow_tick(env, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    env.b.configure("suggest")
+    warm(env, tick=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_candidates():
+        entered.set()
+        assert release.wait(5)
+        return [], "No eligible moves"
+
+    monkeypatch.setattr(env.b, "_candidates", slow_candidates)
+    with ThreadPoolExecutor(2) as pool:
+        tick = pool.submit(env.b.tick)
+        try:
+            assert entered.wait(3)
+            snapshot = pool.submit(env.b.status).result(timeout=1)
+            assert snapshot["recommendation"]["uuid"] == env.uuid
+            snapshot["settings"]["no_move"].append("external mutation")
+            assert env.b.status()["settings"]["no_move"] == []
+        finally:
+            release.set()
+        tick.result(timeout=3)
+
+
+@pytest.mark.parametrize("change", ["configure", "no_move", "add_rule", "remove_rule"])
+def test_settings_invalidate_published_recommendation(env, change):
+    other = env.create_vm("second", pool="shared")
+    rule = env.b.add_rule("Separate", [env.uuid, other])
+    env.b.configure("suggest")
+    warm(env, tick=True)
+    assert env.b.status()["recommendation"]
+    if change == "configure":
+        env.b.configure(sensitivity="high")
+    elif change == "no_move":
+        env.b.set_no_move(env.uuid, True)
+    elif change == "add_rule":
+        env.b.add_rule("Separate again", [env.uuid, other])
+    else:
+        env.b.remove_rule(rule["id"])
+    snapshot = env.b.status()
+    assert snapshot["recommendation"] is None
+    assert "settings changed" in snapshot["reason"]

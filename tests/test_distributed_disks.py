@@ -77,14 +77,14 @@ class Linstor:
         elif (kind, action) == ("resource", "list"):
             data = self.resources
         elif (kind, action) == ("volume-definition", "list"):
-            if len(rest) != 2 or rest[0] != "-r":
+            if rest and (len(rest) != 2 or rest[0] != "-r"):
                 return SimpleNamespace(
                     returncode=2, stdout="", stderr="linstor: error: unrecognized arguments"
                 )
             data = [
                 {**row, "volume_definitions": self.volumes.get(row["name"], [])}
                 for row in self.definitions
-                if row["name"] == rest[1]
+                if not rest or row["name"] == rest[1]
             ]
         elif (kind, action) == ("storage-pool", "list"):
             data = [
@@ -256,7 +256,11 @@ def test_volume_consumers_use_filtered_list(provider, operation):
         assert p.capacity(2)["allocated_gib"] == 20
     lists = [cmd for cmd in cli.calls if "volume-definition" in cmd and "list" in cmd]
     assert len(lists) == 1
-    assert lists[0][-4:] == ["volume-definition", "list", "-r", vol.resource]
+    if operation == "capacity":
+        assert lists[0][-2:] == ["volume-definition", "list"]
+        assert len(cli.calls) == 2
+    else:
+        assert lists[0][-4:] == ["volume-definition", "list", "-r", vol.resource]
 
 
 @pytest.mark.parametrize(
@@ -799,3 +803,59 @@ def test_resize_sliced_disk_rejected_before_volume_resize(provider, monkeypatch)
         )
     assert resize == []
     d._volume.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [None, "command", "owner", "cluster"])
+def test_list_and_get_vm_use_one_request_scoped_size_snapshot(provider, monkeypatch, failure):
+    p, cli, vol = provision(provider)
+    monkeypatch.setattr(
+        lv,
+        "libvirt",
+        SimpleNamespace(
+            VIR_DOMAIN_RUNNING=1,
+            VIR_DOMAIN_PAUSED=3,
+            VIR_DOMAIN_SHUTOFF=5,
+            VIR_DOMAIN_SHUTDOWN=4,
+            VIR_DOMAIN_CRASHED=6,
+            libvirtError=type("LibvirtError", (Exception,), {}),
+        ),
+    )
+    monkeypatch.setattr(dd, "Provider", lambda: p)
+    driver = object.__new__(lv.LibvirtDriver)
+    vm_spec = spec()
+    vm_spec.disks[0].resource = vol.resource
+    vm_spec.disks.append(replace(vm_spec.disks[0]))
+    if failure == "cluster":
+        vm_spec.disks[0].cluster_id = "2b3a67a4-6670-43ea-9292-e88f2f8cffdd"
+    if failure == "owner":
+        cli.definitions[0]["props"][dd.OWNER] = "foreign"
+    xml = build_domain_xml(vm_spec)
+    domain = SimpleNamespace(
+        state=lambda: (lv.libvirt.VIR_DOMAIN_SHUTOFF, 0),
+        XMLDesc=lambda flags: xml,
+        UUIDString=lambda: "vm",
+        autostart=lambda: False,
+        blockInfo=Mock(return_value=(7 * 1024**3, 2 * 1024**3, 7 * 1024**3)),
+    )
+    driver._conn = SimpleNamespace(listAllDomains=lambda: [domain, domain])
+    driver._lookup = lambda uuid: domain
+    if failure == "command":
+        p.command = Mock(side_effect=InvalidState("timeout"))
+    for read in (driver.list_vms, lambda: [driver.get_vm("vm")]):
+        cli.calls.clear()
+        if failure == "command":
+            p.command.reset_mock()
+        rows = read()
+        expected = 7 if failure else 20
+        assert rows[0].spec.disks[0].size_gb == expected
+        if failure == "command":
+            assert p.command.call_count == 1
+        else:
+            assert len(cli.calls) == 1
+            assert cli.calls[0][-2:] == ["volume-definition", "list"]
+    # Ordinary disks never initialize the distributed provider.
+    ordinary = build_domain_xml(VMSpec(name="local", disks=[]))
+    domain.XMLDesc = lambda flags: ordinary
+    cli.calls.clear()
+    driver.list_vms()
+    assert cli.calls == []
