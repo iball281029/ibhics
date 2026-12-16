@@ -4,76 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · ibHiCS</title>
-<style>
-  :root { --bg: #eef3f8; --panel: #fff; --text: #172033; --muted: #5d6b82; --line: #d8e0ea; --brand: #3b6cf6; --bad: #cf222e; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0b1220; --panel: #121a2b; --text: #e6ebf3; --muted: #93a1b8; --line: #243049; --brand: #22d3ee; --bad: #f85149; }
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body { margin: 0; display: grid; place-items: center; padding: 16px; font: 14px/1.5 system-ui, sans-serif; color: var(--text);
-         background: radial-gradient(1200px 600px at 10% -10%, rgba(34,211,238,.18), transparent), radial-gradient(900px 500px at 110% 110%, rgba(99,102,241,.18), transparent), var(--bg); }
-  .card { width: min(380px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px; box-shadow: 0 20px 50px rgba(15,23,42,.12); }
-  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
-  .brand svg { width: 44px; height: 44px; }
-  .brand b { font-size: 22px; letter-spacing: .2px; }
-  .brand b span { background: linear-gradient(90deg, #12c8e8, #3b6cf6 50%, #8b4dff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  p.sub { margin: 0 0 22px; color: var(--muted); }
-  h2 { margin: 0 0 4px; font-size: 16px; }
-  label { display: grid; gap: 6px; margin-bottom: 14px; color: var(--muted); font-size: 12px; font-weight: 600; }
-  input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
-  input:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
-  button { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: linear-gradient(120deg, #12c8e8, #3b6cf6 52%, #8b4dff); color: #fff; box-shadow: 0 6px 18px rgb(59 108 246 / 30%); font: inherit; font-weight: 600; cursor: pointer; }
-  button:disabled { opacity: .6; cursor: default; }
-  #error { min-height: 20px; margin: 0 0 10px; color: var(--bad); font-size: 13px; }
-  .hint { color: var(--muted); font-size: 12px; margin: -6px 0 14px; }
-  [hidden] { display: none !important; }
-  footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
-</style>
-<link rel="stylesheet" href="future.css">
-<link rel="stylesheet" href="command.css">
+<script>
+try {
+  document.documentElement.dataset.theme = localStorage.getItem("ibhics-theme") === "light" ? "light" : "dark";
+} catch (_) { document.documentElement.dataset.theme = "dark"; }
+</script>
+<link rel="stylesheet" href="login.css">
 </head>
 <body class="login-page">
+<div class="login-scene" aria-hidden="true"></div>
 <section class="login-hero" aria-label="ibHiCS infrastructure platform">
-  <div class="hero-eyebrow"><span></span> ibHiCS · HYPER-CONVERGED</div>
-  <h1>Your infrastructure.<br><span>Beyond boundaries.</span></h1>
-  <p>Compute, storage and network.<br>Connected in one clear view.</p>
-  <div class="holo-scene" aria-hidden="true">
-    <div class="holo-grid"></div><div class="holo-orbit orbit-one"></div><div class="holo-orbit orbit-two"></div><div class="holo-orbit orbit-three"></div>
-    <div class="holo-core"><img src="logo-mark.svg" alt=""></div>
-    <div class="holo-label holo-compute"><i></i>COMPUTE<span>Virtual infrastructure</span></div>
-    <div class="holo-label holo-storage"><i></i>STORAGE<span>Connected data</span></div>
-    <div class="holo-label holo-network"><i></i>NETWORK<span>One unified fabric</span></div>
+  <div class="brand"><img src="logo-mark.svg" alt="" width="44" height="44"><b>ibHiCS</b></div>
+  <div class="login-focus" aria-hidden="true"><img class="scene-fallback" src="logo-mark.svg" alt=""></div>
+  <div class="hero-copy">
+    <h1>Your infrastructure.<br><span>Beyond boundaries.</span></h1>
+    <p>Compute, storage and network in one clear view.</p>
   </div>
-  <div class="hero-foot">BUILT FOR WHAT COMES NEXT <span>01 / CONNECTED INFRASTRUCTURE</span></div>
 </section>
-<main class="card">
-  <div class="brand">
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      <defs>
-        <linearGradient id="ib-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22e4f5"/><stop offset=".55" stop-color="#2f80ed"/><stop offset="1" stop-color="#8b3dff"/></linearGradient>
-    <linearGradient id="ib-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1fb6f0"/><stop offset=".5" stop-color="#4f6ef7"/><stop offset="1" stop-color="#9b4dff"/></linearGradient>
-    <linearGradient id="ib-c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20e8f8"/><stop offset="1" stop-color="#1d7ff0"/></linearGradient>
-      </defs>
-      <path fill="url(#ib-b)" d="M27 15 59 31.5V49L29 62 5 51.5 13 47.5 29 54.5 51 45V35.5L27 23.5Z"/>
-  <rect x="5" y="9" width="9" height="8" fill="url(#ib-c)"/>
-  <path fill="url(#ib-c)" d="M5 21h9v30.5H5Z"/>
-  <path fill="url(#ib-a)" d="M18 9 27 4.5V54.5L18 50.5Z"/>
-    </svg>
-    <b>ib<span>HiCS</span></b>
-  </div>
-  <p class="sub">Hyper-Converged Infrastructure</p>
-
-  <h2 class="login-welcome">Welcome back.</h2><p class="login-intro">Sign in to your infrastructure workspace.</p>
+<main class="card" aria-labelledby="welcome">
+  <h2 id="welcome">Welcome back</h2>
+  <p class="login-intro">Sign in to your infrastructure workspace.</p>
   <form id="login">
-    <label>Username <input name="username" autocomplete="username" required autofocus></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <label>Username <span class="input-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><input name="username" autocomplete="username" required autofocus></span></label>
+    <label>Password <span class="input-wrap password-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="9" r="5"/><path d="m12 13 8 8m-3-3 3-3m-6 0 3-3"/></svg><input name="password" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+    <p class="hint" id="caps-lock" role="status" hidden>Caps Lock is on.</p>
     <label id="code-row" hidden>Authentication code<input name="code" autocomplete="one-time-code" placeholder="6-digit code or recovery code" maxlength="64"></label>
     <p id="error" role="alert"></p>
     <button>Sign in</button>
   </form>
 
   <p id="directory-hint" class="hint" hidden>Use your domain account</p>
+  <div class="sso-divider" hidden><span>or</span></div>
   <div id="sso-providers"></div>
   <form id="sso-code" hidden><label>Authentication code<input name="code" autocomplete="one-time-code" required maxlength="64"></label><button>Continue</button><p id="sso-error" role="alert"></p></form>
 
@@ -83,16 +44,22 @@
     <label>New password <input name="new" type="password" autocomplete="new-password" minlength="8" required></label>
     <label>Confirm new password <input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label>
     <p class="hint">At least 8 characters, different from your username.</p>
-    <p id="error2" role="alert" style="min-height:20px;color:var(--bad);font-size:13px"></p>
+    <p id="error2" role="alert"></p>
     <button>Save and continue</button>
   </form>
 
-  <footer>Open source under the GNU AGPLv3</footer>
+  <footer>
+    <div class="trust-row">
+      <span id="encrypted" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Encrypted connection</span>
+      <span id="manager-health" hidden></span>
+    </div>
+    <p>Open source under the GNU AGPLv3</p>
+  </footer>
 </main>
 <script>
 const next = () => {
   const target = new URLSearchParams(location.search).get("next") || "/";
-  location.href = target.startsWith("/") && !target.startsWith("//") ? target : "/";  // stay on this site
+  location.href = target.startsWith("/") && !target.startsWith("//") && !/[\\\u0000-\u0020\u007f]/.test(target) ? target : "/";  // stay on this site
 };
 const post = async (path, body) => {
   const r = await fetch(`/api/v1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -100,6 +67,38 @@ const post = async (path, body) => {
   if (!r.ok) throw new Error(Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join(", ") : data.detail || r.statusText);
   return data;
 };
+function setBusy(button, busy) {
+  if (!button) return;
+  if (busy) button.dataset.label = button.textContent;
+  button.disabled = busy;
+  button.setAttribute("aria-busy", String(busy));
+  button.textContent = busy ? "Signing in…" : button.dataset.label;
+}
+const password = document.querySelector('[name="password"]');
+const toggle = document.querySelector(".password-toggle");
+toggle.addEventListener("click", () => {
+  const show = password.type === "password";
+  password.type = show ? "text" : "password";
+  toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  toggle.setAttribute("aria-pressed", String(show));
+});
+for (const event of ["keydown", "keyup"]) password.addEventListener(event, e => {
+  document.getElementById("caps-lock").hidden = !e.getModifierState?.("CapsLock");
+});
+password.addEventListener("blur", () => { document.getElementById("caps-lock").hidden = true; });
+document.getElementById("encrypted").hidden = location.protocol !== "https:";
+(async () => {
+  try {
+    const response = await fetch("/api/v1/health");
+    if (!response.ok) return;
+    const health = await response.json();
+    const version = typeof health.version === "string" ? health.version.match(/^v?\d+\.\d+(?:\.\d+)?/)?.[0] : null;
+    if (health.status !== "ok" || !version) return;
+    const badge = document.getElementById("manager-health");
+    badge.textContent = `Manager online · ${version}`;
+    badge.hidden = false;
+  } catch (_) { /* Hide unverified service information. */ }
+})();
 let current = "";
 async function renderProviders() {
   try {
@@ -109,6 +108,7 @@ async function renderProviders() {
     document.getElementById("directory-hint").hidden = !providers.directory;
     const container = document.getElementById("sso-providers");
     container.replaceChildren();
+    document.querySelector(".sso-divider").hidden = !(providers.sso || []).length;
     for (const provider of providers.sso || []) {
       const button = document.createElement("button");
       button.type = "button";
@@ -126,19 +126,19 @@ if (new URLSearchParams(location.search).get("sso") === "1") {
 document.getElementById("sso-code").addEventListener("submit", async e => {
   e.preventDefault();
   const button = e.submitter;
-  button.disabled = true;
+  setBusy(button, true);
   try {
     const response = await fetch("/api/v1/auth/sso/complete", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({code:new FormData(e.target).get("code")})});
     if (!response.ok) { const error = await response.json(); throw new Error(error.detail || "Sign-in failed"); }
     next();
   } catch (err) { document.getElementById("sso-error").textContent = err.message; }
-  finally { button.disabled = false; }
+  finally { setBusy(button, false); }
 });
 
 document.getElementById("login").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target), button = e.submitter;
-  button.disabled = true;
+  setBusy(button, true);
   try {
     const res = await post("/auth/login", { username: f.get("username"), password: f.get("password"), code: f.get("code") });
     if (res.user.must_change_password) {
@@ -155,7 +155,7 @@ document.getElementById("login").addEventListener("submit", async (e) => {
       row.querySelector("input").focus();
       document.getElementById("error").textContent = "Enter the 6-digit code from your authenticator app.";
     } else document.getElementById("error").textContent = err.message;
-  } finally { button.disabled = false; }
+  } finally { setBusy(button, false); }
 });
 
 document.getElementById("change").addEventListener("submit", async (e) => {
@@ -168,5 +168,7 @@ document.getElementById("change").addEventListener("submit", async (e) => {
   } catch (err) { out.textContent = err.message; }
 });
 </script>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
+<script type="module" src="login-scene.js"></script>
 </body>
 </html>

@@ -100,9 +100,6 @@ body.command-workspace::after {
 .command-workspace .vm-inspector { border-left-color:var(--line); }
 .command-workspace .toolbar { background:transparent; }
 .command-workspace .terminal-wrap { border-radius:5px;border:1px solid var(--line); }
-body.login-page { background:radial-gradient(ellipse at 30% 42%,#583d8466,transparent 45%),radial-gradient(ellipse at 95% 12%,#8b377155,transparent 45%),#100c23; }
-body.login-page button { background:linear-gradient(110deg,#7978ef,#af70e0,#d886bf); }
-body.login-page .card { background:linear-gradient(145deg,#302341eb,#1b192ff5);border-color:#8962ab66; }
 :root[data-theme="light"] .command-hero { background:linear-gradient(120deg,#eee5fb,#e1e5ff); }
 :root[data-theme="light"] .command-kpi { background:linear-gradient(115deg,#f1e9ff,#f7f3fc); }
 @media(min-width:1800px) { .command-hero { min-height:440px; }.command-art { width:73%;right:-3%;top:15px; }.command-copy h1 { font-size:44px; }.command-actions { margin-top:135px; } }
