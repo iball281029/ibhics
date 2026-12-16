@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -50,6 +51,7 @@ class LoadBalancer:
         self.recommendation = None
         self.reason = "Collecting five minutes of load data"
         self._load()
+        self._publish_snapshot()
         if ha is not None:
             ha.avoid = self.conflicts
 
@@ -64,7 +66,7 @@ class LoadBalancer:
             self._cluster.require_quorum()
             self.mode = mode if mode is not None else self.mode
             self.sensitivity = sensitivity if sensitivity is not None else self.sensitivity
-            self.recommendation = None
+            self._invalidate()
             self._save()
 
     def set_no_move(self, uuid, enabled):
@@ -74,6 +76,7 @@ class LoadBalancer:
         self._cluster.find_vm(uuid)
         with self._lock:
             (self.no_move.add if enabled else self.no_move.discard)(uuid)
+            self._invalidate()
             self._save()
 
     def add_rule(self, name, vms):
@@ -90,6 +93,7 @@ class LoadBalancer:
         with self._lock:
             rule = {"id": ids.uuid4().hex, "name": name.strip(), "vms": vms}
             self.keep_apart.append(rule)
+            self._invalidate()
             self._save()
             return dict(rule)
 
@@ -99,6 +103,7 @@ class LoadBalancer:
             if not any(r["id"] == rule_id for r in self.keep_apart):
                 raise ValueError("no such keep-apart rule")
             self.keep_apart = [r for r in self.keep_apart if r["id"] != rule_id]
+            self._invalidate()
             self._save()
 
     def conflicts(self, uuid, node):
@@ -158,8 +163,10 @@ class LoadBalancer:
                 }
             self._history = {n: h for n, h in self._history.items() if n in nodes}
             self._nodes = nodes
+            self._publish_snapshot()
 
-    def _ready(self):
+    def _ready(self, nodes=None):
+        nodes = self._nodes if nodes is None else nodes
         if not self._cluster.has_quorum():
             return "No quorum: balancing is paused"
         usable = [m for m in self._cluster.compute_members() if not m.maintenance]
@@ -167,9 +174,9 @@ class LoadBalancer:
             return "At least two healthy compute nodes are needed"
         now = self._clock()
         if any(
-            m.name not in self._nodes
-            or now - self._nodes[m.name]["at"] > MAX_GAP
-            or self._nodes[m.name]["seconds"] < WARMUP
+            m.name not in nodes
+            or now - nodes[m.name]["at"] > MAX_GAP
+            or nodes[m.name]["seconds"] < WARMUP
             for m in usable
         ):
             return "Collecting five minutes of complete load data"
@@ -273,11 +280,13 @@ class LoadBalancer:
             self.reason = self._ready()
             self.recommendation = None
             if self.reason:
+                self._publish_snapshot()
                 return None
             candidates, self.reason = self._candidates()
             if candidates:
                 self.recommendation = candidates[0]
                 self.reason = ""
+            self._publish_snapshot()
             return self.recommendation
 
     def _finish(self):
@@ -312,6 +321,7 @@ class LoadBalancer:
             self._finish()
             if self.mode == "off":
                 self.recommendation, self.reason = None, "Auto balance is off"
+                self._publish_snapshot()
                 return
             rec = self.recommend()
             if (
@@ -358,22 +368,34 @@ class LoadBalancer:
             self._finish()
             return job
 
-    def status(self):
-        with self._lock:
-            if self.mode != "off":
-                self.recommend()
-            return {
+    def _invalidate(self):
+        self.recommendation = None
+        self.reason = "Balance settings changed; waiting for the next load sample"
+        self._publish_snapshot()
+
+    def _publish_snapshot(self):
+        # Writers hold _lock; readers only observe a complete, detached publication.
+        self._snapshot = copy.deepcopy(
+            {
                 "settings": {
                     "mode": self.mode,
                     "sensitivity": self.sensitivity,
                     "no_move": sorted(self.no_move),
                     "keep_apart": self.keep_apart,
                 },
-                "nodes": {n: dict(d) for n, d in self._nodes.items()},
+                "nodes": self._nodes,
                 "recommendation": self.recommendation,
                 "reason": "Auto balance is off" if self.mode == "off" else self.reason,
                 "events": list(reversed(self.events[-50:])),
             }
+        )
+
+    def status(self):
+        snapshot = copy.deepcopy(self._snapshot)
+        reason = self._ready(snapshot["nodes"]) if snapshot["settings"]["mode"] != "off" else None
+        if reason:
+            snapshot["recommendation"], snapshot["reason"] = None, reason
+        return snapshot
 
     def _load(self):
         if not self._path or not self._path.exists():
@@ -396,6 +418,7 @@ class LoadBalancer:
         self._next_move = now + max(0, data.get("next_move", 0) - wall)
 
     def _save(self):
+        self._publish_snapshot()
         if not self._path:
             return
         now, wall = self._clock(), self._wall().timestamp()

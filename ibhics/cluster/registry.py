@@ -14,6 +14,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +23,15 @@ from ..hypervisor import HypervisorDriver, VMInfo, VMNotFound
 from ..importer import NodeImport
 from .remote import AgentClient, NodeUnavailable, RemoteBackup, RemoteDriver, RemoteImport
 from .topology import NodeRole, Topology, classify, has_quorum
+
+
+def read_members(members, read):
+    """Read nodes concurrently, preserving membership order and single-node cost."""
+    members = list(members)
+    if len(members) <= 1:
+        return [read(member) for member in members]
+    with ThreadPoolExecutor(max_workers=len(members)) as pool:
+        return list(pool.map(read, members))
 
 
 class NoQuorum(RuntimeError):
@@ -294,13 +304,14 @@ class Cluster:
         return member
 
     def all_vms(self) -> list[tuple[Member, VMInfo]]:
-        result = []
-        for member in self.compute_members():
+        def read(member):
             try:
-                result.extend((member, vm) for vm in member.driver.list_vms())
+                return [(member, vm) for vm in member.driver.list_vms()]
             except NodeUnavailable as exc:
                 member.last_error = str(exc)
-        return result
+                return []
+
+        return [row for rows in read_members(self.compute_members(), read) for row in rows]
 
     def find_vm(self, uuid: str) -> tuple[Member, VMInfo]:
         for member in self.compute_members():

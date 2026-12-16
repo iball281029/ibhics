@@ -7,6 +7,7 @@ const host = $('#nw-three'), motion = matchMedia('(prefers-reduced-motion: reduc
 let composer=null, bloom=null, tickers=[], themed='', slow=0, lastDraw=0;
 const focusBase=new WeakMap();
 let pathFocus=null, physicalGroups=[];
+let drawn='';
 let selectedVM=null, editMode=false, zones=[], zoneNetworks=[], rulePreview=null;
 let focusedZone=null, zoneGroups=[], hoveredObject=null, lamps=[], scans=[], equipment=[], fitAspect=0, fitPoints=[], editHintDismissed=false;
 const bounds=new THREE.Box3(), unitBox=new THREE.BoxGeometry(1,1,1), unitSphere=new THREE.SphereGeometry(1,12,8), edgeCache=new Map(), materialCache=new Set(), fills=new Map();
@@ -269,6 +270,7 @@ function pathSummary(uuid){
   p.textContent=vm?`${vm.name} connects to ${vm.nics.map(n=>n.network).join(', ')} on ${vm.node||'an unreported node'}, through the shared virtual switch and firewall toward Internet (logical path; reachability is not measured).`:'Nodes share the virtual switch; each VLAN isolates its connected VMs.';
 }
 function update() {
+  drawn='';
   if(!window.NetworkUI)return;
   ensureChrome();
   if(mode==='3d'&&!ensure())return;
@@ -525,6 +527,9 @@ new MutationObserver(wake).observe($('#page-network'),{attributes:true,attribute
 new MutationObserver(wake).observe($('#tab-net-topology'),{attributes:true,attributeFilter:['class']});
 document.addEventListener('visibilitychange',wake);motion.addEventListener('change',wake);
 if(document.documentElement)new MutationObserver(wake).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-window.Network3D={update,colors,dragging:()=>Boolean(drag||topDrag)};
+// The page refreshes every few seconds: rebuild the 3D scene only when something in it changed.
+const sceneKey=()=>{const d=window.NetworkUI.getData();return JSON.stringify([d.nodes,d.networks,d.vms,d.rules,d.groups,d.key,d.editing,d.editError,d.saving,d.canEdit,d.canApplyFirewall,d.pending]);};
+function refresh(){if(mode!=='3d'||!renderer||!window.NetworkUI||drag){update();return;}const next=sceneKey();if(next===drawn){wake();return;}update();drawn=next;}
+window.Network3D={update:refresh,colors,dragging:()=>Boolean(drag||topDrag)};
 let initialView='3d';try{initialView=localStorage.getItem('nw-topology-view')||'3d';}catch{/* 3D is the storage-free default. */}
 setView(initialView);

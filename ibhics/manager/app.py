@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import csv
+import gzip
 import io
 import json
 import logging
@@ -29,10 +30,13 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 
 from .. import RELEASE_NAME, __version__, console
 from ..backup.targets import BackupTarget, TargetType
 from ..cluster import Cluster, NodeUnavailable, Topology
+from ..cluster.registry import read_members
 from ..hypervisor import (
     HypervisorDriver,
     InvalidState,
@@ -260,10 +264,62 @@ class ConsoleFiles(StaticFiles):
     when unchanged): after an upgrade, a cached app.js from the old release next to the
     new index.html breaks the whole console."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._gzip_cache = {}
+        self._gzip_lock = threading.Lock()
+
+    def _compressed(self, response):
+        stat = response.stat_result
+        key = (str(response.path), stat.st_mtime_ns, stat.st_size)
+        with self._gzip_lock:
+            if key not in self._gzip_cache:
+                body = gzip.compress(Path(response.path).read_bytes(), mtime=0)
+                self._gzip_cache = {k: v for k, v in self._gzip_cache.items() if k[0] != key[0]}
+                self._gzip_cache[key] = body
+            return self._gzip_cache[key]
+
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
-        return response
+        if Path(getattr(response, "path", path or "index.html")).suffix.lower() not in {
+            ".js",
+            ".css",
+            ".html",
+            ".svg",
+            ".json",
+        }:
+            return response
+        response.headers.add_vary_header("Accept-Encoding")
+        headers = Headers(scope=scope)
+        accepted = False
+        for value in headers.get("accept-encoding", "").split(","):
+            coding, *params = value.lower().split(";")
+            if coding.strip() != "gzip":
+                continue
+            try:
+                quality = next(
+                    (float(p.split("=", 1)[1]) for p in params if p.strip().startswith("q=")), 1
+                )
+            except ValueError:
+                quality = 0
+            accepted |= quality > 0
+        if (
+            response.status_code != 200
+            or "range" in headers
+            or not accepted
+            or response.stat_result.st_size <= 1024
+        ):
+            return response
+        body = await run_in_threadpool(self._compressed, response)
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(body))
+        return Response(
+            content=b"" if scope["method"] == "HEAD" else body,
+            status_code=200,
+            headers=dict(response.headers),
+            media_type=response.media_type,
+        )
 
 
 def create_app(
@@ -1352,16 +1408,18 @@ def create_app(
             )
         return pool
 
+    def read_pools(member):
+        try:
+            return member, member.driver.list_pools()
+        except NodeUnavailable as exc:
+            member.last_error = str(exc)
+            return member, []
+
     @api.get("/pools", response_model=list[PoolOut])
     def list_pools() -> list[PoolOut]:
         extra = distributed_capacity()
         result = []
-        for member in cluster.compute_members():
-            try:
-                pools = member.driver.list_pools()
-            except NodeUnavailable as exc:
-                member.last_error = str(exc)
-                continue
+        for member, pools in read_members(cluster.compute_members(), read_pools):
             for pool in pools:
                 pool = combined_pool(pool, extra)
                 out = PoolOut.from_info(pool, member.name)
@@ -1375,12 +1433,7 @@ def create_app(
     def list_storage() -> list[ClusterStorageOut]:
         extra = distributed_capacity()
         rows = []
-        for member in cluster.compute_members():
-            try:
-                pools = member.driver.list_pools()
-            except NodeUnavailable as exc:
-                member.last_error = str(exc)
-                continue
+        for member, pools in read_members(cluster.compute_members(), read_pools):
             for pool in pools:
                 if member.local:
                     pool = replace(pool, display_name=pool_labels.get(pool.name))
@@ -1539,8 +1592,8 @@ def create_app(
         from ..hypervisor.distributed import CONFIG
 
         runtime = storage_controller.status()
-        nodes = []
-        for member in cluster.members():
+
+        def probe_member(member):
             try:
                 if member.local:
                     probe = software_status(
@@ -1554,15 +1607,15 @@ def create_app(
                     probe = response.json()
             except Exception as exc:
                 probe = {"module_available": False, "resources": [], "error": str(exc)}
-            nodes.append(
-                {
-                    "name": member.name,
-                    "display_name": member.display_name,
-                    "role": str(member.role),
-                    "healthy": cluster.is_healthy(member),
-                    **probe,
-                }
-            )
+            return {
+                "name": member.name,
+                "display_name": member.display_name,
+                "role": str(member.role),
+                "healthy": cluster.is_healthy(member),
+                **probe,
+            }
+
+        nodes = read_members(cluster.members(), probe_member)
         plan = None
         if virtual_storage_path.exists():
             plan = VirtualStoragePlan.model_validate_json(virtual_storage_path.read_text())

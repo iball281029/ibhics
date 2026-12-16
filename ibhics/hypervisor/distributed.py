@@ -307,11 +307,11 @@ class Provider:
             raise InvalidState("LINSTOR storage provider telemetry is incomplete")
         total = capacity(list(nodes.values()), rf)
         allocated = 0
-        for row in self.command("resource-definition", "list", machine=True):
+        for row in self.command("volume-definition", "list", machine=True):
             if row.get("props", {}).get(OWNER) != self.cluster_id:
                 continue
             valid_resource(row["name"])
-            allocated += sum(v["size_kib"] for v in self.volumes(row["name"])) / 1024**2
+            allocated += sum(v["size_kib"] for v in row.get("volume_definitions", [])) / 1024**2
         return {
             "available_gib": max(0, total - allocated),
             "allocated_gib": allocated,
@@ -385,6 +385,40 @@ class Provider:
                 raise InvalidState(
                     "Restore single-primary policy before further operations: " + "; ".join(errors)
                 )
+
+
+class ReadSizes:
+    """Lazy inventory snapshot scoped to one list/get, including failed reads."""
+
+    def __init__(self):
+        self.loaded = False
+        self.rows = {}
+        self.cluster_id = None
+
+    def size(self, resource, cluster_id):
+        valid_resource(resource)
+        if not self.loaded:
+            self.loaded = True
+            try:
+                provider = Provider()
+                self.cluster_id = provider.cluster_id
+                self.rows = {
+                    r["name"]: r
+                    for r in provider.command("volume-definition", "list", machine=True)
+                }
+            except Exception:
+                self.rows = {}
+        row = self.rows.get(resource)
+        if (
+            row is None
+            or cluster_id != self.cluster_id
+            or row.get("props", {}).get(OWNER) != self.cluster_id
+        ):
+            raise InvalidState("Distributed disk size unavailable or cluster identity mismatch")
+        try:
+            return row["volume_definitions"][0]["size_kib"] * 1024
+        except (KeyError, IndexError, TypeError) as exc:
+            raise InvalidState("Distributed disk size unavailable") from exc
 
 
 class Volume:

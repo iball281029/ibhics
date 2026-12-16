@@ -89,9 +89,10 @@ def test_proxy_rejects_every_command_outside_exact_patterns(args, machine):
         validate_command(args, machine, cluster_id=CLUSTER, nodes={"node1", "node2", "compute3"})
 
 
-def test_proxy_allows_filtered_machine_volume_list():
+@pytest.mark.parametrize("selection", [[], ["-r", RESOURCE]])
+def test_proxy_allows_machine_volume_list(selection):
     validate_command(
-        ["volume-definition", "list", "-r", RESOURCE],
+        ["volume-definition", "list", *selection],
         True,
         cluster_id=CLUSTER,
         nodes={"node1", "node2", "compute3"},

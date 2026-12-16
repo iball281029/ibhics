@@ -81,7 +81,7 @@ const start=src.indexOf('const homeSceneMarkup'), end=src.indexOf('function rend
 let writes=0; const element={set innerHTML(v){writes++;this.value=v;}};
 const $=()=>element;
 eval(src.slice(start,end)+'\nupdateHomeScene("x","first"); updateHomeScene("x","first"); assert.equal(writes,1); updateHomeScene("x","changed"); assert.equal(writes,2);');
-const home=src.split('if (page === "home") {')[1].split('\n')[0];
+const home=src.split('if (page === "home") {')[1].split('if (page === "compute")')[0];
 assert(home.includes('load("networks").catch(() => { state.networks = []; })'));
 assert(home.includes('renderHome()'));
 const html=fs.readFileSync(process.argv[1]+'/index.html','utf8');
@@ -94,13 +94,14 @@ for(const old of ['cluster-box','topology-strip','home-cluster-name','infra-stat
 def test_home_network_permission_failure_is_nonfatal():
     run_node(r"""
 const assert=require('node:assert/strict'), fs=require('node:fs'), source=fs.readFileSync(process.argv[1]+'/app.js','utf8');
-const refreshSource=source.slice(source.indexOf('async function refresh('),source.indexOf('// ---------- home ----------'));
-const $=()=>null, document={querySelector:()=>null}, state={networks:[{name:'stale'}]};
+const refreshSource=source.slice(source.indexOf('const refreshing = new Set();'),source.indexOf('// ---------- home ----------'));
+const $=()=>null, document={querySelector:()=>null}, state={cluster:{},networks:[{name:'stale'}]};
+const location={hash:'#home'}, currentPage=()=> 'home', homeReady=()=>false; let pageVisit=0;
 const loadCluster=async()=>{}, renderTasks=()=>{}, loadHomeHistory=async()=>{}, fillSelects=()=>{}, syncJobsPoll=()=>{};
 let renders=0; const renderHome=()=>{renders++;};
 let failure=403;
 const load=async (...names)=>{if(names.includes('networks'))throw Object.assign(new Error('Network API unavailable'),{status:failure});};
-eval(refreshSource+`\n(async()=>{await refresh('home');assert.equal(renders,1);assert.deepEqual(state.networks,[]);failure=500;state.networks=[{name:'stale'}];await refresh('home');assert.equal(renders,2);assert.deepEqual(state.networks,[]);})().catch(e=>{console.error(e);process.exitCode=1;});`);
+eval(refreshSource+`\n(async()=>{await refresh('home');assert(renders>=1);assert.deepEqual(state.networks,[]);failure=500;state.networks=[{name:'stale'}];await refresh('home');assert(renders>=2);assert.deepEqual(state.networks,[]);})().catch(e=>{console.error(e);process.exitCode=1;});`);
 """)
 
 

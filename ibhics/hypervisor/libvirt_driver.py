@@ -214,10 +214,11 @@ class LibvirtDriver(HypervisorDriver):
         )
 
     def list_vms(self) -> list[VMInfo]:
-        return [self._info(dom) for dom in self._conn.listAllDomains()]
+        sizes = distributed.ReadSizes()
+        return [self._info(dom, sizes) for dom in self._conn.listAllDomains()]
 
     def get_vm(self, uuid: str) -> VMInfo:
-        return self._info(self._lookup(uuid))
+        return self._info(self._lookup(uuid), distributed.ReadSizes())
 
     def cache_guard_status(self) -> dict:
         from .cache_guard import status
@@ -2343,7 +2344,7 @@ class LibvirtDriver(HypervisorDriver):
                 return pool.name()
         return ""
 
-    def _info(self, dom) -> VMInfo:
+    def _info(self, dom, sizes=None) -> VMInfo:
         state, _reason = dom.state()
         xml = dom.XMLDesc(0)
         spec = _spec_from_xml(xml)
@@ -2352,9 +2353,17 @@ class LibvirtDriver(HypervisorDriver):
             spec.disks, ET.fromstring(xml).findall("./devices/disk[@device='disk']"), strict=True
         ):
             try:
-                vol = self._volume(el)
-                _type, capacity, allocation = vol.info()
-                if not disk.pool:  # a hand-written <disk type='block'>: find its pool
+                source = el.find("source")
+                path = source.get("dev", "") if source is not None else ""
+                if sizes is not None and path.startswith("/dev/drbd/by-res/"):
+                    resource = path.removeprefix("/dev/drbd/by-res/").removesuffix("/0")
+                    capacity = allocation = sizes.size(resource, disk.cluster_id)
+                    vol = None
+                else:
+                    vol = self._volume(el)
+                    _type, capacity, allocation = vol.info()
+                # A hand-written block disk may omit its pool.
+                if not disk.pool and vol is not None:
                     disk.pool = vol.storagePoolLookupByVolume().name()
             except (InvalidState, PoolNotFound, libvirt.libvirtError):
                 # Not in a pool we know (a hand-written disk): ask QEMU/libvirt directly.

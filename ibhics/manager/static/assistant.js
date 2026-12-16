@@ -49,7 +49,7 @@
     licensed = value;
     launcher.classList.toggle("is-sleeping", !value);
     const image = launcher.querySelector("img");
-    image.src = value ? "ai-elephant.png" : "ai-elephant-sleeping.png";
+    image.src = value ? "ai-elephant.webp" : "ai-elephant-sleeping.webp";
     image.alt = value ? copy.mascotAlt : "Nong ib sleeping — Support License required";
     launcher.setAttribute("aria-label", value ? copy.mascotAlt : "Nong ib is sleeping. Manage Support License");
     launcher.setAttribute("aria-controls", value ? "ai-panel" : licenseNotice.id);
@@ -98,7 +98,7 @@
   });
   function welcome() {
     list.replaceChildren();
-    const mascot=document.createElement("img");mascot.src="ai-elephant.png";mascot.alt=copy.mascotAlt;mascot.className="ai-welcome";list.append(mascot);
+    const mascot=document.createElement("img");mascot.src="ai-elephant.webp";mascot.alt=copy.mascotAlt;mascot.className="ai-welcome";list.append(mascot);
     message(copy.welcome);
     const suggestions = document.createElement("div"); suggestions.className = "ai-suggestions";
     copy.questions.forEach(text => {

@@ -22,6 +22,7 @@ def test_home_allocation_and_live_history():
     code = r"""
 const assert = require('node:assert/strict');
 const elements = new Map();
+const loaded = new Set(["imports", "jobs", "moves", "deploys", "settingsTasks"]);
 const $ = (id) => {
   if (!elements.has(id)) elements.set(id, {addEventListener() {}});
   return elements.get(id);

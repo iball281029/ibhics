@@ -273,6 +273,7 @@ const currentPage = () => {
 const vmFromHash = () => decodeURIComponent(location.hash.slice(4));
 
 function show() {
+  ++pageVisit;
   MainNavigation.close();
   const page = state.security?.required && !state.security.enabled ? "system" : currentPage();
   document.body.classList.toggle("can-operate", canOperate());
@@ -288,6 +289,7 @@ function show() {
   MainNavigation.activate(page);
   if (page === "vm") selectTab("vm-tabs", "vm-summary");
   if (page === "node") selectTab("node-tabs", "node-summary");
+  renderCachedPage(page);
   refresh(page).catch(fail);
   syncJobsPoll();
 }
@@ -481,9 +483,26 @@ async function loadCluster() {
   state.hosts = Object.fromEntries(hosts);
 }
 const loaders = {
+  balance: async () => {
+    const hash = location.hash, visit = pageVisit;
+    state.balance = await api("/balance").catch(() => null);
+    if (pageVisit === visit && location.hash === hash && currentPage() === "cluster" && !document.querySelector("dialog[open], details[open]")) {
+      renderClusterBalance();
+      const tile = $(".cl-balance-open")?.closest("#cluster-overview > div");
+      if (tile) {
+        tile.querySelector("b").textContent = balanceModeLabel(state.balance?.settings.mode);
+        tile.classList.toggle("ok", state.balance?.settings.mode === "auto");
+        tile.classList.toggle("warn", state.balance?.settings.mode !== "auto");
+      }
+    }
+  },
+  cacheHealth: async () => {
+    try { state.cacheHealth = await api("/storage/cache-health"); }
+    catch (err) { state.cacheHealth = { caches: [], error: err.message }; }
+  },
   vms: async () => {
-    const [all, ha, balance] = await Promise.all([api("/vms"), api("/ha").catch(() => null), api("/balance").catch(() => null)]);
-    state.balance = balance;
+    void load("balance").catch(() => {});
+    const [all, ha] = await Promise.all([api("/vms"), api("/ha").catch(() => null)]);
     state.clusterHA = ha;
     state.ha = new Set((ha?.vms || []).map((v) => v.uuid));
     state.vms = all.filter((v) => !v.template && !v.recycled);
@@ -536,8 +555,9 @@ const loaders = {
 };
 // Share in-flight reads with navigation/manual refresh and polling.
 const loading = new Map();
+const loaded = new Set();
 const load = (...names) => Promise.all(names.map((n) => {
-  if (!loading.has(n)) loading.set(n, Promise.resolve().then(() => loaders[n]()).finally(() => loading.delete(n)));
+  if (!loading.has(n)) loading.set(n, Promise.resolve().then(() => loaders[n]()).then(() => { loaded.add(n); }).finally(() => loading.delete(n)));
   return loading.get(n);
 }));
 
@@ -928,7 +948,40 @@ setInterval(async () => {
   try { await load("imports", "jobs", "moves", "deploys", "settingsTasks"); renderTasks(); } catch { /* next tick */ }
 }, 3000);
 
+let pageVisit = 0;
+// Only reuse views whose complete required reads have succeeded at least once.
+const cachedViews = {
+  home: [["vms", "pools", "summaries", "networks"], () => renderHome()],
+  compute: [["vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"], () => { renderVMs(); renderMoves(); }],
+  cluster: [["vms", "summaries", "pools"], () => renderCluster()],
+  templates: [["vms", "pools", "deploys", "recycle"], () => renderTemplates()],
+  recycle: [["recycle"], () => renderRecycle()],
+  containers: [["containers", "ctTemplates", "pools", "networks"], () => renderContainers()],
+  backup: [["vms", "targets", "policies", "jobs"], () => { renderPolicies(); renderJobs(); }],
+  migrate: [["sources", "imports", "replications", "pools"], () => { renderSources(); renderImports(); renderReplications(); }],
+  network: [["vms", "containers", "networks", "edge", "groups", "guests", "stats"], () => { renderNetworks(); renderEdge(); }],
+  storage: [["pools", "vms", "isos", "cacheHealth"], () => { renderPools(); renderIsos(); }],
+};
+const homeReady = () => state.cluster && cachedViews.home[0].every(n => loaded.has(n));
+function renderCachedPage(page) {
+  const view = cachedViews[page];
+  if (state.cluster && view && view[0].every(n => loaded.has(n))) view[1]();
+}
+
+const refreshing = new Set();
 async function refresh(page, auto = false) {
+  if (auto && refreshing.size) return;
+  const request = {};
+  refreshing.add(request);
+  const pending = [];
+  try { await refreshPage(page, auto, pending); }
+  finally { await Promise.allSettled(pending); refreshing.delete(request); }
+}
+async function refreshPage(page, auto, pending) {
+  const hash = location.hash, visit = pageVisit;
+  const active = () => pageVisit === visit && currentPage() === page && location.hash === hash
+    && !(auto && document.querySelector("dialog[open], details.more[open]"));
+
   if ($("#twofa-recovery") && !$("#twofa-recovery").hidden) return;
   if (auto && document.querySelector("details.more[open]")) return;
   if (page === "network" && auto && (nw.busy || nwPointerFrom || window.Network3D?.dragging())) return;
@@ -938,30 +991,37 @@ async function refresh(page, auto = false) {
     await renderAccountSecurity();
     return;
   }
-  await loadCluster();
-  await load("imports", "jobs", "moves", "deploys", "settingsTasks").then(renderTasks).catch(() => {});
-  if (page === "fabric") { await load("vms", "pools", "networks", "stats", "summaries", "groups"); window.FabricMap?.render(); }
-  if (page === "home") { await load("vms", "pools", "targets", "policies", "jobs", "moves", "imports", "users", "summaries"); await Promise.all([loadHomeHistory(), load("networks").catch(() => { state.networks = []; })]); renderHome(); }
-  if (page === "compute") { await load("vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"); if (!auto || !document.querySelector("details.more[open]")) { renderVMs(); renderMoves(); } }
-  if (page === "vm") { await load("vms", "groups", "pools", "targets", "jobs", "moves", "imports", "guests", "stats", "recycle"); await renderVMDetail(); }
-  if (page === "storage") { await load("pools", "vms", "isos");
-    try { state.cacheHealth = await api("/storage/cache-health"); }
-    catch (err) { state.cacheHealth = { caches: [], error: err.message }; }
-    renderPools(); renderIsos(); await renderVirtualStorage();
+  if (!state.cluster) { await loadCluster(); if (!active()) return; }
+  else pending.push(loadCluster().catch(() => {}));
+  pending.push(load("imports", "jobs", "moves", "deploys", "settingsTasks")
+    .then(() => { if (active()) { renderTasks(); if (page === "home" && homeReady() && !document.querySelector("dialog[open], details[open]")) renderHome(); } }).catch(() => {}));
+  if (page === "fabric") { await load("vms", "pools", "networks", "stats", "summaries", "groups"); if (!active()) return; window.FabricMap?.render(); }
+  if (page === "home") {
+    const later = Promise.allSettled([load("targets", "policies", "users"), loadHomeHistory()]);
+    pending.push(later);
+    await Promise.all([load("vms", "pools", "summaries"), load("networks").catch(() => { state.networks = []; })]); if (!active()) return;
+    renderHome();
+    pending.push(later.then(() => { if (active() && !document.querySelector("dialog[open], details[open]")) renderHome(); }));
+  }
+  if (page === "compute") { await load("vms", "guests", "stats", "groups", "networks", "pools", "targets", "moves", "recycle"); if (!active()) return; if (!auto || !document.querySelector("details.more[open]")) { renderVMs(); renderMoves(); } }
+  if (page === "vm") { await load("vms", "groups", "pools", "targets", "jobs", "moves", "imports", "guests", "stats", "recycle"); if (!active()) return; await renderVMDetail(); }
+  if (page === "storage") { await load("pools", "vms", "isos", "cacheHealth"); if (!active()) return;
+    renderPools(); renderIsos(); await renderVirtualStorage(); if (!active()) return;
     if (location.hash.startsWith("#storage/shares")) await window.FileSharesUI?.render(); }
-  if (page === "network") { await load("vms", "containers", "networks", "edge", "groups", "guests", "stats"); renderNetworks(); renderEdge(); await renderTopology(); window.Network3D?.update(); }
-  if (page === "cluster") { await load("vms", "summaries", "pools"); renderCluster(); }
-  if (page === "node") { await load("vms", "pools"); await renderNodeDetail(auto); }
-  if (page === "backup") { await load("vms", "targets", "policies", "jobs"); fillSelects(); renderPolicies(); renderJobs(); await protectionOverview(); await renderBackups(); await renderAllSnapshots(); }
-  if (page === "migrate") { await load("sources", "imports", "replications", "pools"); fillSelects(); renderSources(); renderImports(); renderReplications(); renderP2V().catch(() => {}); if (!auto || !sourceVMsFor) await renderSourceVMs(); }
-  if (page === "templates") { await load("vms", "pools", "deploys", "recycle"); renderTemplates(); }
-  if (page === "recycle") { await load("recycle"); renderRecycle(); }
+  if (page === "network") { await load("vms", "containers", "networks", "edge", "groups", "guests", "stats"); if (!active()) return; renderNetworks(); renderEdge(); await renderTopology(); if (!active()) return; window.Network3D?.update(); }
+  if (page === "cluster") { await load("vms", "summaries", "pools"); if (!active()) return; renderCluster(); }
+  if (page === "node") { await load("vms", "pools"); if (!active()) return; await renderNodeDetail(auto); }
+  if (page === "backup") { await load("vms", "targets", "policies", "jobs"); if (!active()) return; fillSelects(); renderPolicies(); renderJobs(); await protectionOverview(); if (!active()) return; await renderBackups(); if (!active()) return; await renderAllSnapshots(); }
+  if (page === "migrate") { await load("sources", "imports", "replications", "pools"); if (!active()) return; fillSelects(); renderSources(); renderImports(); renderReplications(); renderP2V().catch(() => {}); if (!auto || !sourceVMsFor) await renderSourceVMs(); }
+  if (page === "templates") { await load("vms", "pools", "deploys", "recycle"); if (!active()) return; renderTemplates(); }
+  if (page === "recycle") { await load("recycle"); if (!active()) return; renderRecycle(); }
   if (page === "terminal") renderTerminal();
-  if (page === "containers") { await load("containers", "ctTemplates", "pools", "networks"); renderContainers(); }
-  if (page === "tasks") { await load("imports", "jobs", "moves", "deploys", "settingsTasks", "activity", "vms", "replications"); renderTaskPage(); renderTaskTools(); if (state.me && isAdmin()) renderOps().catch(() => {}); }
-  if (page === "activity") { await load("jobs", "moves", "imports", "deploys"); $("#activity-feed").innerHTML = feed(100) || `<li class="hint">Nothing has happened yet.</li>`; }
-  if (page === "system") { await load("users"); await renderSystem(); }
+  if (page === "containers") { await load("containers", "ctTemplates", "pools", "networks"); if (!active()) return; renderContainers(); }
+  if (page === "tasks") { await load("imports", "jobs", "moves", "deploys", "settingsTasks", "activity", "vms", "replications"); if (!active()) return; renderTaskPage(); renderTaskTools(); if (state.me && isAdmin()) renderOps().catch(() => {}); }
+  if (page === "activity") { await load("jobs", "moves", "imports", "deploys"); if (!active()) return; $("#activity-feed").innerHTML = feed(100) || `<li class="hint">Nothing has happened yet.</li>`; }
+  if (page === "system") { await load("users"); if (!active()) return; await renderSystem(); }
   if (page === "alerts") await window.Alerts.refresh();
+  if (!active()) return;
   fillSelects();
   syncJobsPoll();
 }
@@ -992,18 +1052,19 @@ function totals() {
 
 // History is collected on the server even when no browser is open.
 const HISTORY_RANGES = HistoryTime.profiles;
-let homeRange = "now", homeMetrics = null, homeHistoryError = "", homeHistoryRequest = 0;
+let homeRange = "now", homeMetrics = null, homeHistoryError = "", homeHistoryRequest = 0, homeHistoryLoading = false;
 try { const saved = localStorage.getItem("ibhics-history-range"); if (HISTORY_RANGES[saved]) homeRange = saved; } catch { /* private mode */ }
 const allocationPct = (used, capacity) => capacity > 0 ? used / capacity * 100 : null;
 const percentText = (value) => value == null ? "–" : `${Number(value.toFixed(1))}%`;
 async function loadHomeHistory() {
   const range = homeRange, request = ++homeHistoryRequest;
+  homeHistoryLoading = true;
   try {
     const data = await api(`/usage/history?resolution=${enc(range)}&utc_offset=${-new Date().getTimezoneOffset()}`);
     if (request === homeHistoryRequest && range === homeRange) { homeMetrics = data; homeHistoryError = data.note || ""; }
   } catch (err) {
     if (request === homeHistoryRequest) homeHistoryError = `History unavailable: ${err.message}`;
-  }
+  } finally { if (request === homeHistoryRequest) homeHistoryLoading = false; }
 }
 $("#usage").addEventListener("change", async (event) => {
   if (event.target.id !== "home-history-range" || !HISTORY_RANGES[event.target.value]) return;
@@ -1054,12 +1115,12 @@ function resourceActivity(t) {
   const count = samples.filter(s => Number.isFinite(s.cpu) || Number.isFinite(s.memory)).length;
   return `<article class="resource-activity" aria-labelledby="resource-activity-title">
     <header class="activity-heading"><h3 id="resource-activity-title">Resource activity</h3><span>${esc(HISTORY_RANGES[homeRange].windowLabel)}</span></header>
-    <div class="activity-legend">${series.map(s => `<span class="activity-${s.key}"><i aria-hidden="true"></i>${s.label}<b>${percentText(s.value)}</b><small>${samples.some(p => Number.isFinite(p[s.key])) ? "" : "No history"}</small></span>`).join("")}<span class="activity-unit">Usage (%)${step > 10000 ? " · average" : ""}</span></div>
+    <div class="activity-legend">${series.map(s => `<span class="activity-${s.key}"><i aria-hidden="true"></i>${s.label}<b>${percentText(s.value)}</b><small>${samples.some(p => Number.isFinite(p[s.key])) ? "" : homeHistoryLoading ? "Loading history…" : "No history"}</small></span>`).join("")}<span class="activity-unit">Usage (%)${step > 10000 ? " · average" : ""}</span></div>
     <div class="activity-chart-wrap"><div class="activity-y-axis" aria-hidden="true">${[100,75,50,25,0].map(p => `<span style="top:${100-p}%">${p}%</span>`).join("")}</div>
       <div class="activity-plot"><svg viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="Compute and memory usage from 0 to 100 percent over ${esc(HISTORY_RANGES[homeRange].windowLabel)}. Gaps indicate missing measurements.">
         <defs>${series.map(s => `<linearGradient id="activity-fill-${s.key}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${s.key === "cpu" ? "#54e8f0" : "#ed99da"}" stop-opacity="${s.key === "cpu" ? ".19" : ".07"}"/><stop offset="1" stop-color="${s.key === "cpu" ? "#54e8f0" : "#ed99da"}" stop-opacity="0"/></linearGradient>`).join("")}</defs>
         <g class="activity-grid">${[0,25,50,75,100].map(p => `<path d="M0 ${y(p)}H1000"/>`).join("")}${ticks.map(at => `<path d="M${x(at).toFixed(2)} 0V240"/>`).join("")}</g>${paths}
-      </svg>${count < 2 ? `<div class="activity-empty">${homeHistoryError ? "History unavailable" : count ? "First recorded reading" : "No recorded data in this period"}</div>` : ""}
+      </svg>${count < 2 ? `<div class="activity-empty">${homeHistoryLoading && !history ? "Loading history…" : homeHistoryError ? "History unavailable" : count ? "First recorded reading" : "No recorded data in this period"}</div>` : ""}
       <div class="activity-times" aria-hidden="true">${ticks.map(at => `<span style="--tick:${(x(at)/10).toFixed(3)}%" data-at="${at}">${esc(timeLabel(at))}</span>`).join("")}</div>
       </div>
     </div>
@@ -1144,7 +1205,7 @@ function renderHome() {
       <div><a class="vm-name vm-link" href="#node/${enc(m.name)}">${esc(nodeLabel(m.name))}</a> <span class="dot ${m.healthy ? "ok" : "bad"}"></span>
       <span class="vm-sub">${esc(m.role)}${m.local ? " · manager" : ""} · ${esc(m.address || "local")}</span></div>${usage}</div>`;
   }).join("");
-  $("#home-feed").innerHTML = feed(6) || `<li class="hint">No jobs yet. Backups, migrations and imports show up here.</li>`;
+  $("#home-feed").innerHTML = !["imports", "jobs", "moves", "deploys", "settingsTasks"].every(n => loaded.has(n)) ? `<li class="hint">Loading jobs…</li>` : feed(6) || `<li class="hint">No jobs yet. Backups, migrations and imports show up here.</li>`;
 }
 
 // ---------- compute ----------
@@ -2390,6 +2451,7 @@ handlers["migrate-dialog"] = async (f, ctx) => {
 
 // ---------- storage ----------
 async function renderVirtualStorage() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   if (window.VirtualStorageUI) {
     await window.VirtualStorageUI.render();
     return;
@@ -2397,12 +2459,13 @@ async function renderVirtualStorage() {
   const box = $("#virtual-storage-status");
   try {
     const data = await api("/virtual-storage");
+    if (pageVisit !== viewVisit || location.hash !== viewHash) return;
     const witness = data.nodes.some((n) => n.role === "witness" && n.healthy);
     box.innerHTML = `<p><span class="badge warning">${witness ? "Setup required" : "Waiting for Arbiter"}</span></p>
       <p class="hint">Install Arbiter on VMware and add it as a witness in Cluster management. Shared storage stays inactive until replication and failover have been configured and verified.</p>
       <div class="table-wrap"><table><thead><tr><th>Node</th><th>Role</th><th>Replication readiness</th></tr></thead><tbody>${data.nodes.map((n) => `<tr><td>${esc(n.display_name || n.name)}</td><td>${n.role === "witness" ? "Arbiter" : "Data node"}</td><td>${!n.healthy ? "Offline" : n.error ? esc(n.error) : `DRBD ${esc(n.kernel_version || "unknown")} · ${n.resources.length} resources`}</td></tr>`).join("")}</tbody></table></div>
       ${data.plan ? `<p>Configuration prepared for <b>${esc(data.plan.name)}</b> · Storage VIP ${esc(data.plan.virtual_ip)}. Activation has not been performed.</p><a class="btn small" href="/api/v1/virtual-storage/configuration" download>Download DRBD configuration</a>` : ""}`;
-  } catch (err) { box.textContent = `Could not check storage readiness: ${err.message}`; }
+  } catch (err) { if (pageVisit !== viewVisit || location.hash !== viewHash) return; box.textContent = `Could not check storage readiness: ${err.message}`; }
 }
 
 // The LAN without a tag is the switch port's native VLAN, VLAN 1 unless the switch says otherwise.
@@ -2625,8 +2688,10 @@ const TOPO = { w: 150, gapY: 150, top: 40 };
 const SVGNS = "http://www.w3.org/2000/svg";
 
 async function renderTopology() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const nodes = computeMembers().filter((m) => m.healthy).map((m) => m.name);
   await Promise.all(nodes.map((n) => (ntopo.nics[n] ? null : api(`/nodes/${enc(n)}/nics`).then((x) => { ntopo.nics[n] = x; }).catch(() => { ntopo.nics[n] = []; }))));
+  if (pageVisit !== viewVisit || location.hash !== viewHash) return;
   drawTopology();
 }
 
@@ -4001,6 +4066,7 @@ function systemDiskText(d) {
   return `${dot ? `<span class="dot ${dot}"></span> ` : ""}<span class="mono">${esc(d.device)}</span> ${esc(d.model || "")}<br><span class="muted">${esc(bits.join(" · "))}</span>`;
 }
 async function renderNodeDetail(auto = false) {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const name = nodeFromHash();
   const m = state.cluster.members.find((x) => x.name === name);
   $("#node-crumb").textContent = nodeLabel(name);
@@ -4016,11 +4082,13 @@ async function renderNodeDetail(auto = false) {
   const [summary, nics, net, netState] = await Promise.all([
     api(`${base}/summary`), api(`${base}/nics`), api(`${base}/network`), api(`${base}/network/state`),
   ]);
+  if (pageVisit !== viewVisit || location.hash !== viewHash) return;
   Object.assign(node, { name, summary, nics, net, netState });
   void loadNodeHardware(name, fresh);
   void loadNodePci(name);
   if (fresh) {
     const [settings, timezones] = await Promise.all([api(`${base}/settings`), api(`${base}/timezones`)]);
+    if (pageVisit !== viewVisit || location.hash !== viewHash) return;
     Object.assign(node, { settings, timezones, moved: "" });
     fillNodeSettings();
   }
@@ -4411,6 +4479,7 @@ $("#vm-guest-tools").addEventListener("click", async (e) => {
 });
 
 async function renderVMDetail() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const uuid = vmFromHash();
   const vm = state.vms.find((v) => v.uuid === uuid);
   if (!vm) {
@@ -4428,6 +4497,7 @@ async function renderVMDetail() {
   }
   let g = null;
   if (vm.state === "running") g = await api(`/vms/${uuid}/guest`).catch(() => null);
+  if (pageVisit !== viewVisit || location.hash !== viewHash) return;
   if (g) state.guests[uuid] = g;
   const os = osName(vm, g), ips = ipList(g);
   const host = state.hosts[vm.node];
@@ -4515,6 +4585,7 @@ async function renderVMDetail() {
 }
 
 async function renderVMBackups(vm) {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const tbody = $("#vm-backups");
   $("#vm-backup-now").disabled = vm.disks.some(d => d.resource);
   $("#vm-backup-now").title = vm.disks.some(d => d.resource) ? "Distributed disk backup: not supported yet" : "";
@@ -4522,6 +4593,7 @@ async function renderVMBackups(vm) {
   if (!state.targets.length) { tbody.innerHTML = empty(6, "Add a backup repository first (Backup → Repositories)"); return; }
   const lists = await Promise.all(state.targets.map((t) =>
     api(`/backup/targets/${enc(t.name)}/backups`).then((bs) => bs.map((b) => ({ ...b, target: t.name }))).catch(() => [])));
+  if (pageVisit !== viewVisit || location.hash !== viewHash) return;
   const points = lists.flat().filter((b) => b.vm_name === vm.name).sort((a, b) => b.created.localeCompare(a.created));
   const op = canOperate();
   tbody.innerHTML = points.length ? points.map((b) => `<tr>
@@ -4546,6 +4618,7 @@ $("#vm-backup-now").addEventListener("click", () => {
 // ---------- VM snapshots and alerts ----------
 
 async function renderVMSnapshots(vm) {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const box = $("#vm-snaps");
   if (vm.disks.some(d => d.resource)) {
     $("#vm-snap-n").textContent = "";
@@ -4553,8 +4626,8 @@ async function renderVMSnapshots(vm) {
     $("#vm-snap-take").title = "Distributed disk snapshots: not supported yet";
     box.innerHTML = '<li class="hint">Distributed disk snapshots: not supported yet</li>'; return;
   }
-  const snaps = await api(`/vms/${vm.uuid}/snapshots`).catch((err) => { box.innerHTML = `<li class="hint">${esc(err.message)}</li>`; return null; });
-  if (!snaps) return;
+  const snaps = await api(`/vms/${vm.uuid}/snapshots`).catch((err) => { if (pageVisit === viewVisit && location.hash === viewHash) box.innerHTML = `<li class="hint">${esc(err.message)}</li>`; return null; });
+  if (!snaps || pageVisit !== viewVisit || location.hash !== viewHash) return;
   $("#vm-snap-n").textContent = snaps.length || "";
   const block = vm.disks.some((d) => d.backend === "block");
   const why = vm.template ? "Templates do not take snapshots." : block ? "This VM has a disk on block storage (LVM/iSCSI): snapshots need qcow2 disks. Use Back up now instead." : "";
@@ -4634,9 +4707,10 @@ $("#vm-snaps").addEventListener("click", async (e) => {
   } catch (err) { b.disabled = false; fail(err); }
 });
 async function renderAllSnapshots() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const box = $("#all-snaps");
-  const snaps = await api("/snapshots").catch((err) => { box.innerHTML = empty(6, esc(err.message)); return null; });
-  if (!snaps) return;
+  const snaps = await api("/snapshots").catch((err) => { if (pageVisit === viewVisit && location.hash === viewHash) box.innerHTML = empty(6, esc(err.message)); return null; });
+  if (!snaps || pageVisit !== viewVisit || location.hash !== viewHash) return;
   const op = canOperate();
   box.innerHTML = snaps.length ? snaps.sort((a, b) => a.vm_name.localeCompare(b.vm_name) || b.created.localeCompare(a.created)).map((s) => `<tr>
     <td><a href="#vm/${esc(s.vm_uuid)}">${esc(s.vm_name)}</a></td>
@@ -4803,10 +4877,12 @@ function protectionFreeSpace(usage) {
   return [...scopes.values()].reduce((sum,g)=>sum+Math.min(g.physical,g.unbounded ? Infinity : g.quota),0);
 }
 async function protectionOverview() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const rows = await Promise.all(state.targets.map(async t => {
     const [points, usage] = await Promise.allSettled([api(`/backup/targets/${enc(t.name)}/backups`), api(`/backup/targets/${enc(t.name)}/usage`)]);
     return { t, points, usage };
   }));
+  if (pageVisit !== viewVisit || location.hash !== viewHash) return;
   protection.points = rows.flatMap(r => r.points.status === "fulfilled" ? r.points.value.map(b => ({...b, target:r.t.name})) : []);
   protection.usage = new Map(rows.map(r => [r.t.name, r.usage.status === "fulfilled" ? r.usage.value : [{error:r.usage.reason.message}]]));
   protection.errors = rows.filter(r => r.points.status === "rejected").map(r => r.t.name);
@@ -4854,6 +4930,7 @@ function protectionDetail(b) {
 }
 
 async function renderBackups() {
+  const viewHash = location.hash, viewVisit = pageVisit;
   const target = $("#browse-target").value || state.targets[0]?.name;
   const tbody = $("#backups");
   if (!target) { tbody.innerHTML = empty(6, "Add a backup repository first"); $("#backup-timeline").textContent = "Add a backup repository first"; $("#backup-detail").hidden = true; return; }
@@ -4861,7 +4938,7 @@ async function renderBackups() {
   const request = ++protection.request;
   try {
     const backups = await api(`/backup/targets/${enc(target)}/backups`);
-    if (request !== protection.request) return;
+    if (request !== protection.request || pageVisit !== viewVisit || location.hash !== viewHash) return;
     protection.current = backups;
     renderProtectionTimeline(backups);
     tbody.innerHTML = backups.length ? backups.slice().reverse().map((b) => `<tr>
@@ -4877,7 +4954,7 @@ async function renderBackups() {
       </div></td>
     </tr>`).join("") : empty(6, "No restore points on this target yet");
   } catch (err) {
-    if (request !== protection.request) return;
+    if (request !== protection.request || pageVisit !== viewVisit || location.hash !== viewHash) return;
     $("#backup-detail").hidden = true;
     protection.current = [];
     tbody.innerHTML = empty(6, err.message);
