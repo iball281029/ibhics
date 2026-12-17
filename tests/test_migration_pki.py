@@ -119,3 +119,66 @@ def test_set_peers_replaces_only_its_lines(tmp_path):
     text = conf.read_text()
     assert "log_level = 3" in text and "old" not in text and "n2-control" not in text
     assert text.count("# ibHiCS verified migration TLS") == 1
+
+
+@pytest.mark.parametrize(
+    "active,enabled,expected", [(False, False, False), (True, False, True), (False, True, True)]
+)
+def test_activate_preserves_manager_service_policy(monkeypatch, active, enabled, expected):
+    from ibhics.cluster import migration_pki as mp
+
+    calls = []
+    original = mp.Path.iterdir
+    monkeypatch.setattr(mp.Path, "iterdir", lambda p: [] if str(p) == "/proc" else original(p))
+
+    def run(args):
+        calls.append(args)
+        if args[:2] == ["systemctl", "is-active"] and not active:
+            raise PKIError("inactive")
+        if args[:2] == ["systemctl", "is-enabled"] and not enabled:
+            raise PKIError("disabled")
+        return ""
+
+    mp.activate(run=run)
+    assert (["systemctl", "start", "ibhics-manager"] in calls) is expected
+
+
+def test_sign_api_public_material_only_and_validation(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from ibhics.agent.app import create_agent_app
+    from ibhics.cluster import NodeRole
+    from ibhics.hypervisor.fake import FakeDriver
+
+    ca = MigrationPKI(tmp_path / "ca", chown=False)
+    ca.create_ca()
+    node = MigrationPKI(tmp_path / "node", hostname=lambda: "n2", chown=False)
+    csrs = node.prepare("n2")
+    client = TestClient(
+        create_agent_app("n1", NodeRole.COMPUTE, "token", FakeDriver(), migration_pki=ca)
+    )
+    h = {"X-Ibhics-Token": "token"}
+    body = {"csr": csrs["control"], "name": "n2", "address": "10.0.0.2", "purpose": "control"}
+    assert client.get("/agent/v1/migration-tls/ca").status_code == 401
+    assert client.post("/agent/v1/migration-tls/sign", json=body).status_code == 401
+    responses = [
+        client.get("/agent/v1/migration-tls/ca", headers=h),
+        client.post("/agent/v1/migration-tls/sign", headers=h, json=body),
+        client.get("/agent/v1/migration-tls", headers=h),
+    ]
+    for response in responses:
+        assert response.status_code == 200
+        assert "PRIVATE KEY" not in response.text
+        assert ca.root.joinpath("ca.key").read_text() not in response.text
+    assert responses[-1].json()["has_ca"] is True
+    assert responses[-1].headers["X-Ibhics-Agent-Instance"]
+    for key, value in (("name", "../bad"), ("address", "bad"), ("purpose", "ca")):
+        assert (
+            client.post(
+                "/agent/v1/migration-tls/sign", headers=h, json={**body, key: value}
+            ).status_code
+            == 422
+        )
+    ca.root.joinpath("ca.key").unlink()
+    assert client.get("/agent/v1/migration-tls/ca", headers=h).status_code == 422
+    assert client.post("/agent/v1/migration-tls/sign", headers=h, json=body).status_code == 422

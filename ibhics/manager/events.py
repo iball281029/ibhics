@@ -282,6 +282,15 @@ CATALOG = {
         "in_app": True,
         "email": True,
     },
+    "node.migration_cert_missing": {
+        "id": "node.migration_cert_missing",
+        "category": "Cluster",
+        "level": "warning",
+        "description": "Node migration certificate missing",
+        "hooked": True,
+        "in_app": True,
+        "email": False,
+    },
     "node.offline": {
         "id": "node.offline",
         "category": "Cluster",

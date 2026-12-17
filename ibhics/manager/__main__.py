@@ -169,7 +169,7 @@ def main() -> None:
     if args.driver == "libvirt" and args.migration_transport == "tls" and args.migration_host:
         from .migration_tls import MigrationTLS
 
-        migration_tls = MigrationTLS(cluster, local_address=args.migration_host)
+        migration_tls = MigrationTLS(cluster, local_address=args.migration_host, tls_known=True)
 
     imports = ImportManager(cluster, state_path=args.migrate_state_file)
     imports.load()

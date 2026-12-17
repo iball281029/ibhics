@@ -196,6 +196,8 @@ ADMIN_ROUTES = {
     ("POST", f"{API}/cluster/create"),
     ("PATCH", f"{API}/cluster/nodes/{{name}}"),
     ("POST", f"{API}/cluster/nodes"),
+    ("POST", f"{API}/cluster/migration-tls/nodes/{{name}}/enroll"),
+    ("POST", f"{API}/cluster/migration-tls/renew"),
     ("POST", f"{API}/cluster/nodes/{{name}}/attach-storage"),
     ("DELETE", f"{API}/cluster/nodes/{{name}}"),
     ("POST", f"{API}/nodes/{{name}}/pools"),
@@ -388,6 +390,8 @@ def create_app(
         tasks=backups,
     )
     migrations = migrations or MigrationManager(cluster, busy=backing_up)
+    if migration_tls is not None:
+        migrations.certificate_status = migration_tls.node_status
     balancer = LoadBalancer(
         cluster,
         migrations,
@@ -532,6 +536,8 @@ def create_app(
     balancer.event = notifications.event
     container_ha.event = notifications.event
     app.state.notifications = notifications
+    if migration_tls is not None:
+        migration_tls.event = notifications.event
     cache_health.event = notifications.event
     app.state.cache_health = cache_health
     notifications.storage_status = storage_controller.status
@@ -612,6 +618,8 @@ def create_app(
                 f"{API}/settings/config",
                 f"{API}/settings/subscription",
                 f"{API}/users/{{name}}/2fa/reset",
+                f"{API}/cluster/migration-tls/nodes/{{name}}/enroll",
+                f"{API}/cluster/migration-tls/renew",
             }
             if changes and admin_only and user.role != Role.ADMIN:
                 raise Forbidden("this needs the admin role")
@@ -1097,10 +1105,8 @@ def create_app(
                 body.address,
                 body.agent_token.get_secret_value() if body.agent_token else "",
             )
-        if migration_tls is not None and migration_tls.enabled and member.role == "compute":
-            # The node joins either way; a failure is shown under migration certificates.
-            with contextlib.suppress(Exception):
-                migration_tls.enroll(member.name)
+        if migration_tls is not None and member.role == "compute":
+            migration_tls.enroll_background(member.name)
         storage = {"status": "not attached"}
         return MemberOut(
             storage=storage,
@@ -1141,9 +1147,8 @@ def create_app(
             raise HTTPException(status_code=400, detail="The manager node cannot be removed")
         storage_controller.detach_storage_client(member)
         cluster.remove(name)
-        if migration_tls is not None and migration_tls.enabled and was_compute:
-            with contextlib.suppress(Exception):
-                migration_tls.revoke(name)
+        if migration_tls is not None and was_compute:
+            migration_tls.revoke_background(name)
 
     @api.get("/balance")
     def balance_status() -> dict:
@@ -1192,12 +1197,16 @@ def create_app(
             return {"enabled": False, "nodes": {}, "events": []}
         return migration_tls.status()
 
-    @api.post("/cluster/migration-tls/nodes/{name}/enroll")
+    @api.post("/cluster/migration-tls/nodes/{name}/enroll", status_code=202)
     def migration_tls_enroll(name: str) -> dict:
+        from .migration_tls import EnrollmentBusy
+
         if migration_tls is None:
             raise HTTPException(status_code=409, detail="migration TLS is not managed here")
         try:
-            return migration_tls.enroll(name)
+            return migration_tls.request_enroll(name)
+        except EnrollmentBusy as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

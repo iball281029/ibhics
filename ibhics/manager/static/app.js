@@ -77,9 +77,18 @@ async function runErrorFix(fix) {
   if (fix.kind === "navigate" && /^#(?:cluster|storage|tasks|backup|migrate|network|containers|system|vm\/[\w-]+)$/.test(fix.hash)) {
     location.hash = fix.hash; return;
   }
-  // Only the reversible action offered by the catalog is allowed here.
-  if (fix.kind !== "api" || fix.method !== "POST" || !/^\/nodes\/[\w.-]+\/maintenance$/.test(fix.path)
-      || JSON.stringify(fix.body) !== '{"on":false}') throw new Error("Unsupported Fix it action");
+  // Only the exact paths and bodies offered by the catalog are allowed here.
+  const maintenance = /^\/nodes\/[\w.-]+\/maintenance$/.test(fix.path)
+    && JSON.stringify(fix.body) === '{"on":false}';
+  const enrollment = /^\/cluster\/migration-tls\/nodes\/(?!\.{1,2}\/)[\w.-]+\/enroll$/.test(fix.path)
+    && (fix.body === undefined || JSON.stringify(fix.body) === '{}');
+  if (fix.kind !== "api" || fix.method !== "POST" || (!maintenance && !enrollment)) throw new Error("Unsupported Fix it action");
+  if (enrollment) {
+    if (!confirm(`${fix.label}\nManagement services on each node will restart one node at a time. VMs keep running.\nบริการจัดการของแต่ละเครื่องจะรีสตาร์ตทีละเครื่อง VM ยังรันต่อ ยืนยันออกใบรับรองหรือไม่?`)) return;
+    await post(fix.path, fix.body);
+    toast("Certificate enrollment accepted. Management services restart one node at a time; VMs keep running. Check Alerts and node status for the result.");
+    return;
+  }
   if (!confirm(`${fix.label}\nNode จะกลับมารับงานใหม่ ยืนยันว่าบำรุงรักษาเสร็จแล้วหรือไม่?`)) return;
   await api(fix.path, {method: fix.method, body: JSON.stringify(fix.body)});
   toast("ออกจาก Maintenance แล้ว ตรวจสถานะก่อนลองงานเดิมอีกครั้ง");

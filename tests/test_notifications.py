@@ -416,7 +416,8 @@ def test_catalog_defaults_validation_and_ui_contract(tmp_path):
     for key, spec in CATALOG.items():
         assert spec["id"] == key
         assert spec["email"] == (
-            spec["level"] in ("critical", "warning") and key != "ai.unavailable"
+            spec["level"] in ("critical", "warning")
+            and key not in {"ai.unavailable", "node.migration_cert_missing"}
         )
         assert spec["in_app"] == (not key.startswith("vm."))
     script = Path("ibhics/manager/static/settings.js").read_text()

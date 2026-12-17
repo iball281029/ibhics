@@ -19,6 +19,7 @@ from fastapi import (
     Header,
     HTTPException,
     Request,
+    Response,
     WebSocket,
     status,
 )
@@ -247,7 +248,11 @@ def create_agent_app(
             raise HTTPException(422, str(exc)) from None
 
     if migration_pki is not None and role == NodeRole.COMPUTE:
+        from uuid import uuid4
+
         from ..cluster.migration_pki import PKIError, schedule_activate
+
+        agent_instance = uuid4().hex
 
         def pki_call(fn, *args):
             try:
@@ -256,8 +261,25 @@ def create_agent_app(
                 raise HTTPException(status_code=422, detail=str(exc)) from None
 
         @api.get("/migration-tls")
-        def migration_tls_status() -> dict:
+        def migration_tls_status(response: Response) -> dict:
+            response.headers["X-Ibhics-Agent-Instance"] = agent_instance
             return pki_call(migration_pki.status)
+
+        @api.get("/migration-tls/ca")
+        def migration_tls_ca() -> dict:
+            return {"ca": pki_call(migration_pki.ca_cert)}
+
+        @api.post("/migration-tls/sign")
+        def migration_tls_sign(body: dict) -> dict:
+            return {
+                "cert": pki_call(
+                    migration_pki.sign,
+                    str(body.get("csr", "")),
+                    str(body.get("name", "")),
+                    str(body.get("address", "")),
+                    str(body.get("purpose", "")),
+                )
+            }
 
         @api.post("/migration-tls/prepare")
         def migration_tls_prepare(body: dict) -> dict:
@@ -287,7 +309,7 @@ def create_agent_app(
         @api.post("/migration-tls/activate", status_code=status.HTTP_202_ACCEPTED)
         def migration_tls_activate() -> dict:
             pki_call(schedule_activate)
-            return {"scheduled": True}
+            return {"scheduled": True, "instance": agent_instance}
 
     @api.get("/virtual-storage/readiness")
     def storage_readiness() -> dict:

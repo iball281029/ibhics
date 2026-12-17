@@ -5,6 +5,15 @@ Thai stays in fixes.py and travels as help["th"] for น้อง ib. Keys are R
 the http_<status>/unknown fallbacks; a test keeps both catalogs in step."""
 
 EN = {
+    "migration_certificate_missing": (
+        "Live migration certificates are not ready",
+        "A node lacks certificates or the original CA node is unreachable",
+        (
+            "Start the original CA node and check agent connectivity",
+            "Press Fix it to issue certificates for the named node, then wait for management services to return",
+            "If different CAs are found, ask an administrator to restore the original CA; do not create a replacement",
+        ),
+    ),
     "ai_unavailable": (
         "Nong ib cannot answer yet",
         "The AI service failed; check the latest cause in assistant status or Alerts",
@@ -381,6 +390,7 @@ EN = {
 }
 
 FIX_LABELS = {
+    "Fix it · ออกใบรับรอง": "Fix it · Issue certificates",
     "Fix it · เปิดหน้าที่เกี่ยวข้อง": "Fix it · Open the related page",
     "Fix it · ออกจาก Maintenance": "Fix it · Exit maintenance",
     "Fix it · เปิด Cluster": "Fix it · Open Cluster",

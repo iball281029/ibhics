@@ -20,6 +20,20 @@ class Rule:
 
 RULES = (
     Rule(
+        "migration_certificate_missing",
+        r"node\.migration_cert_missing|[Mm]igration certificate missing|"
+        r"no migration CA signer reachable|different migration CAs found",
+        "ใบรับรอง Live migration ยังไม่พร้อม",
+        "โหนดยังไม่มีใบรับรอง หรือเข้าถึงโหนดที่เก็บ CA เดิมไม่ได้",
+        (
+            "เปิดโหนดที่เก็บ CA เดิมและตรวจการเชื่อมต่อ agent",
+            "กด Fix it เพื่อออกใบรับรองให้โหนดที่ระบุ แล้วรอให้บริการจัดการกลับมาพร้อมใช้งาน",
+            "หากพบ CA ต่างกัน ให้ผู้ดูแลกู้คืน CA เดิม ห้ามสร้าง CA ใหม่ทับ",
+        ),
+        "#cluster",
+        "Migration certificate missing on node node2",
+    ),
+    Rule(
         "ai_unavailable",
         r"ai\.unavailable|AI assistant (?:timed out|authentication expired|connection failed|"
         r"executable is unavailable|returned no answer|could not complete)|"
@@ -513,6 +527,20 @@ def _explain_th(exc_or_text, status=None) -> dict:
                 "path": f"/nodes/{quote(match['node'], safe='')}/maintenance",
                 "body": {"on": False},
             }
+        if rule.code == "migration_certificate_missing":
+            node = re.search(
+                r"migration certificate missing on node ([\w.-]+)(?=:|\s|$)",
+                text,
+                re.IGNORECASE | re.ASCII,
+            )
+            if node and node[1] not in {".", ".."}:
+                fix = {
+                    "kind": "api",
+                    "label": "Fix it · ออกใบรับรอง",
+                    "method": "POST",
+                    "path": f"/cluster/migration-tls/nodes/{node[1]}/enroll",
+                    "body": {},
+                }
         return dict(
             code=rule.code, title=rule.title, cause=rule.cause, steps=list(rule.steps), fix=fix
         )

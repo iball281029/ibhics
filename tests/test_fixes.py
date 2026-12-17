@@ -59,9 +59,16 @@ def test_fixes_are_safe_and_api_route_exists(env):
                 "#system",
             }
         else:
-            assert fix["method"] == "POST" and fix["body"] == {"on": False}
-            assert re.fullmatch(r"/nodes/[\w.-]+/maintenance", fix["path"])
-            assert "post" in client.app.openapi()["paths"]["/api/v1/nodes/{name}/maintenance"]
+            assert fix["method"] == "POST"
+            if rule.code == "migration_certificate_missing":
+                assert fix["body"] == {}
+                assert re.fullmatch(r"/cluster/migration-tls/nodes/[\w.-]+/enroll", fix["path"])
+                route = "/api/v1/cluster/migration-tls/nodes/{name}/enroll"
+            else:
+                assert fix["body"] == {"on": False}
+                assert re.fullmatch(r"/nodes/[\w.-]+/maintenance", fix["path"])
+                route = "/api/v1/nodes/{name}/maintenance"
+            assert "post" in client.app.openapi()["paths"][route]
     # The offered action still passes through the existing admin-only guard.
     from test_settings import browser
 
@@ -69,6 +76,34 @@ def test_fixes_are_safe_and_api_route_exists(env):
     response = viewer.post("/api/v1/nodes/local/maintenance", json={"on": False})
     assert response.status_code == 403
     assert response.json()["help"]
+
+
+@pytest.mark.parametrize("node", ["n1", "compute-2.example", "NODE_3"])
+def test_migration_certificate_fix_names_node(node):
+    help = explain(f"node.migration_cert_missing: Migration certificate missing on node {node}: CA")
+    assert help["fix"] == {
+        "kind": "api",
+        "label": "Fix it · Issue certificates",
+        "method": "POST",
+        "path": f"/cluster/migration-tls/nodes/{node}/enroll",
+        "body": {},
+    }
+    assert "Press Fix it" in help["steps"][1]
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "node.migration_cert_missing",
+        "no migration CA signer reachable",
+        "different migration CAs found",
+        "Migration certificate missing on node n1/../../bad",
+        "Migration certificate missing on node ..",
+        'Migration certificate missing on node n1" onclick=bad',
+    ],
+)
+def test_migration_certificate_fix_without_safe_node_opens_cluster(detail):
+    assert explain(detail)["fix"]["hash"] == "#cluster"
 
 
 def test_domain_handler_preserves_detail_exactly():

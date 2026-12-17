@@ -1,6 +1,6 @@
 """Certificates for encrypted live migration between compute nodes.
 
-Each node makes its own private keys and certificate requests; only the manager node
+Each node makes its own private keys and certificate requests; only the original CA node
 holds the CA key and signs. Only public material (requests, certificates, the CA
 certificate) ever leaves a node. libvirtd accepts TLS connections only from the
 control certificates of current compute nodes, so removing a node from that list
@@ -101,7 +101,7 @@ class MigrationPKI:
                 Path(tmp).unlink(missing_ok=True)
         path.chmod(0o600)
 
-    # CA (manager node only)
+    # CA (original CA node only)
 
     def has_ca(self) -> bool:
         return (self.root / "ca.key").exists() and (self.root / "ca.crt").exists()
@@ -326,7 +326,7 @@ class MigrationPKI:
 
     def status(self) -> dict:
         """When this node's certificates expire; nothing secret."""
-        out = {}
+        out = {"has_ca": self.has_ca()}
         for purpose, path in (
             ("ca", "/etc/pki/CA/cacert.pem"),
             ("control", "/etc/pki/libvirt/servercert.pem"),
@@ -438,6 +438,13 @@ def activate(run: Callable[..., str] = _run) -> dict:
                     pids.append(int(proc.name))
             except OSError:
                 pass
+    manager_needed = False
+    for state in ("is-active", "is-enabled"):
+        try:
+            run(["systemctl", state, "--quiet", "ibhics-manager"])
+            manager_needed = True
+        except PKIError:
+            pass
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "libvirtd-tls.socket"])
     run(["systemctl", "stop", "ibhics-agent", "ibhics-manager"])
@@ -465,10 +472,8 @@ def activate(run: Callable[..., str] = _run) -> dict:
         run(["systemctl", "start", "libvirtd.service"])
     finally:
         run(["systemctl", "start", "ibhics-agent"])
-        try:
+        if manager_needed:
             run(["systemctl", "start", "ibhics-manager"])
-        except PKIError:
-            pass  # a node without the manager
     lost = []
     for pid in pids:
         try:
