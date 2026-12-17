@@ -65,9 +65,11 @@ class MigrationManager:
         busy: Callable[[str], bool] = lambda _vm_name: False,
         clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
         executor: Executor | None = None,
+        certificate_status: Callable[[Member], dict] | None = None,
     ) -> None:
         if transport not in TRANSPORTS:
             raise ValueError(f"migration transport must be one of {', '.join(TRANSPORTS)}")
+        self.certificate_status = certificate_status
         self._cluster = cluster
         self._transport = transport
         self._local_host = local_host or socket.getfqdn()
@@ -116,12 +118,15 @@ class MigrationManager:
         with self._lock:
             if uuid in self._moving:
                 raise InvalidState(f"VM {vm.spec.name!r} is already being migrated")
+        certificate_cache = {}
         if node is not None:
             target = self._cluster.member(node)
             if target.name == source.name:
                 raise InvalidState(f"VM {vm.spec.name!r} is already on {node}")
             self._cluster.require_in_service(target)
-            return Plan(source, vm, target, self._check(source, vm, target, copy_storage))
+            return Plan(
+                source, vm, target, self._check(source, vm, target, copy_storage, certificate_cache)
+            )
 
         reasons = []
         best = None
@@ -129,7 +134,7 @@ class MigrationManager:
             if target.name == source.name or target.maintenance:
                 continue
             try:
-                copy = self._check(source, vm, target, copy_storage)
+                copy = self._check(source, vm, target, copy_storage, certificate_cache)
                 free = self._free_memory(target)
             except (InvalidState, NodeUnavailable) as exc:
                 reasons.append(str(exc))
@@ -141,8 +146,32 @@ class MigrationManager:
             raise InvalidState(f"no node can take {vm.spec.name!r}: {detail}")
         return best[1]
 
-    def _check(self, source: Member, vm: VMInfo, target: Member, copy_storage: bool | None) -> bool:
+    def _check(
+        self,
+        source: Member,
+        vm: VMInfo,
+        target: Member,
+        copy_storage: bool | None,
+        certificate_cache: dict | None = None,
+    ) -> bool:
         """Raise if `target` cannot take the VM; return whether its disks must be copied."""
+        if self._transport == "tls" and vm.state != VMState.STOPPED and self.certificate_status:
+            cache = certificate_cache if certificate_cache is not None else {}
+            for member in (source, target):
+                if member.name not in cache:
+                    try:
+                        cache[member.name] = self.certificate_status(member)
+                    except Exception:
+                        cache[member.name] = None
+                status = cache[member.name]
+                if isinstance(status, dict) and "error" not in status:
+                    missing = [p for p in ("control", "migration") if p in status and not status[p]]
+                    if missing:
+                        raise InvalidState(
+                            f"Migration certificate missing on node {member.name}: "
+                            f"{', '.join(missing)}. Start the original CA node, then press "
+                            "Fix it to issue certificates before live migration"
+                        )
         if vm.spec.hostdevs:
             raise InvalidState(
                 f"VM uses a passthrough device on {source.name}; it cannot move live. "

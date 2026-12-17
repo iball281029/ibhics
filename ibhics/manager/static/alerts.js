@@ -5,6 +5,10 @@ window.Alerts = (() => {
     try { return decodeURIComponent(location.hash.startsWith("#alerts/") ? location.hash.slice(8) : ""); }
     catch { return ""; }
   };
+  function migrationHelp(event) {
+    return event.event_id === "node.migration_cert_missing"
+      ? `<button type="button" class="small" data-error-explain="${esc(`${event.event_id}: ${event.message}`)}">How to fix · Fix it</button>` : "";
+  }
   function destination(event) {
     const kind = event.event_id || "", category = (event.category || "").toLowerCase();
     const [prefix, id] = (event.key || "").split(":");
@@ -43,7 +47,7 @@ window.Alerts = (() => {
       <h3>${esc(event.category)}</h3><p class="alert-message">${esc(event.message)}</p>
       <dl><dt>Time</dt><dd>${esc(when(event.time))}</dd><dt>Event</dt><dd>${esc(event.event_id || event.category)}</dd><dt>Read status</dt><dd>${event.read ? "Read" : "Unread"}</dd></dl>
       <p class="hint">Marking an alert as read does not resolve the underlying issue. Open the related page to check its current status.</p>
-      <div class="actions">${target ? '<button type="button" class="primary" data-alert-related>View related page</button>' : ""}${!event.read ? `<button type="button" data-alert-read="${esc(event.id)}">Mark as read</button>` : ""}</div>`;
+      <div class="actions">${migrationHelp(event)}${target ? '<button type="button" class="primary" data-alert-related>View related page</button>' : ""}${!event.read ? `<button type="button" data-alert-read="${esc(event.id)}">Mark as read</button>` : ""}</div>`;
     if (target) $("[data-alert-related]", box).textContent = target.label;
   }
   function render() {
@@ -59,7 +63,7 @@ window.Alerts = (() => {
     const list = $("#alerts-list"), scroll = list.scrollTop;
     list.innerHTML = rows.map(e => `<article class="alert-row ${e.read ? "is-read" : ""} ${selectedId() === e.id ? "is-selected" : ""}">
       <a href="#alerts/${enc(e.id)}" class="alert-row-link"><span class="alert-severity ${esc(e.level)}">${esc(e.level)}</span><span class="alert-row-body"><b>${esc(e.category)}</b><span>${esc(e.message)}</span><small>${esc(when(e.time))} · ${e.read ? "Read" : "Unread"}</small></span><span aria-hidden="true">→</span></a>
-      ${!e.read ? `<button type="button" class="small" data-alert-read="${esc(e.id)}">Mark as read</button>` : ""}</article>`).join("")
+      ${migrationHelp(e)}${!e.read ? `<button type="button" class="small" data-alert-read="${esc(e.id)}">Mark as read</button>` : ""}</article>`).join("")
       || `<p class="alerts-empty">${loaded ? events.length ? "No alerts match these filters." : "No alerts recorded yet." : "Loading alerts…"}</p>`;
     list.scrollTop = scroll;
     renderDetail();
@@ -69,7 +73,7 @@ window.Alerts = (() => {
     loaded = true;
     $("#notification-count").textContent = data.unread;
     $("#notifications-read").disabled = !data.unread;
-    $("#notification-list").innerHTML = events.slice(0, 10).map(e => `<a href="#alerts/${enc(e.id)}" class="notification-item notification-link ${e.read ? "is-read" : ""} ${esc(e.level)}"><b>${esc(e.level)} · ${esc(e.category)}</b><p>${esc(e.message)}</p><small>${esc(when(e.time))}</small><span class="notification-open">View details →</span></a>`).join("") || '<p class="hint">No notifications</p>';
+    $("#notification-list").innerHTML = events.slice(0, 10).map(e => `<div class="notification-item ${e.read ? "is-read" : ""} ${esc(e.level)}"><a href="#alerts/${enc(e.id)}" class="notification-link"><b>${esc(e.level)} · ${esc(e.category)}</b><p>${esc(e.message)}</p><small>${esc(when(e.time))}</small><span class="notification-open">View details →</span></a>${migrationHelp(e)}</div>`).join("") || '<p class="hint">No notifications</p>';
     render();
   }
   async function refresh() {

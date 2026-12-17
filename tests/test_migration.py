@@ -302,3 +302,83 @@ def test_same_local_device_on_two_nodes_requires_disk_copy(env, kind):
     assert response.status_code == 202, response.text
     assert response.json()["copy_storage"] is True
     assert env.where(uuid) == "node2"
+
+
+@pytest.mark.parametrize("missing_node", ["node1", "node2"])
+def test_live_plan_names_node_missing_certificates(env, missing_node):
+    from ibhics.hypervisor import InvalidState
+
+    uuid = env.create_vm("cert-check")
+    calls = []
+
+    def status(member):
+        calls.append(member.name)
+        return {
+            "control": None if member.name == missing_node else {"renew": False},
+            "migration": {"renew": False},
+        }
+
+    env.migrations.certificate_status = status
+    with pytest.raises(InvalidState, match=f"Migration certificate missing on node {missing_node}"):
+        env.migrations.plan(uuid, "node2")
+    assert len(calls) == len(set(calls))
+
+
+def test_certificate_check_unavailable_and_other_transports_preserve_behavior(env):
+    uuid = env.create_vm("cert-fallback")
+
+    def unavailable(member):
+        raise RuntimeError("old agent")
+
+    env.migrations.certificate_status = unavailable
+    assert env.migrations.plan(uuid, "node2").target.name == "node2"
+    env.migrations.certificate_status = lambda m: {"control": None, "migration": None}
+    for transport in ("tcp", "ssh"):
+        env.migrations._transport = transport
+        assert env.migrations.plan(uuid, "node2").target.name == "node2"
+
+
+def test_join_missing_signer_publishes_in_app_warning(env):
+    import threading
+
+    from test_migration_tls import FakePKI
+
+    from ibhics.manager.migration_tls import MigrationTLS
+
+    tls = MigrationTLS(env.cluster, "10.0.0.1", pki=FakePKI(False), tls_known=True)
+    app = create_app(env.cluster, migrations=env.migrations, migration_tls=tls)
+    finished = threading.Event()
+    event = tls.event
+
+    def record(*args, **kwargs):
+        event(*args, **kwargs)
+        finished.set()
+
+    tls.event = record
+    env.agents.add("http://node3:8007", "node3", NodeRole.COMPUTE, FakeDriver())
+    response = join(TestClient(app), "node3", "compute", "http://node3:8007")
+    assert response.status_code == 201
+    assert finished.wait(2)
+    alert = app.state.notifications.view()["events"][0]
+    assert alert["event_id"] == "node.migration_cert_missing"
+    assert alert["level"] == "warning" and "node3" in alert["message"]
+    from ibhics.manager.events import CATALOG
+
+    assert CATALOG[alert["event_id"]]["in_app"] is True
+    assert CATALOG[alert["event_id"]]["email"] is False
+
+
+def test_automatic_plan_checks_source_certificates_once(env):
+    uuid = env.create_vm("cert-cache")
+    env.agents.add("http://node3:8007", "node3", NodeRole.COMPUTE, FakeDriver())
+    assert join(env.client, "node3", "compute", "http://node3:8007").status_code == 201
+    calls = []
+
+    def status(member):
+        calls.append(member.name)
+        return {"control": {"renew": False}, "migration": {"renew": False}}
+
+    env.migrations.certificate_status = status
+    env.migrations.plan(uuid)
+    assert calls.count("node1") == 1
+    assert set(calls) == {"node1", "node2", "node3"}

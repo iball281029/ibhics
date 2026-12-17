@@ -6,7 +6,7 @@ const source = fs.readFileSync('ibhics/manager/static/app.js', 'utf8');
 const guide = {code:'memory', title:'RAM <full>', cause:'No <RAM>', steps:['Choose <node>', 'Retry'],
   fix:{kind:'navigate', label:'Fix it', hash:'#cluster'}};
 function setup() {
-  const cards = [], calls = [], events = [];
+  const cards = [], calls = [], events = [], confirmations = [], toasts = [];
   let handler, accepted = false;
   const c = vm.createContext({
     Error, JSON, String, Promise, location:{hash:''},
@@ -15,14 +15,14 @@ function setup() {
     $:()=>({append:el=>cards.push(el)}),
     api:async(path, options)=>{calls.push({path,options})},
     post:async(path,body)=>{calls.push({path,body});return guide},
-    confirm:()=>accepted, toast:()=>{},
+    confirm:message=>{confirmations.push(message);return accepted}, toast:message=>toasts.push(message),
     navigator:{clipboard:{writeText:async text=>{calls.push({copy:text})}}},
     window:{dispatchEvent:event=>events.push(event)},
     CustomEvent:class {constructor(type,init){this.type=type;this.detail=init.detail}},
     ApprovalPending:class extends Error {},
   });
   vm.runInContext(source.slice(source.indexOf('// ---------- actionable errors'), source.indexOf('// ---------- end actionable errors')), c);
-  return {c,cards,calls,events,accept:()=>{accepted=true},click:async(action,value,extras={})=>{
+  return {c,cards,calls,events,confirmations,toasts,accept:()=>{accepted=true},click:async(action,value,extras={})=>{
     const button={dataset:{[action]:value,...extras},hasAttribute:name=>name===action.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()).replace(/^error/,'data-error')};
     await handler({target:{closest:()=>button},stopPropagation:()=>{}});
   }};
@@ -83,4 +83,39 @@ test('network failure still shows useful local guidance instead of a plain toast
   assert.match(cards[0].innerHTML,/<ol>/);
   assert.match(cards[0].innerHTML,/Failed to fetch/);
   assert.match(cards[0].innerHTML,/Copy details/);
+});
+
+test('certificate enrollment requires confirmation, explains rolling restart and toasts acceptance',async()=>{
+  const {c,calls,accept,confirmations,toasts}=setup();
+  const fix={kind:'api',method:'POST',path:'/cluster/migration-tls/nodes/node-1.example/enroll',body:{},label:'Issue certificates'};
+  await c.runErrorFix(fix);
+  assert.equal(calls.length,0);
+  assert.match(confirmations[0],/one node at a time/);
+  assert.match(confirmations[0],/VMs keep running/);
+  accept();
+  await c.runErrorFix(fix);
+  assert.equal(calls[0].path,fix.path);
+  assert.deepEqual(calls[0].body,{});
+  assert.match(toasts[0],/accepted/);
+  const {body,...withoutBody}=fix;
+  await c.runErrorFix(withoutBody);
+  assert.equal(calls.length,2);
+  for(const change of [
+    {method:'DELETE'}, {body:null}, {body:[]}, {body:{activate:false}},
+    {path:'/cluster/migration-tls/nodes/../enroll'},
+    {path:'/cluster/migration-tls/nodes/./enroll'},
+    {path:'/cluster/migration-tls/nodes/n1%2fother/enroll'},
+    {path:'/cluster/migration-tls/nodes/n1/enroll?activate=false'},
+    {path:'/cluster/migration-tls/renew'},
+  ]) await assert.rejects(c.runErrorFix({...fix,...change}));
+  assert.equal(calls.length,2);
+});
+
+test('existing explain action opens recovery card for certificate alert',async()=>{
+  const {click,calls,cards}=setup();
+  const message='node.migration_cert_missing: Migration certificate missing on node n1: CA unavailable';
+  await click('errorExplain',message);
+  assert.equal(calls[0].path,'/assistant/explain');
+  assert.equal(calls[0].body.error,message);
+  assert.match(cards[0].innerHTML,/data-error-fix/);
 });
