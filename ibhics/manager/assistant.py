@@ -104,6 +104,7 @@ class Assistant:
             if ai and auth_stamp is not None:
                 identity = (ai["auth"], ai["daily_limit"], auth_stamp)
                 if identity != self.local_identity:
+                    previous = self.local_client
                     self.local_client = CodexLocalPreview(
                         home,
                         enabled=True,
@@ -111,6 +112,12 @@ class Assistant:
                         codex_home=home,
                         owner=self,
                     )
+                    if previous:
+                        # Credential renewal permits retries, but recovery is only confirmed
+                        # after an actual answer from the replacement provider.
+                        self.local_client.last_failure = previous.last_failure
+                        self.local_client.quota_exhausted = previous.quota_exhausted
+                        self.local_client.quota_exhausted_at = previous.quota_exhausted_at
                     self.local_identity = identity
                 self.provider = self.local_client
             else:
@@ -136,6 +143,7 @@ class Assistant:
                 else "Ready. Answers are guidance; verify before changing your system."
             )
             return {
+                "last_failure": getattr(self.provider, "last_failure", None),
                 "quota_exhausted": bool(getattr(self.provider, "quota_exhausted", False)),
                 "quota_exhausted_at": getattr(self.provider, "quota_exhausted_at", None),
                 "licensed": licensed,

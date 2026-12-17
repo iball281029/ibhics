@@ -20,6 +20,21 @@ class Rule:
 
 RULES = (
     Rule(
+        "ai_unavailable",
+        r"ai\.unavailable|AI assistant (?:timed out|authentication expired|connection failed|"
+        r"executable is unavailable|returned no answer|could not complete)|"
+        r"AI service is unavailable|The AI pass in this license has expired",
+        "น้อง ib ยังตอบไม่ได้",
+        "บริการ AI ขัดข้อง ให้ดูสาเหตุล่าสุดในสถานะผู้ช่วยหรือ Alerts",
+        (
+            "หากหมดเวลาหรือเชื่อมต่อไม่ได้ ให้ตรวจ DNS เครือข่าย TLS แล้วลองใหม่",
+            "หากสิทธิ์หมดอายุ ให้ติดต่อผู้ขายเพื่อต่ออายุการเข้าถึง",
+            "หากโปรแกรมหายหรือยังไม่มีคำตอบ ให้ติดต่อ Support พร้อมเวลาและ reason จาก log",
+        ),
+        "#system",
+        "AI assistant connection failed. Check DNS, network and TLS, then retry.",
+    ),
+    Rule(
         "ai_quota",
         "AI_QUOTA_EXHAUSTED|The GPT account for the AI assistant has run out of credits",
         "บัญชี GPT ของน้อง ib ใช้โควตาหมดแล้ว",
