@@ -167,6 +167,18 @@
       quotaNotice.hidden = !s.quota_exhausted;
       applyLicense(s.licensed === true);
       statusText.textContent = (copy.status[s.reason_code] || copy.errors[s.reason] || copy.status.ready) + (s.available && allowance ? copy.usage(allowance.used,allowance.limit) : ""); enable.checked = s.enabled;
+      if(s.last_failure) {
+        const reasons = {
+          timeout: "น้อง ib ตอบไม่ทันเวลา ลองใหม่สักครู่ หรือตรวจการเชื่อมต่อค่ะ",
+          auth_expired: "สิทธิ์บริการ AI หมดอายุ ติดต่อผู้ขายเพื่อต่ออายุค่ะ",
+          quota_exhausted: quotaMessage,
+          network: "เชื่อมต่อ AI ไม่ได้ ตรวจ DNS เครือข่ายและ TLS แล้วลองใหม่ค่ะ",
+          binary_missing: "ไม่พบโปรแกรม AI ที่พร้อมใช้งาน ติดต่อ Support เพื่อตรวจการติดตั้งค่ะ",
+          no_answer: "AI ไม่ได้ส่งคำตอบกลับมา ลองใหม่หรือติดต่อ Support ค่ะ",
+          cli_error: "โปรแกรม AI ทำงานไม่สำเร็จ ลองใหม่หรือติดต่อ Support ค่ะ"
+        };
+        statusText.textContent += " " + (language === "th" ? reasons[s.last_failure.reason] || copy.unavailable : s.last_failure.message);
+      }
       if(s.preview_notice)statusText.textContent += " " + s.preview_notice;
       enable.closest("label").hidden = !isAdmin(); enable.disabled = busy || (!s.enabled && (!s.licensed || !s.configured));
       document.getElementById("ai-privacy").textContent = copy.privacy;

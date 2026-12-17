@@ -121,7 +121,7 @@ def test_auth_takes_precedence_over_quota(tmp_path, cli):
         adapter.chat({"message": "Help"})
     assert (error.value.status_code, error.value.detail) == (503, AI_PASS_EXPIRED)
     assert adapter.auth_failed and not adapter.quota_exhausted
-    assert not events
+    assert [event[0] for event in events] == ["ai.unavailable"]
 
 
 def test_quota_guidance_and_catalog():

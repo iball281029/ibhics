@@ -5,6 +5,15 @@ Thai stays in fixes.py and travels as help["th"] for น้อง ib. Keys are R
 the http_<status>/unknown fallbacks; a test keeps both catalogs in step."""
 
 EN = {
+    "ai_unavailable": (
+        "Nong ib cannot answer yet",
+        "The AI service failed; check the latest cause in assistant status or Alerts",
+        (
+            "For timeouts or connection failures, check DNS, network and TLS, then retry",
+            "For expired authentication, contact your vendor to renew access",
+            "For a missing executable or persistent empty answers, contact Support with the time and log reason",
+        ),
+    ),
     "ai_quota": (
         "Nong ib's GPT account allowance has run out",
         "The GPT account linked to the assistant license has exhausted its plan allowance",

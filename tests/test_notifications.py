@@ -415,7 +415,9 @@ def test_catalog_defaults_validation_and_ui_contract(tmp_path):
     assert {e["id"] for e in config["catalog"]} == set(CATALOG) == set(config["preferences"])
     for key, spec in CATALOG.items():
         assert spec["id"] == key
-        assert spec["email"] == (spec["level"] in ("critical", "warning"))
+        assert spec["email"] == (
+            spec["level"] in ("critical", "warning") and key != "ai.unavailable"
+        )
         assert spec["in_app"] == (not key.startswith("vm."))
     script = Path("ibhics/manager/static/settings.js").read_text()
     assert "renderEventPreferences(config.catalog, config.preferences)" in script

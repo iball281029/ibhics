@@ -1,12 +1,15 @@
 """Isolated local Codex adapter for previews and cluster-bound AI license passes."""
 
 import json
+import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
 import tempfile
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,6 +43,89 @@ AI_QUOTA_EXHAUSTED = (
 )
 
 
+logger = logging.getLogger(__name__)
+
+FAILURE_MESSAGES = {
+    "timeout": "AI assistant timed out. Retry shortly; check connectivity if it persists.",
+    "auth_expired": "AI assistant authentication expired. Contact your vendor to renew access.",
+    "quota_exhausted": AI_QUOTA_EXHAUSTED,
+    "network": "AI assistant connection failed. Check DNS, network and TLS, then retry.",
+    "binary_missing": (
+        "AI assistant executable is unavailable. Contact Support to repair installation."
+    ),
+    "no_answer": "AI assistant returned no answer. Retry shortly or contact Support.",
+    "cli_error": "AI assistant could not complete the request. Retry or contact Support.",
+}
+
+FAILURE_MARKERS = {
+    "auth_expired": (
+        "401",
+        "unauthorized",
+        "authentication",
+        "not logged in",
+        "please log in",
+        "refresh_token",
+        "refresh token",
+        "token expired",
+        "token has expired",
+        "invalid token",
+        "invalid_grant",
+        "auth token",
+        "login required",
+    ),
+    "quota_exhausted": (
+        "out of credits",
+        "usage limit",
+        "insufficient_quota",
+        "quota",
+        "rate limit",
+        "429",
+        "too many requests",
+    ),
+    "timeout": ("request timed out", "operation timed out"),
+    "binary_missing": ("codex: command not found", "codex: not found"),
+    "network": (
+        "dns",
+        "connect",
+        "tls",
+        "ssl",
+        "502",
+        "503",
+        "504",
+        "stream disconnected",
+        "stream closed",
+        "stream interrupted",
+        "name resolution",
+        "network is unreachable",
+        "failed to lookup",
+        "certificate",
+        "broken pipe",
+        "unexpected eof",
+        "error sending request",
+        "failed to send request",
+    ),
+}
+
+
+def classify_failure(returncode, error):
+    # Only select fixed markers, never copy any part of the surrounding stderr line.
+    # A CLI can echo prompts and arbitrary secrets even on a recognized error line.
+    for reason, markers in FAILURE_MARKERS.items():
+        if reason == "auth_expired" and returncode in (401, 403):
+            return reason, ""
+        if reason == "quota_exhausted" and returncode == 429:
+            return reason, ""
+        if reason == "network" and returncode in (502, 503, 504):
+            return reason, ""
+        for line in (error or "").lower().splitlines():
+            for marker in markers:
+                if marker in line:
+                    detail = redact(marker)
+                    detail = re.sub(r"[A-Za-z0-9_~+/=.-]{24,}", "[REDACTED]", detail)
+                    return reason, detail[:200]
+    return "cli_error", ""
+
+
 class CodexLocalPreview:
     """Run tool-free Codex with a bounded quota and an optional explicit credential home."""
 
@@ -59,6 +145,7 @@ class CodexLocalPreview:
         self.quota_exhausted = False
         self.quota_exhausted_at = None
         self.auth_failed = False
+        self.last_failure = None
         self.enabled = enabled
         self.binary = binary or shutil.which("codex")
         self.timeout, self.daily_limit = timeout, daily_limit
@@ -83,14 +170,53 @@ class CodexLocalPreview:
             f"ai:quota:{at}",
         )
 
+    def _failure(self, reason, started, returncode=None, detail=""):
+        logger.warning(
+            "AI request failed reason=%s returncode=%s elapsed_seconds=%.3f%s",
+            reason,
+            returncode,
+            time.monotonic() - started,
+            f" detail={detail}" if detail else "",
+        )
+        previous = self.last_failure
+        if previous and previous["reason"] == reason:
+            return
+        at = datetime.now(UTC).isoformat()
+        message = FAILURE_MESSAGES[reason]
+        self.last_failure = {"reason": reason, "at": at, "message": message}
+        if reason == "quota_exhausted":
+            self._set_quota_exhausted(True)
+        else:
+            # A change of cause is not a recovery. Emit only the new failure event.
+            self.quota_exhausted = False
+            self.quota_exhausted_at = None
+            publish(self.owner, "ai.unavailable", message, f"ai:unavailable:{at}")
+
+    def _restored(self):
+        previous = self.last_failure
+        self.last_failure = None
+        self.auth_failed = False
+        if previous and previous["reason"] != "quota_exhausted":
+            publish(
+                self.owner,
+                "ai.restored",
+                "AI assistant is answering again.",
+                f"ai:restored:{previous['at']}",
+            )
+        self._set_quota_exhausted(False)
+
     def configured(self):
         return bool(self.enabled and self.binary)
 
     def chat(self, payload):
+        started = time.monotonic()
         if not self.configured():
+            if self.enabled and not self.binary:
+                self._failure("binary_missing", started)
             raise HTTPException(503, "Contact Support to provision the AI service.")
         if not self.lock.acquire(blocking=False):
             raise HTTPException(429, "A preview question is already running. Please wait.")
+        process = None
         try:
             body = ChatIn.model_validate(
                 {
@@ -186,58 +312,37 @@ class CodexLocalPreview:
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate()
+                    self._failure("timeout", started, process.returncode)
                     raise HTTPException(
                         503, "AI service is unavailable. Check connectivity or contact Support."
                     ) from None
-                if self.codex_home and process.returncode != 0:
-                    # Inspect only in memory. Never expose CLI stderr (it can contain secrets).
-                    detail = (error or "").lower()
-                    if process.returncode in (401, 403) or any(
-                        marker in detail
-                        for marker in (
-                            "401",
-                            "unauthorized",
-                            "authentication",
-                            "not logged in",
-                            "please log in",
-                            "refresh_token",
-                            "refresh token",
-                            "token expired",
-                            "token has expired",
-                            "invalid token",
-                            "invalid_grant",
-                            "auth token",
-                            "login required",
-                        )
-                    ):
+                if process.returncode != 0:
+                    reason, detail = classify_failure(process.returncode, error)
+                    self._failure(reason, started, process.returncode, detail)
+                    # Preserve the existing public HTTP contract for licensed and preview use.
+                    if self.codex_home and reason == "auth_expired":
                         self.auth_failed = True
                         raise HTTPException(503, AI_PASS_EXPIRED)
-                    if process.returncode == 429 or any(
-                        marker in detail
-                        for marker in (
-                            "out of credits",
-                            "usage limit",
-                            "insufficient_quota",
-                            "quota",
-                            "rate limit",
-                            "429",
-                            "too many requests",
-                        )
-                    ):
-                        self._set_quota_exhausted(True)
+                    if self.codex_home and reason == "quota_exhausted":
                         raise HTTPException(429, AI_QUOTA_EXHAUSTED)
-                if process.returncode != 0 or not answer.is_file():
+                    raise HTTPException(
+                        503, "AI service is unavailable. Check connectivity or contact Support."
+                    )
+                if not answer.is_file():
+                    self._failure("no_answer", started, process.returncode)
                     raise HTTPException(
                         503, "AI service is unavailable. Check connectivity or contact Support."
                     )
                 reply = answer.read_text(encoding="utf-8").strip()
                 if not reply:
+                    self._failure("no_answer", started, process.returncode)
                     raise HTTPException(
                         503, "AI service is unavailable. Check connectivity or contact Support."
                     )
-                self._set_quota_exhausted(False)
+                self._restored()
                 return {"reply": redact(reply[:12000]), "allowance": quota}
         except OSError as exc:
+            self._failure("binary_missing", started, getattr(process, "returncode", None))
             raise HTTPException(
                 503, "AI service is unavailable. Check connectivity or contact Support."
             ) from exc

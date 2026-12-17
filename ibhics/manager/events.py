@@ -3,6 +3,24 @@
 LEVELS = {"info", "warning", "critical"}
 
 CATALOG = {
+    "ai.unavailable": {
+        "id": "ai.unavailable",
+        "category": "System",
+        "level": "warning",
+        "description": "AI assistant unavailable",
+        "hooked": True,
+        "in_app": True,
+        "email": False,
+    },
+    "ai.restored": {
+        "id": "ai.restored",
+        "category": "System",
+        "level": "info",
+        "description": "AI assistant is answering again",
+        "hooked": True,
+        "in_app": True,
+        "email": False,
+    },
     "ai.quota_exhausted": {
         "id": "ai.quota_exhausted",
         "category": "System",
