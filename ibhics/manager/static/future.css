@@ -1,10 +1,10 @@
 /* Shared depth layer. Surfaces stay opaque enough for dense operational data. */
 :root {
-  --depth-glow: rgb(65 112 255 / 13%);
-  --depth-cyan: rgb(0 191 215 / 12%);
-  --depth-grid: rgb(84 112 171 / 6%);
+  --depth-glow: rgb(72 129 197 / 13%);
+  --depth-cyan: rgb(112 169 199 / 12%);
+  --depth-grid: rgb(92 115 145 / 6%);
   --depth-edge: rgb(255 255 255 / 85%);
-  --depth-shadow: 0 2px 4px rgb(23 44 92 / 3%), 0 16px 42px -24px rgb(36 62 125 / 24%);
+  --depth-shadow: 0 2px 4px rgb(32 46 65 / 3%), 0 16px 42px -24px rgb(50 64 85 / 24%);
 }
 body:not(.vm-console) {
   isolation: isolate;
@@ -44,13 +44,13 @@ body:not(.vm-console)::after {
 }
 .card, .stat, .stat-card, .metric-card, .type-card, .node-card {
   background: var(--panel);
-  box-shadow: inset 0 1px var(--depth-edge), 0 8px 24px -20px rgb(37 67 130 / 40%);
+  box-shadow: inset 0 1px var(--depth-edge), 0 8px 24px -20px rgb(54 68 89 / 40%);
 }
 .type-card:has(input:checked) {
   box-shadow: inset 0 0 0 1px var(--brand), 0 6px 20px -12px var(--brand);
 }
 button.primary {
-  box-shadow: inset 0 1px rgb(255 255 255 / 24%), 0 5px 15px -7px rgb(64 102 238 / 65%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 24%), 0 5px 15px -7px rgb(66 119 183 / 65%);
 }
 button, .type-card, .card { transition: border-color .16s, box-shadow .16s, background-color .16s; }
 button:focus-visible, a:focus-visible {
@@ -58,9 +58,9 @@ button:focus-visible, a:focus-visible {
 }
 dialog {
   border: 1px solid var(--line); border-radius: 18px;
-  box-shadow: inset 0 1px var(--depth-edge), 0 35px 100px -30px rgb(14 25 66 / 55%);
+  box-shadow: inset 0 1px var(--depth-edge), 0 35px 100px -30px rgb(15 28 46 / 55%);
 }
-dialog::backdrop { background: rgb(10 20 47 / 45%); backdrop-filter: blur(6px); }
+dialog::backdrop { background: rgb(12 21 33 / 45%); backdrop-filter: blur(6px); }
 dialog header { background: linear-gradient(110deg, var(--panel), var(--brand-soft)); }
 table thead { background: color-mix(in srgb, var(--panel) 94%, var(--brand)); }
 .backup-advanced {
@@ -72,18 +72,18 @@ table thead { background: color-mix(in srgb, var(--panel) 94%, var(--brand)); }
 .backup-advanced .hint { padding: 0; }
 .backup-kind { font-size: 11px; display: block; margin-top: 3px; color: var(--muted); }
 body.vm-console header {
-  background: linear-gradient(110deg, #101a2b, #191e36);
-  box-shadow: 0 1px 0 rgb(99 138 255 / 24%);
+  background: linear-gradient(110deg, #131921, #171f29);
+  box-shadow: 0 1px 0 rgb(104 150 206 / 24%);
 }
 :root[data-theme="dark"] {
-  --depth-glow: rgb(68 100 245 / 18%); --depth-cyan: rgb(0 163 187 / 9%);
-  --depth-grid: rgb(126 157 234 / 6%); --depth-edge: rgb(181 201 255 / 7%);
+  --depth-glow: rgb(64 120 188 / 18%); --depth-cyan: rgb(94 144 170 / 9%);
+  --depth-grid: rgb(132 162 200 / 6%); --depth-edge: rgb(183 205 231 / 7%);
   --depth-shadow: 0 14px 40px -22px rgb(0 0 0 / 60%);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --depth-glow: rgb(68 100 245 / 18%); --depth-cyan: rgb(0 163 187 / 9%);
-    --depth-grid: rgb(126 157 234 / 6%); --depth-edge: rgb(181 201 255 / 7%);
+    --depth-glow: rgb(64 120 188 / 18%); --depth-cyan: rgb(94 144 170 / 9%);
+    --depth-grid: rgb(132 162 200 / 6%); --depth-edge: rgb(183 205 231 / 7%);
     --depth-shadow: 0 14px 40px -22px rgb(0 0 0 / 60%);
   }
 }
@@ -102,45 +102,45 @@ body.vm-console header {
 
 /* Aurora revision: visible depth and color, with quiet data surfaces. */
 body:not(.vm-console):not(.login-page) {
-  background: radial-gradient(ellipse at 95% 2%, rgb(139 74 255 / 22%), transparent 42%),
-    radial-gradient(ellipse at 2% 30%, rgb(0 196 223 / 21%), transparent 44%),
-    radial-gradient(ellipse at 70% 95%, rgb(231 92 187 / 12%), transparent 44%), var(--bg);
+  background: radial-gradient(ellipse at 95% 2%, rgb(154 127 67 / 22%), transparent 42%),
+    radial-gradient(ellipse at 2% 30%, rgb(115 174 205 / 21%), transparent 44%),
+    radial-gradient(ellipse at 70% 95%, rgb(197 136 109 / 12%), transparent 44%), var(--bg);
   background-attachment: fixed;
 }
 body:not(.vm-console):not(.login-page)::before { background-size: 36px 36px; opacity: .8; }
-.appbar { border-top: 2px solid transparent; border-image: linear-gradient(90deg,#00cee7,#7856ff,#e97bc4) 1; }
+.appbar { border-top: 2px solid transparent; border-image: linear-gradient(90deg,#7ab7d7,#997f43,#d5967b) 1; }
 .sheet > .page-head:first-child {
-  background: radial-gradient(ellipse at 96% 0, rgb(150 91 255 / 17%), transparent 65%),
-    linear-gradient(110deg, color-mix(in srgb, var(--panel) 81%, #10c9df), var(--panel));
+  background: radial-gradient(ellipse at 96% 0, rgb(164 137 77 / 17%), transparent 65%),
+    linear-gradient(110deg, color-mix(in srgb, var(--panel) 81%, #78b2d1), var(--panel));
 }
-.sheet { box-shadow: 0 2px 0 var(--depth-edge) inset,0 16px 50px -30px rgb(52 75 167 / 38%); }
-.card:nth-child(3n+1), .stat-card:nth-child(3n+1) { border-top-color: #20c7df; }
-.card:nth-child(3n+2), .stat-card:nth-child(3n+2) { border-top-color: #9772f7; }
-.card:nth-child(3n), .stat-card:nth-child(3n) { border-top-color: #e58abf; }
+.sheet { box-shadow: 0 2px 0 var(--depth-edge) inset,0 16px 50px -30px rgb(67 82 104 / 38%); }
+.card:nth-child(3n+1), .stat-card:nth-child(3n+1) { border-top-color: #78b1cf; }
+.card:nth-child(3n+2), .stat-card:nth-child(3n+2) { border-top-color: #ad9256; }
+.card:nth-child(3n), .stat-card:nth-child(3n) { border-top-color: #d79d83; }
 
 /* Operational workspace: a shared design for every route and dialog. */
-:root[data-theme="dark"] { --bg:#090f23;--panel:#131e38;--text:#e8efff;--muted:#a0b3d0;--faint:#7c91b3;--line:#2b3c5c;--hover:#1a2a48;--brand:#7ba9ff;--brand-soft:#1d3052;--radius:18px; }
+:root[data-theme="dark"] { --bg:#091019;--panel:#161e2a;--text:#e8f0fa;--muted:#a4b3c7;--faint:#8092a8;--line:#303a49;--hover:#1f2937;--brand:#8aadd9;--brand-soft:#242f3f;--radius:18px; }
 :root[data-theme="dark"] body:not(.vm-console):not(.login-page) {
-  background:radial-gradient(ellipse at 95% 0%,rgb(113 50 184 / 22%),transparent 40%),radial-gradient(ellipse at 12% 50%,rgb(0 169 202 / 13%),transparent 40%),#090f23;
+  background:radial-gradient(ellipse at 95% 0%,rgb(120 94 33 / 22%),transparent 40%),radial-gradient(ellipse at 12% 50%,rgb(97 151 179 / 13%),transparent 40%),#091019;
   background-attachment:fixed;
 }
-:root[data-theme="dark"] .appbar { background:rgb(9 16 36 / 92%);height:78px; }
-:root[data-theme="dark"] .sheet { background:linear-gradient(130deg,#15233e,#111b33);border-color:#2a3a59;border-radius:18px;box-shadow:inset 0 1px rgb(162 191 255 / 6%),0 18px 42px -25px rgb(0 0 0 / 65%); }
-:root[data-theme="dark"] .sheet > .page-head:first-child { background:radial-gradient(ellipse at 92% 0,rgb(153 77 217 / 13%),transparent 65%),linear-gradient(105deg,#183750,#17223f);padding-top:26px;padding-bottom:24px; }
+:root[data-theme="dark"] .appbar { background:rgb(10 16 25 / 92%);height:78px; }
+:root[data-theme="dark"] .sheet { background:linear-gradient(130deg,#19222f,#131b26);border-color:#2e3847;border-radius:18px;box-shadow:inset 0 1px rgb(169 194 226 / 6%),0 18px 42px -25px rgb(0 0 0 / 65%); }
+:root[data-theme="dark"] .sheet > .page-head:first-child { background:radial-gradient(ellipse at 92% 0,rgb(151 124 65 / 13%),transparent 65%),linear-gradient(105deg,#293341,#19222f);padding-top:26px;padding-bottom:24px; }
 .page-head h1 { font-size:25px;letter-spacing:-.7px; }
-:root[data-theme="dark"] .card { background:linear-gradient(145deg,#182a45,#121e37);border-color:#2b4160;box-shadow:inset 0 1px rgb(202 221 255 / 5%),0 10px 25px -22px #000; }
-:root[data-theme="dark"] dialog { background:#14213a;border:1px solid #3a4d70; }
-:root[data-theme="dark"] dialog header { background:linear-gradient(100deg,#17354b,#252342); }
-:root[data-theme="dark"] dialog footer { background:#111c32; }
-:root[data-theme="dark"] .health { background:radial-gradient(ellipse at 94% 5%,rgb(178 90 255 / 27%),transparent 60%),linear-gradient(120deg,#133956,#29315d);box-shadow:inset 0 1px rgb(172 220 255 / 12%),0 20px 50px -30px #040b1d; }
-:root[data-theme="dark"] .health::after { content:"";position:absolute;right:40px;top:-45px;width:280px;height:280px;border-radius:50%;border:1px solid rgb(111 179 255 / 15%);box-shadow:0 0 0 40px rgb(104 154 241 / 4%);pointer-events:none; }
+:root[data-theme="dark"] .card { background:linear-gradient(145deg,#1f2835,#151e29);border-color:#333e4d;box-shadow:inset 0 1px rgb(204 222 244 / 5%),0 10px 25px -22px #000; }
+:root[data-theme="dark"] dialog { background:#18202c;border:1px solid #3f4b5b; }
+:root[data-theme="dark"] dialog header { background:linear-gradient(100deg,#27303d,#1d2633); }
+:root[data-theme="dark"] dialog footer { background:#141b26; }
+:root[data-theme="dark"] .health { background:radial-gradient(ellipse at 94% 5%,rgb(172 146 86 / 27%),transparent 60%),linear-gradient(120deg,#293445,#263447);box-shadow:inset 0 1px rgb(196 215 239 / 12%),0 20px 50px -30px #060b13; }
+:root[data-theme="dark"] .health::after { content:"";position:absolute;right:40px;top:-45px;width:280px;height:280px;border-radius:50%;border:1px solid rgb(144 178 220 / 15%);box-shadow:0 0 0 40px rgb(122 158 202 / 4%);pointer-events:none; }
 :root[data-theme="dark"] .health { position:relative;overflow:hidden; }
 :root[data-theme="dark"] .health > * { position:relative;z-index:1; }
-:root[data-theme="dark"] .badge { box-shadow:inset 0 0 0 1px rgb(163 190 237 / 7%); }
-:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]), :root[data-theme="dark"] select, :root[data-theme="dark"] textarea { background:#0f1a30;border-color:#334868; }
-:root[data-theme="dark"] tbody tr:hover { background:#1c304e; }
-:root[data-theme="dark"] th { color:#91adcf; }
+:root[data-theme="dark"] .badge { box-shadow:inset 0 0 0 1px rgb(172 191 215 / 7%); }
+:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]), :root[data-theme="dark"] select, :root[data-theme="dark"] textarea { background:#121a24;border-color:#3a4555; }
+:root[data-theme="dark"] tbody tr:hover { background:#242e3d; }
+:root[data-theme="dark"] th { color:#99acc4; }
 :root[data-theme="dark"] .tabs { gap:24px; }
-:root[data-theme="dark"] .tabs button.active { color:#66dbec;border-bottom-color:#4bcfe3; }
+:root[data-theme="dark"] .tabs button.active { color:#96c6e0;border-bottom-color:#86bad5; }
 :root[data-theme="dark"] .toolbar { background:color-mix(in srgb,var(--panel) 88%,transparent); }
 @media(max-width:700px) { :root[data-theme="dark"] .appbar { height:64px; } }

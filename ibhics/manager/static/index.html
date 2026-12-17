@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="fileshares.css">
 <link rel="stylesheet" href="navigation.css">
 <link rel="stylesheet" href="home-scenes.css">
+<link rel="stylesheet" href="luxury.css">
 </head>
 <body class="command-workspace spatial-workspace">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -49,6 +50,9 @@
   <symbol id="i-system" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></g></symbol>
   <symbol id="i-migrate" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3"/></g></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></g></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="m7 4 13 8-13 8Z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 2v10M6 5a9 9 0 1 0 12 0"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5h.01"/></g></symbol>
   <symbol id="i-chev" viewBox="0 0 10 10"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
@@ -102,7 +106,7 @@
     <button id="navigation-open" type="button" aria-controls="main-sidebar" aria-expanded="false"><svg aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
     <a class="brand brand-holo" href="#home" aria-label="ibHiCS home"><span class="brand-corner" aria-hidden="true"></span><span class="brand-word"><span class="brand-ib">ib</span><span class="brand-hics">HiCS</span></span><small>HYPER-CONVERGED</small></a>
     <span class="spacer"></span>
-    <details class="notification-menu"><summary aria-label="Notifications">🔔 <span id="notification-count">0</span></summary><div class="notification-panel st-panel"><div class="notification-toolbar"><a href="#alerts">View all alerts →</a><button type="button" id="notifications-read">Mark all read</button></div><div id="notification-list" aria-live="polite"></div></div></details>
+    <details class="notification-menu"><summary aria-label="Notifications"><svg aria-hidden="true"><use href="#i-bell"/></svg> <span id="notification-count">0</span></summary><div class="notification-panel st-panel"><div class="notification-toolbar"><a href="#alerts">View all alerts →</a><button type="button" id="notifications-read">Mark all read</button></div><div id="notification-list" aria-live="polite"></div></div></details>
     <div class="menu-btn meta" id="tasks-menu" tabindex="0">
       <small>Tasks</small><span id="tasks-count"><span class="dot"></span> None running</span>
       <div class="dropdown tasks-panel" id="tasks-panel"></div>
@@ -175,12 +179,20 @@
       </div>
     </section>
 
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="vx-glass-rim" x2="1" y2="1"><stop stop-color="#f4f9ff"/><stop offset=".28" stop-color="#c7dfff"/><stop offset=".55" stop-color="#9a93c9"/><stop offset=".8" stop-color="#8fb8e8"/><stop offset="1" stop-color="#eff5ff"/></linearGradient>
+<radialGradient id="vx-glass-fresnel"><stop offset=".67" stop-color="#dceaff" stop-opacity="0"/><stop offset=".84" stop-color="#bcd5fa" stop-opacity=".06"/><stop offset=".94" stop-color="#e2ebff" stop-opacity=".35"/><stop offset=".98" stop-color="#8da5cc" stop-opacity=".26"/><stop offset="1" stop-color="#f5f8ff" stop-opacity=".6"/></radialGradient>
+<linearGradient id="vx-window-glint" x2="1" y2="1"><stop stop-color="#fff" stop-opacity=".92"/><stop offset="1" stop-color="#eff6ff" stop-opacity=".12"/></linearGradient>
+<symbol id="vx-glass-shell" viewBox="0 0 144 144"><circle cx="72" cy="70" r="64" fill="url(#vx-glass-fresnel)" stroke="url(#vx-glass-rim)" stroke-width="1.3"/><circle cx="72" cy="70" r="60" fill="none" stroke="#d7e5ff" stroke-opacity=".23"/>
+<path d="M20 51Q24 19 57 12" stroke="#f6faff" stroke-width="2.8" stroke-linecap="round" opacity=".9" fill="none"/>
+<path d="M29 24Q40 15 52 16L45 37Q35 39 27 44Z" fill="url(#vx-window-glint)"/><path d="m33 23-5 16m12-20-6 17" stroke="#fff" stroke-opacity=".6" stroke-width="1"/>
+<path d="M115 40Q139 86 105 111" stroke="#c9c8ef" stroke-width="4" opacity=".38" fill="none"/><path d="M117 60Q128 91 106 111" stroke="#f2f7ff" stroke-width="1.5" opacity=".6" fill="none"/><path d="M28 106Q57 139 103 122" stroke="#e1eeff" stroke-width="2" opacity=".65" fill="none"/><path d="M91 12Q126 23 134 60" stroke="#e5e3ff" stroke-width="1" opacity=".8" fill="none"/></symbol></defs></svg>
     <section class="page" id="page-compute">
       <div class="sheet">
         <div class="page-head">
           <h1>Virtual Machines</h1><span class="sub" id="vm-count"></span>
           <span class="spacer"></span>
-          <input class="search" id="vm-search" placeholder="Search by VM name, IP or OS">
+          <label class="vm-search-box"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input class="search" id="vm-search" aria-label="Search virtual machines" placeholder="Search by VM name, IP or OS"></label>
           <button class="operator-only" id="vm-import-open" title="OVA, VMDK, VHD/VHDX, QCOW2 or raw disk images exported from any platform">Import VM</button>
           <button class="primary operator-only" data-open="vm-dialog">+ New VM</button>
         </div>
@@ -194,15 +206,15 @@
           <div class="vmp-main">
             <div class="vm-alert" id="vm-alert" hidden></div>
             <div class="vmp-bar">
-              <div class="chips" id="vm-view"><button type="button" data-view="list" class="on" title="List">List</button><button type="button" data-view="panel" title="Panel">Panel</button></div>
+              <div class="chips" id="vm-view"><button type="button" data-view="list" class="on" title="List"><svg aria-hidden="true"><use href="#i-list"/></svg> List</button><button type="button" data-view="panel" title="Panel"><svg aria-hidden="true"><use href="#i-compute"/></svg> Panel</button></div>
               <select id="vm-filter" style="width:auto">
                 <option value="">All states</option><option value="running">Running</option><option value="stopped">Stopped</option><option value="alert">Needs attention</option>
               </select>
               <span class="vm-picked" id="vm-picked"></span>
               <span class="spacer"></span>
               <div class="operator-only vm-batch" id="vm-batch">
-                <button type="button" data-batch="start">Power on</button>
-                <button type="button" data-batch="stop">Shut down</button>
+                <button type="button" data-batch="start"><svg aria-hidden="true"><use href="#i-play"/></svg> Power on</button>
+                <button type="button" data-batch="stop"><svg aria-hidden="true"><use href="#i-stop"/></svg> Shut down</button>
                 <details class="more"><summary class="btn">More ▾</summary><div class="dropdown open">
                   <button type="button" data-batch="restart">Restart</button>
                   <button type="button" data-batch="poweroff">Power off</button>
@@ -387,9 +399,9 @@
 
         </div>
         <div class="tabs" id="net-tabs">
-          <button data-tab="net-topology" class="active">TOPOLOGY</button>
-          <button data-tab="net-fw">FIREWALL</button>
-          <button data-tab="net-list">VIRTUAL SWITCHES</button>
+          <button data-tab="net-topology" class="active">Topology</button>
+          <button data-tab="net-fw">Firewall</button>
+          <button data-tab="net-list">Virtual switches</button>
         </div>
         <div class="subpage active" id="tab-net-topology">
           <div class="toolbar nw-view-tools">
@@ -641,7 +653,7 @@
         <g fill="#6dffb3"><circle cx="80" cy="76" r="2.4"/><circle cx="125" cy="76" r="2.4"/></g></svg></div>
       <div class="meta"><span><span id="mg-nodes">Loading nodes…</span></span><b><span id="mg-node-count">— nodes</span></b></div></div>
   </div>
-          <div class="mg-panel"><h3>SELECT VMS FROM SOURCE</h3><div id="source-chips" class="mg-chips" aria-label="Migration sources"></div>
+          <div class="mg-panel"><h3>Select VMs from source</h3><div id="source-chips" class="mg-chips" aria-label="Migration sources"></div>
           <div class="toolbar">
             <select id="browse-source" class="source-list" aria-label="Source" hidden></select><label><input type="checkbox" id="migrate-select-all" aria-label="Select all source VMs"> Select all VMs</label>
             <span class="spacer"></span>
@@ -677,7 +689,7 @@
             <div id="p2v-linux" role="tabpanel" aria-labelledby="p2v-linux-tab" tabindex="0">
               <p class="hint">Run as root · valid for 24 hours · one machine.</p>
               <p class="hint" id="p2v-os-hint"></p><pre class="code" id="p2v-code"></pre>
-              <button type="button" class="small" id="p2v-copy">COPY COMMAND</button><span class="hint" id="p2v-command-meta"></span>
+              <button type="button" class="small" id="p2v-copy">Copy command</button><span class="hint" id="p2v-command-meta"></span>
             </div>
             <div id="p2v-windows" role="tabpanel" aria-labelledby="p2v-windows-tab" hidden>
               <button type="button" class="primary" id="p2v-download">Download agent (.exe)</button>
@@ -693,9 +705,9 @@
           </table></div>
         </div>
           </div>
-        <div class="subpage" id="tab-sources"><h3 class="mg-section-title">SOURCES</h3>
+        <div class="subpage" id="tab-sources"><h3 class="mg-section-title">Sources</h3>
           <div class="mg-os-tabs" role="tablist" aria-label="Source category">
-            <button type="button" role="tab" id="source-connections-tab" data-source-section="connections" aria-controls="source-connections" aria-selected="true">CONNECTIONS</button>
+            <button type="button" role="tab" id="source-connections-tab" data-source-section="connections" aria-controls="source-connections" aria-selected="true">Connections</button>
             <button type="button" role="tab" id="source-physical-tab" data-source-section="physical" aria-controls="source-physical" aria-selected="false">PHYSICAL (AGENT)</button>
           </div>
           <div id="source-connections" role="tabpanel" aria-labelledby="source-connections-tab">
@@ -709,8 +721,8 @@
           </div>
           <div id="sources" aria-label="Source connections"></div>
           <div class="mg-builtins" aria-label="Built-in sources">
-            <div class="mg-panel"><span class="mg-builtin-label">BUILT-IN / UPLOADS</span><p>Import your OVA files and disk images.</p><button type="button" data-source-browse="uploads">Upload files →</button></div>
-            <div class="mg-panel"><span class="mg-builtin-label">BUILT-IN / PHYSICAL</span><p>Bring physical machines into your cluster.</p><button type="button" data-source-tab="p2v">Physical machines →</button></div>
+            <div class="mg-panel"><span class="mg-builtin-label">Built-in / uploads</span><p>Import your OVA files and disk images.</p><button type="button" data-source-browse="uploads">Upload files →</button></div>
+            <div class="mg-panel"><span class="mg-builtin-label">Built-in / physical</span><p>Bring physical machines into your cluster.</p><button type="button" data-source-tab="p2v">Physical machines →</button></div>
           </div>
           </div>
           <div id="source-physical" role="tabpanel" aria-labelledby="source-physical-tab" hidden>
@@ -721,7 +733,7 @@
             <div id="source-physical-machines" aria-live="polite"></div>
           </div>
         </div>
-        <div class="subpage" id="tab-imports"><h3 class="mg-section-title">IMPORT JOBS</h3>
+        <div class="subpage" id="tab-imports"><h3 class="mg-section-title">Import jobs</h3>
           <div class="table-wrap" style="margin-top:8px"><table>
             <thead><tr><th>VM</th><th>Source</th><th>New name</th><th>Node</th><th>Started</th><th>Status</th><th>Details</th></tr></thead>
             <tbody id="imports"></tbody>
@@ -799,7 +811,7 @@
       <div class="sheet">
         <div class="page-head"><h1>Tasks</h1><span class="sub" id="tasks-sum"></span>
           <span class="spacer"></span>
-          <input class="search" id="task-search" placeholder="Search by VM, node, user or action">
+          <label class="task-search-box"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input class="search" id="task-search" aria-label="Search tasks" placeholder="Search by VM, node, user or action"></label>
         </div>
         <div class="tabs" id="tasks-tabs">
           <button data-tab="task-jobs" class="active">Jobs</button>

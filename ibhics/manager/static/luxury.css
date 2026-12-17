@@ -1,0 +1,300 @@
+/* Shared luxury palette. Load last so components inherit the same semantics. */
+:root,:root:not([data-theme="light"]),:root body.command-workspace.spatial-workspace{
+  --bg:#05070f;--panel:#1d2b40;--text:#eef4ff;--muted:#acb9d0;--faint:#acb9d0;--line:#a6bbdf30;--hover:#24344e;
+  --brand:#8fb8e8;--brand-soft:#253650;--accent:#8fb8e8;--cyan:#8fb8e8;--purple:#b3a5dc;--pink:#c9d6e8;
+  --data-cpu:#8fb8e8;--data-mem:#729bc9;--data-disk:#b3a5dc;--warn:#e1c39c;--bad:#f4a1b3;--ok:#98dfc3;
+  --grad:linear-gradient(110deg,#f0e8d8,#cfc3ad);--grad-soft:linear-gradient(110deg,var(--brand-soft),var(--panel));
+  --shadow:0 3px 16px #00000018;--depth-glow:transparent;--depth-shadow:var(--shadow);--page-accent:var(--brand);
+  color-scheme:dark;
+}
+:root[data-theme="light"],:root[data-theme="light"] body.command-workspace.spatial-workspace{
+  --bg:#eef2f8;--panel:#fff;--text:#141b2e;--muted:#4d5e79;--faint:#4d5e79;--line:#6e82a53c;--hover:#e2eaf6;
+  --brand:#466b9a;--brand-soft:#e0eaf7;--accent:#466b9a;--cyan:#466b9a;--purple:#705d9c;--pink:#566c8c;
+  --data-cpu:#466b9a;--data-mem:#385e8c;--data-disk:#705d9c;--warn:#77512c;--bad:#a62c49;--ok:#226c55;
+  --shadow:0 3px 16px #141b2e08;color-scheme:light;
+}
+:root body.command-workspace.spatial-workspace{background:var(--bg);color:var(--text);font-family:system-ui,"Noto Sans Thai",sans-serif}
+:root body.command-workspace.spatial-workspace::before,:root body.command-workspace.spatial-workspace::after{display:none}
+:root .command-workspace.spatial-workspace .sheet{position:relative;background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);isolation:isolate}
+:root .command-workspace.spatial-workspace .sheet::after{display:none}
+:root .command-workspace.spatial-workspace .sheet::before{content:"";position:absolute;inset:0 16px auto;width:auto;height:1px;border:0;border-radius:0;background:linear-gradient(90deg,transparent,#cfc3ad80,transparent);box-shadow:none;pointer-events:none}
+:root .command-workspace.spatial-workspace .sheet>.page-head:first-child{background:linear-gradient(110deg,color-mix(in srgb,var(--panel) 98%,var(--brand)),var(--panel));border-color:var(--line)}
+:root .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.type-card,.node-card,.command-kpi){background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow)}
+:root .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.node-card,.command-kpi)::after{display:none}
+:root .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.node-card)::before{box-shadow:none;background:none}
+:root .command-workspace.spatial-workspace :is(h1,h2,h3,strong,b,.meta,.brand-word){text-shadow:none}
+/* The dark ink has >4.5:1 contrast across the entire champagne gradient. */
+:root[data-theme] .command-workspace.spatial-workspace :is(button,.btn,.button).primary:not(.danger),
+:root[data-theme] .command-workspace.spatial-workspace .chips .on,
+:root[data-theme] .command-workspace.spatial-workspace #vm-view .on,
+:root[data-theme] .command-workspace.spatial-workspace .tpl-intro b{
+  background:var(--grad);color:#141d2c;border-color:transparent;box-shadow:0 3px 10px #00000012;text-shadow:none;
+}
+:root[data-theme] .command-workspace.spatial-workspace :is(button,.btn,.button).primary:not(.danger) :is(svg,span),
+:root[data-theme] .command-workspace.spatial-workspace .chips .on svg{color:#141d2c}
+:root[data-theme] .command-workspace.spatial-workspace .health{background:var(--grad);color:#141d2c}
+:root[data-theme] .command-workspace.spatial-workspace .health :is(h2,.theme-switch,.theme-switch button){color:#141d2c}
+:root[data-theme] .command-workspace.spatial-workspace .health .theme-switch button.on{color:#141d2c;background:#ffffff80}
+:root[data-theme] .command-workspace.spatial-workspace .appbar{box-sizing:border-box;width:auto;max-width:100%;margin-inline:24px;padding-inline:0 8px;gap:18px;background:var(--bg);border-image:none;border-top:0;border-bottom:1px solid var(--line);backdrop-filter:none;-webkit-backdrop-filter:none}
+:root .command-workspace.spatial-workspace .appbar .spacer{min-width:0}
+:root .command-workspace.spatial-workspace #user-menu{flex:none;margin-right:8px}
+:root .command-workspace.spatial-workspace .global-search{min-width:0;flex-shrink:1}
+/* Eyebrows and metrics use the UI font; addresses, commands and code retain mono. */
+:root .command-workspace.spatial-workspace :is(.command-eyebrow,.command-caption,.context-tag,.context-tag small,.context-tag b,.command-kpi>span,.spatial-inspector-label,.spatial-fabric-caption,.activity-heading>span,.block-title,.vg-head span,.meta small,.brand-holo small){font-family:system-ui;font-size:11px;letter-spacing:.6px;color:var(--muted)}
+:root .command-workspace.spatial-workspace :is(.command-kpi strong,.command-kpi em,.stat strong,.stat b,.metric-value,.activity-legend b,.activity-footer b,.u-cell>span,.vm-picked){font-family:system-ui;font-variant-numeric:tabular-nums;text-shadow:none}
+:root[data-theme] .spatial-workspace .activity-cpu{--activity-color:var(--data-cpu)}
+:root[data-theme] .spatial-workspace .activity-memory{--activity-color:var(--data-mem)}
+:root[data-theme] .spatial-workspace .nexus-home .command-kpi{--metric-color:var(--data-cpu)}
+:root[data-theme] .spatial-workspace .nexus-home .command-kpi:nth-child(3){--metric-color:var(--data-mem)}
+:root[data-theme] .spatial-workspace .nexus-home .command-kpi:nth-child(4){--metric-color:var(--data-disk)}
+@media(max-width:1100px){:root .spatial-workspace .appbar .meta.wide{display:none}}
+@media(max-width:700px){:root[data-theme] .command-workspace.spatial-workspace .appbar{margin-inline:12px;gap:10px}:root .spatial-workspace .appbar .workspace-context{display:none}:root .spatial-workspace #user-menu{margin-right:0}}
+
+/* Shared typography and accessible labels across page components. */
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet::after{display:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(.card,.stat,.stat-card,.metric-card,.node-card)::after{display:none;animation:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(.card,.stat,.stat-card,.metric-card,.node-card)::before{background:none;box-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(h1,h2,h3,b,strong){text-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(.stat>span,.stat>em,.card>h3,.metric-label){font-family:system-ui;font-size:11px;letter-spacing:.6px;color:var(--muted)}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(.stat>b,.stat strong,.metric-value){font-family:system-ui;font-variant-numeric:tabular-nums;color:var(--text)}
+:root[data-theme] .spatial-workspace :is(#page-home,#page-node,#page-storage,#page-cluster,#page-backup,#page-network,#page-system,#page-migrate) :is(.st-eyebrow,.cl-eyebrow,.bp-eyebrow,.mirror-eyebrow,.mg-eyebrow,.vs-eyebrow){font:11px system-ui;letter-spacing:.6px;color:var(--muted);text-shadow:none}
+:root[data-theme] .spatial-workspace #page-node .nd-ring{--resource-color:var(--data-cpu);background:radial-gradient(closest-side,var(--panel) 76%,transparent 78%),conic-gradient(var(--resource-color) calc(var(--p)*1%),var(--line) 0);filter:none}
+:root[data-theme] .spatial-workspace #page-node #node-stats .stat:nth-child(2) .nd-ring{--resource-color:var(--data-mem)}
+:root[data-theme] .spatial-workspace #page-node .nd-ring b{font-family:system-ui;font-variant-numeric:tabular-nums;color:var(--text)}
+:root[data-theme] .spatial-workspace #page-home .allocation-meter:nth-child(1){--metric-color:var(--data-cpu)}
+:root[data-theme] .spatial-workspace #page-home .allocation-meter:nth-child(2){--metric-color:var(--data-mem)}
+:root[data-theme] .spatial-workspace #page-home .allocation-meter:nth-child(3){--metric-color:var(--data-disk)}
+:root .spatial-workspace #whoami{display:inline-block;max-width:160px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap}
+:root .spatial-workspace .appbar .meta.wide{max-width:160px;overflow-wrap:anywhere}
+@media(max-width:700px){:root[data-theme] .command-workspace.spatial-workspace .appbar{height:auto;min-height:76px;flex-wrap:wrap;padding-block:10px}:root .spatial-workspace .appbar>.brand-holo{min-width:132px}:root .spatial-workspace #whoami{max-width:120px}}
+
+/* Round 2: shared typography, control states and quiet surfaces. */
+:root[data-theme] .command-workspace.spatial-workspace .sheet{border-radius:16px;min-width:0}
+:root[data-theme] .command-workspace.spatial-workspace .sheet>.page-head:first-child{border-radius:15px 15px 0 0}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-storage,#page-network,#page-migrate,#page-fabric,#page-backup) :is(h1,h2,h3,button,.btn,.button,.badge,.storage-heading,.fx-title,.fx-gauge,.fx-kpi,.fx-gauge span,.nw-tool-title,.mg-source-state,.mg-builtin-label){font-family:system-ui,sans-serif;text-transform:none;letter-spacing:normal;text-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-storage,#page-network,#page-migrate,#page-fabric,#page-backup) h1{font-size:25px;font-weight:600;line-height:1.25}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-storage,#page-network,#page-migrate,#page-fabric,#page-backup) :is(button,.btn,.button,.badge){font-size:12px}
+:root[data-theme] .command-workspace.spatial-workspace th{font:600 12px/1.5 system-ui,sans-serif;text-transform:none;letter-spacing:normal}
+:root[data-theme] .command-workspace.spatial-workspace :is(#page-storage,#page-migrate) :is(button,.btn,.button,.mg-panel,.mg-stage,.mg-vm,.vs-replica,.storage-panels tr){clip-path:none;border-radius:10px}
+/* Migration's component-local palette must inherit the shared theme tokens. */
+:root[data-theme] .command-workspace.spatial-workspace #page-migrate,
+:root[data-theme] dialog.mg-dialog{--mg-text:var(--text);--mg-dim:var(--muted);--mg-cyan:var(--accent);--text:inherit;--muted:inherit;--line:inherit;--hover:inherit;--panel:inherit;--brand:inherit;--ok:inherit;--bad:inherit;--warn:inherit;color-scheme:inherit}
+:root[data-theme] dialog.mg-dialog :is(button,.btn,.button){clip-path:none;border-radius:10px;font:600 12px/1.5 system-ui;text-transform:none;letter-spacing:normal}
+:root[data-theme] .command-workspace.spatial-workspace :is(.tabs,.chips,[role="tablist"],.mg-os-tabs,#vm-view) :is(button.active,button.on,button[aria-selected="true"]){background:var(--brand-soft);color:var(--brand);border:1px solid color-mix(in srgb,var(--brand) 35%,transparent);box-shadow:none;text-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace :is(.tabs,[role="tablist"],.mg-os-tabs) button{font:500 12px/1.5 system-ui;text-transform:none;letter-spacing:normal}
+:root[data-theme] .command-workspace.spatial-workspace #page-alerts .alert-severity.critical{color:var(--bad)}
+:root[data-theme] .command-workspace.spatial-workspace #page-alerts .alert-severity.warning{color:var(--warn)}
+:root[data-theme] .command-workspace.spatial-workspace #page-alerts .alert-severity.info{color:var(--accent)}
+:root[data-theme="light"] .command-workspace.spatial-workspace :is(.toolbar,.tabs,.page-head,th,.vs-cache-panel){background:var(--panel)}
+:root[data-theme="light"] .command-workspace.spatial-workspace button:disabled{background:var(--hover);color:var(--muted)}
+:root[data-theme="light"] .command-workspace.spatial-workspace #page-terminal #term-input{background:transparent;color:#eef4ff;border:0;box-shadow:none;min-width:0}
+:root[data-theme="light"] .command-workspace.spatial-workspace #page-terminal #term-input::placeholder{color:#acb9d0}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-actions .fx-btn{background:#24344e;color:#c8d8e8;border:1px solid #41516a;border-radius:8px;clip-path:none;box-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-actions .fx-btn:hover{background:#a6bbdf30}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-gauge:nth-child(1){--c:var(--data-cpu)!important}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-gauge:nth-child(2){--c:var(--data-mem)!important}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-gauge:nth-child(3){--c:var(--data-disk)!important}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-bar u i{background:var(--data-cpu);box-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace #page-fabric .fx-bar u i.m{background:var(--data-mem)}
+:root[data-theme] .command-workspace.spatial-workspace input[type="checkbox"]{accent-color:var(--brand)}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace :is(.vm-pick,#vm-pick-all){appearance:none;display:inline-grid;place-content:center;width:16px;height:16px;flex:none;padding:0;border:1.5px solid var(--faint);border-radius:4px;background:transparent;box-shadow:none;vertical-align:middle;cursor:pointer}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace :is(.vm-pick,#vm-pick-all):is(:checked,:indeterminate){background:var(--brand);border-color:var(--brand)}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace :is(.vm-pick,#vm-pick-all):checked::after{content:"";width:7px;height:4px;border:solid #141d2c;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace #vm-pick-all:indeterminate::after{content:"";width:8px;height:2px;background:#141d2c}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace :is(.vm-pick,#vm-pick-all):focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+:root[data-theme] .command-workspace.spatial-workspace .ct-tpl{min-width:0;max-width:100%}
+:root[data-theme] .command-workspace.spatial-workspace .ct-tpl>b{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace #page-backup :is(.bp-command,.bp-holo,.bp-ring,.bp-orb,.bp-features span,.bp-history-dot,.bp-bar i){box-shadow:none;filter:none}
+:root:not([data-theme="light"]) .command-workspace.spatial-workspace #page-backup :is(.bp-ico,.bp-holo .bp-ring){filter:none}
+:root[data-theme="light"] .command-workspace.spatial-workspace #page-migrate .mg-source-card.ok{--source-status:var(--ok)}
+:root[data-theme="light"] .command-workspace.spatial-workspace #page-migrate :is(.mg-source-state,.mg-chip.ok small){color:var(--ok);text-shadow:none}
+:root[data-theme] .command-workspace.spatial-workspace .task-search-box{position:relative;display:block;width:340px;max-width:100%;min-width:0;margin:0}
+:root[data-theme] .command-workspace.spatial-workspace .task-search-box svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:1.6;pointer-events:none}
+:root[data-theme] .command-workspace.spatial-workspace #task-search{box-sizing:border-box;width:100%;min-width:0;padding-left:36px}
+@media(max-width:1100px){
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .spatial-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .spatial-kpi:nth-child(2){border-right:0}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .spatial-kpi:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute :is(.vmp-bar,.vm-search-box){min-width:0;max-width:100%;box-sizing:border-box}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .vm-cards{grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .vm-metrics{flex-wrap:wrap}
+}
+@media(max-width:700px){
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute :is(.vm-search-box,.vmp-bar>select){width:100%}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute :is(.vmp,.vmp-main,.sheet,.table-wrap){min-width:0}
+  :root[data-theme] .command-workspace.spatial-workspace #page-compute .page-head{flex-wrap:wrap}
+}
+
+/* Clip only horizontal paint; retain the document scroll and sticky ancestors. */
+:root{overflow-x:clip}
+
+/* Liquid Crystal / Holo Vault. One shared material, without per-card blur. */
+:root,:root body.command-workspace.spatial-workspace{
+ --glass:linear-gradient(125deg,#34445ce8,#1d2b40ec 42%,#142039f5 76%,#2a2c47ed);
+ --glass-thin:linear-gradient(135deg,#8fb8e810,#9a93c908);--edge:#8da8ce5c;
+ --glass-shadow:inset 1px 1px 1px #edf6ff66,inset -2px -2px 2px #9a93c938,3px 5px 0 #8fa9cf3d,5px 7px 0 #53658766,0 10px 10px #0002,4px 24px 28px #01040c88;
+ --control-shadow:inset 0 1px #edf6ff30,inset -1px -2px #9a93c920,0 3px 7px #0002;
+ --nav-surface:#111b2d;--nav-text:var(--text);--nav-muted:var(--muted);--nav-gold:var(--accent);--nav-hover:#253650;--nav-active:#253650;
+}
+:root[data-theme="light"],:root[data-theme="light"] body.command-workspace.spatial-workspace{
+ --glass:linear-gradient(125deg,#fffffffa,#edf4fdf5 42%,#dfe9f7f7 78%,#e8e7f5fa);
+ --glass-thin:linear-gradient(130deg,#ffffffaa,#c6d5eb35);--edge:#7188b08c;
+ --glass-shadow:inset 1px 1px 1px #fff,inset -2px -2px 2px #9a93c933,3px 5px 0 #afc0dc88,5px 7px 0 #8397b477,4px 20px 25px #35496938;
+ --control-shadow:inset 0 1px #fff,inset -1px -2px #9a93c920,0 3px 7px #35496918;
+ --nav-surface:#edf3fc;--nav-hover:#dce6f4;--nav-active:#dce6f4;
+}
+:root[data-theme] body.command-workspace.spatial-workspace{
+ background:radial-gradient(ellipse at 60% 14%,#8fb8e81c,transparent 43%),radial-gradient(ellipse at 90% 5%,#9a93c91a,transparent 45%),linear-gradient(125deg,#05070f,#0d1226 65%,#080c17);
+ isolation:isolate;
+}
+:root[data-theme="light"] body.command-workspace.spatial-workspace{background:radial-gradient(ellipse at 62% 15%,#fff,transparent 48%),radial-gradient(ellipse at 90% 50%,#9a93c921,transparent 55%),linear-gradient(125deg,#eef2f8,#d9e1ee)}
+:root[data-theme] body.command-workspace.spatial-workspace::before{
+ display:block;content:"";position:fixed;inset:auto 0 0;height:min(55vh,360px);width:auto;z-index:-1;pointer-events:none;
+ background:repeating-linear-gradient(90deg,transparent 0 110px,#8fa9cf12 111px 112px),repeating-linear-gradient(0deg,transparent 0 90px,#8fa9cf12 91px 92px);
+ transform:perspective(600px) rotateX(65deg);transform-origin:center bottom;mask-image:linear-gradient(transparent,#000 35%,transparent);
+}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet{background:var(--glass-thin);border-color:var(--line);box-shadow:inset 1px 1px #b5caf317,0 15px 45px #0000000a}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet::before{background:linear-gradient(90deg,transparent,#dbeaff55,transparent)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet>.page-head:first-child{background:var(--glass-thin)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(.card,.stat,.stat-card,.metric-card,.node-card,.type-card,.command-kpi,.st-panel,.mg-panel,.vs-cache-panel){background:var(--glass);border:1px solid var(--edge);box-shadow:var(--glass-shadow);backdrop-filter:none;-webkit-backdrop-filter:none}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(button,.btn,.button,select,input:not([type="checkbox"]):not([type="range"]),textarea,.tabs,.chips,.badge){background:var(--glass-thin);border-color:var(--edge);box-shadow:var(--control-shadow)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(button,.btn,.button).primary:not(.danger){background:linear-gradient(120deg,#f0e8d8,#cfc3ad);border:1px solid #fff5dc88;color:#2f2b26;box-shadow:inset 0 1px #fff9,0 5px 16px #c3b9a21c}
+:root[data-theme] .command-workspace.spatial-workspace .primary:not(.danger) :is(svg,span){color:#2f2b26}
+:root[data-theme] .command-workspace.spatial-workspace :is(.tabs,.chips,[role="tablist"],#vm-view) :is(button.active,button.on,button[aria-selected="true"]){background:var(--glass);color:var(--text);border-color:var(--edge);box-shadow:var(--control-shadow)}
+:root[data-theme] :is(dialog,.dropdown,.notification-panel,.user-dropdown){background:var(--glass);color:var(--text);border:1px solid var(--edge);box-shadow:var(--glass-shadow)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) :is(th,.toolbar){background:var(--glass-thin)}
+:root[data-theme] .command-workspace.spatial-workspace :is(.bar,.meter,.progress){border:1px solid var(--edge);border-radius:8px;background:linear-gradient(#10192a50,#b8cbea30 48%,#10192a26);box-shadow:inset 0 2px 3px #0004,0 1px #b2c6ee1c}
+:root[data-theme] .command-workspace.spatial-workspace :is(.bar,.meter,.progress)>i{border-radius:inherit;background:linear-gradient(#e4f2ff,var(--resource-color,var(--data-cpu)) 47%,#507bad 65%,#c0d9f3);box-shadow:inset 0 1px #ffffff80}
+:root[data-theme] .main-sidebar{background:linear-gradient(115deg,#1b2437ec,#0a101df5);border-color:var(--line);box-shadow:10px 0 40px #00000012}
+:root[data-theme="light"] .main-sidebar{background:linear-gradient(115deg,#f6f9fff5,#e2eaf5ee)}
+:root[data-theme] .main-sidebar::after{background:linear-gradient(180deg,transparent,var(--edge),transparent)}
+:root[data-theme] #menu .nav-link{color:var(--muted)}
+:root[data-theme] #menu .nav-link.active{color:var(--text);background:linear-gradient(120deg,#afcceb24,#819ab20a);box-shadow:inset 0 1px #c3dcff33,inset 3px 0 var(--accent),0 8px 16px #00000010}
+:root[data-theme] #menu .nav-link.active svg{color:var(--text)}
+:root[data-theme] #navigation-collapse{background:linear-gradient(145deg,#dceaff,#8fa9cf);border-color:#dbeaff99;color:#141b2e;box-shadow:0 3px 12px #0004}
+/* The sidebar owns the button's stacking context, above the sticky topbar. */
+@media(min-width:701px){:root[data-theme] .main-sidebar{z-index:31}}
+:root[data-theme] #navigation-collapse::after{border-color:var(--accent);animation:none;opacity:.4}
+:root[data-theme] #navigation-collapse svg{animation:none}
+:root[data-theme] .command-workspace.spatial-workspace .appbar{background:var(--glass-thin);box-shadow:inset 0 1px #dbeaff15;border-color:var(--line)}
+.notification-menu>summary{list-style:none;display:flex;align-items:center;gap:8px}.notification-menu>summary::-webkit-details-marker{display:none}.notification-menu>summary::marker{content:""}.notification-menu>summary::after{display:none}.notification-menu>summary>svg{width:18px;height:18px;fill:none;stroke:currentColor}
+:root[data-theme] :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+/* Detail pass: consistent ice selection and uninterrupted glass surfaces. */
+:root,:root body.command-workspace.spatial-workspace{
+ --ice-selected:linear-gradient(125deg,#587ba7,#344b70 58%,#514d78);
+ --ice-edge:#bedbff;--ice-ink:#f5f9ff;
+}
+:root[data-theme="light"],:root[data-theme="light"] body.command-workspace.spatial-workspace{
+ --ice-selected:linear-gradient(125deg,#d5eaff,#bed3f0 58%,#d4cfee);
+ --ice-edge:#6d8fbc;--ice-ink:#172b49;
+}
+/* Match state on the control itself, including segments outside a tablist. */
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) :is(button,.btn,[role="tab"],.vg-row,.nexus-link):is(.active,.on,.is-selected,[aria-selected="true"],[aria-pressed="true"]),
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) :is(.tabs,.chips,[role="tablist"],#vm-view,#storage-tabs,#vs-tabs,#migrate-tabs,.mg-os-tabs,.nw-tool-group,.mg-view-switch,.bp-views,.home-scene-selector) :is(button,.btn,[role="tab"],.nexus-link):is(.active,.on,.is-selected,[aria-selected="true"],[aria-pressed="true"]){
+ background:var(--ice-selected);border:1px solid var(--ice-edge);color:var(--ice-ink);
+ box-shadow:inset 0 1px #eef7ff80,inset 0 -2px #8fb8e855,0 2px 8px #172c4926;text-shadow:none;
+}
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) :is(button,.btn,[role="tab"],.nexus-link):is(.active,.on,.is-selected,[aria-selected="true"],[aria-pressed="true"]) :is(svg,span,b,small){color:inherit}
+:root[data-theme] body.command-workspace.spatial-workspace .appbar{
+ width:auto;max-width:none;margin-inline:0;padding-inline:30px;border-radius:0;border-inline:0;
+}
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) .sheet :is(.page-head,.tabs){
+ background:transparent;box-shadow:none;border:0;border-bottom:1px solid var(--line);border-radius:0;
+}
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) .sheet>.page-head:first-child{background:transparent}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute :is(.vgroups,.vmp-bar,#vm-view){background:var(--glass-thin);border-radius:14px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vgroups{box-sizing:border-box;min-width:0;width:100%;padding:12px 8px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vg-row{box-sizing:border-box;width:100%;min-width:0}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vg-n{box-sizing:border-box;min-width:24px;padding-inline:5px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vg-bin{white-space:nowrap;margin-inline:3px;padding-inline:5px;gap:6px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vg-bin svg{flex:none}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute #vm-panel .vm-card.vx-card{background:var(--glass)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute #vm-view button svg{color:inherit;fill:none;stroke:currentColor}
+/* A static pool of refracted light follows the vessel's existing resource color. */
+:root:not([data-theme="light"]) body.command-workspace.spatial-workspace #page-compute .vx-rings::after{
+ content:"";position:absolute;left:calc(var(--orb)*.14);right:calc(var(--orb)*.06);top:calc(var(--orb) + 1px);height:3px;border-radius:50%;z-index:0;
+ transform:rotate(-2deg);border:1px solid color-mix(in srgb,var(--fluid-top) 45%,transparent);
+ background:radial-gradient(ellipse,var(--fluid-mid),transparent 72%);
+ box-shadow:inset 0 -1px 2px var(--fluid-top),0 1px 2px color-mix(in srgb,var(--fluid-top) 45%,transparent);opacity:.22;
+}
+:root:not([data-theme="light"]) body.command-workspace.spatial-workspace #page-compute .vx-rings.unknown::after{opacity:.2}
+:root[data-theme] body.command-workspace.spatial-workspace #page-cluster :is(.cl-hero,.cl-overview>div,.cl-node),
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup :is(.bp-overview>.bp-holo,.bp-card,.bp-lane,.bp-detail),
+:root[data-theme] body.command-workspace.spatial-workspace #page-migrate :is(.mg-stage,.mg-vm,.mg-source-card),
+:root[data-theme] body.command-workspace.spatial-workspace #page-network .nw-panel,
+:root[data-theme] body.command-workspace.spatial-workspace #page-home .hs-cluster{
+ background:var(--glass);border:1px solid var(--edge);border-radius:16px;box-shadow:var(--glass-shadow);clip-path:none;
+}
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup .bp-holo::before,
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup .bp-holo::after,
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup .bp-corner,
+:root[data-theme] body.command-workspace.spatial-workspace #page-migrate .mg-panel::before{display:none;animation:none}
+:root:not([data-theme="light"]) body.command-workspace.spatial-workspace #page-home .nexus-hero{
+ background:radial-gradient(ellipse at 75% 40%,#7275b724,transparent 52%),radial-gradient(ellipse at 90% 15%,#9587c71a,transparent 58%),linear-gradient(120deg,#0d1226,#1a1f3a);border-color:var(--edge);
+}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-home .nexus-hero h1 span{background:linear-gradient(100deg,#466b9a,#655ea0 75%,#8171ae);background-clip:text;color:transparent}
+:root[data-theme] body.command-workspace.spatial-workspace :is(#page-network,#page-storage,#page-migrate){font-family:system-ui,"Noto Sans Thai",sans-serif}
+:root[data-theme] body.command-workspace.spatial-workspace .page:is(#page-home,#page-compute,#page-vm,#page-storage,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-system,#page-tasks,#page-activity,#page-alerts,#page-containers,#page-templates,#page-recycle,#page-terminal) :is(.tabs,#storage-tabs,#migrate-tabs,.mg-os-tabs) button,
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup .bp-holo>small,
+:root[data-theme] body.command-workspace.spatial-workspace #page-migrate :is(.mg-command,.mg-stage .meta,.mg-panel label,.mg-panel .hint,.mg-panel small,.mg-empty,.mg-source-state,.mg-builtin-label,.mg-vm-table th),
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage :is(.storage-heading,.vs-command,.vs-command button,.vs-command select,.vs-command .badge){font-family:system-ui,"Noto Sans Thai",sans-serif;letter-spacing:normal;text-transform:none}
+:root[data-theme] body.command-workspace.spatial-workspace :is(.sub,.hint,.nexus-link b,.activity-y-axis,.activity-times),
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage .vs-scene text,
+:root[data-theme] body.command-workspace.spatial-workspace #page-migrate :is(label,input,select,textarea,.badge){font-family:system-ui,"Noto Sans Thai",sans-serif}
+:root[data-theme] body.command-workspace.spatial-workspace #page-cluster .cl-id{background:var(--glass-thin);border:1px solid var(--edge);box-shadow:inset 0 1px #dbeaff26}
+:root[data-theme] body.command-workspace.spatial-workspace #page-cluster .cl-id small{font-family:system-ui;letter-spacing:.6px;color:var(--accent)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-cluster .cl-id code{color:var(--text);text-shadow:none}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-migrate .mg-view-switch{clip-path:none;background:var(--glass-thin);border:1px solid var(--edge);border-radius:9px;box-shadow:var(--control-shadow)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-migrate .mg-view-switch button{background:transparent;color:var(--muted)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage .vs-scene{background:radial-gradient(ellipse at 65% 30%,#343c64,#1b2543 58%,#141c34);border:1px solid var(--edge);border-radius:16px;overflow:hidden}
+/* Final surface details: keep row shading continuous across every table. */
+:root[data-theme="light"] body.command-workspace.spatial-workspace .page table :is(th,td){background-image:none!important}
+/* Cells share row state; the opaque sticky cell matches the composited light row. */
+:root[data-theme] body.command-workspace.spatial-workspace .page table{--table-row-bg:#1d2b40;--table-row-solid:#1d2b40}
+:root[data-theme="light"] body.command-workspace.spatial-workspace .page:is([id],#page-compute) table{background:#eaf1fa;--table-row-bg:rgba(255,255,255,.55);--table-row-solid:#f6f9fd}
+:root[data-theme] body.command-workspace.spatial-workspace .page table tbody tr:hover{--table-row-bg:var(--hover);--table-row-solid:var(--hover)}
+:root[data-theme] body.command-workspace.spatial-workspace .page table tbody tr:is(.picked,.selected,[aria-selected="true"]){--table-row-bg:var(--brand-soft);--table-row-solid:var(--brand-soft)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace .page:is([id],#page-compute) table tbody tr,
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr{background:transparent}
+:root[data-theme="light"] body.command-workspace.spatial-workspace .page:is([id],#page-compute) table tbody tr>td,
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr>td{background:var(--table-row-bg)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-compute #vm-metrics.tabs{background:transparent;box-shadow:none}
+@media(min-width:1025px){
+ :root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr>td:last-child{background:var(--table-row-solid)}
+}
+:root[data-theme] body.command-workspace.spatial-workspace #page-fabric .fx{background:radial-gradient(ellipse at 50% 40%,#272d50,#141a32 55%,#0d1226);font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums;--dim:#acb9d0}
+:root[data-theme] body.command-workspace.spatial-workspace #page-fabric :is(.fx-panel,.fabric-timeline){background:linear-gradient(145deg,#242c4be8,#11182eed)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-fabric :is(.fx *,text){font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums}
+:root[data-theme] body.command-workspace.spatial-workspace #page-fabric .fx .fx-actions .fx-btn{background:linear-gradient(135deg,#35405fe8,#1a2340f5);color:#eef4ff;border-color:#8da8ce80}
+:root[data-theme] body.command-workspace.spatial-workspace #page-fabric .fx .fx-actions .fx-btn:hover{background:linear-gradient(135deg,#455675,#293653)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-alerts .alert-severity.critical{color:var(--bad);border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+:root[data-theme] body.command-workspace.spatial-workspace #subscription-cards .st-panel>.toolbar,
+:root[data-theme] body.command-workspace.spatial-workspace #page-backup #tab-backups>.toolbar{background:transparent;box-shadow:none}
+:root[data-theme] body.command-workspace.spatial-workspace #page-templates .tpl-intro>div{background:var(--glass-thin);border-color:var(--edge)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-templates .tpl-intro b{background:var(--ice-selected);color:var(--ice-ink);border:1px solid var(--ice-edge)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-templates :is(.tpl-icon,.empty-card>svg){color:var(--accent)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-node #node-pci{padding:14px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-node #tab-node-summary>.cards{align-items:start}
+@media(max-width:700px){
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar{padding-inline:12px}
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-holo::before,
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-holo::after,
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-corner{display:none}
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-word{filter:none}
+ :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-word span{background:none;color:var(--text);-webkit-text-fill-color:currentColor}
+}
+
+@media(prefers-reduced-motion:reduce){:root[data-theme] .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.node-card,button){transition:none;animation:none}}
+@media(forced-colors:active){
+ :root[data-theme] body.command-workspace.spatial-workspace{background:Canvas;color:CanvasText}
+ :root[data-theme] body.command-workspace.spatial-workspace::before{display:none}
+ :root[data-theme] body.command-workspace.spatial-workspace :is(.sheet,.card,.stat,.stat-card,.metric-card,.node-card,.command-kpi,.st-panel,button,input,select,textarea,.tabs,.chips,dialog,.dropdown,.main-sidebar,.appbar){background:Canvas;color:CanvasText;border:1px solid CanvasText;box-shadow:none}
+ :root[data-theme] #menu .nav-link.active{outline:1px solid Highlight}
+ :root[data-theme] :is(button,input,select,textarea,summary,a):focus-visible{outline-color:Highlight}
+}
+
+@media(forced-colors:active){
+:root[data-theme] body.command-workspace.spatial-workspace .page :is(.sheet,.card,.stat,.stat-card,.metric-card,.node-card,.command-kpi,.st-panel){background:Canvas!important;color:CanvasText!important;border:1px solid CanvasText!important;box-shadow:none!important}
+}
+
+@media(forced-colors:active){:root[data-theme] body.command-workspace.spatial-workspace :is(button,.btn,.button,input,select,textarea,dialog,.dropdown,.tabs,.chips){background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;box-shadow:none!important}}

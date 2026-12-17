@@ -15,7 +15,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 
-const COL = { cyan: 0x3ef0ff, blue: 0x5fb4ff, green: 0x6dffb3, pink: 0xff8fd8, violet: 0xb49bff, amber: 0xffcb66, red: 0xff6b7a, white: 0xe8fbff };
+const COL = { cyan: 0x97d6f8, blue: 0x8db0dd, green: 0x81f2bd, pink: 0xa49bcc, violet: 0xb3a5dc, amber: 0xd0dbea, red: 0xf47680, white: 0xf1f8ff };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const level = (bytes) => Math.min(1, Math.log10(1 + Math.max(0, bytes || 0)) / 8);
@@ -97,7 +97,7 @@ function rack(color, healthy) {
   return g;
 }
 function vmToken(running) {
-  const g = holo(new THREE.OctahedronGeometry(0.7), running ? COL.green : 0x6c7a92, running ? 0.18 : 0.06);
+  const g = holo(new THREE.OctahedronGeometry(0.7), running ? COL.green : 0x6e7b8a, running ? 0.18 : 0.06);
   g.userData.spinSelf = running ? 1.2 : 0.2;
   return g;
 }
@@ -146,7 +146,7 @@ function screenGlyph(os, color) { // a VM's screen: a window frame and a Windows
   for (let i = 0; i < 3; i++) { const d = glowSprite(color, 0.09); d.position.set(-0.64 + i * 0.1, 0.45, 0.01); g.add(d); }
   if (os === "windows") {
     for (const [x, y] of [[-0.17, 0.04], [0.04, 0.04], [-0.17, -0.17], [0.04, -0.17]]) {
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), new THREE.MeshBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending }));
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), new THREE.MeshBasicMaterial({ color: 0xbad2f1, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending }));
       pane.position.set(x + 0.09, y + 0.09, 0.01); g.add(pane);
     }
   } else if (os === "linux") { // a penguin from two ellipses and a beak
@@ -162,7 +162,7 @@ function screenGlyph(os, color) { // a VM's screen: a window frame and a Windows
   return g;
 }
 function vmCube(os, running) { // a glass cube with the VM's screen and a stack of drives inside
-  const color = running ? 0x8fdcff : 0x6c7a92, g = new THREE.Group();
+  const color = running ? 0xbad2f1 : 0x6e7b8a, g = new THREE.Group();
   g.add(holo(new THREE.BoxGeometry(2, 1.9, 1.6), color, running ? 0.06 : 0.03, running ? 0.95 : 0.4));
   const scr = screenGlyph(os, color); scr.position.set(0, 0.25, 0.81); g.add(scr);
   for (let i = 0; i < 3; i++) { const plate = holo(new THREE.BoxGeometry(1.5, 0.08, 1.1), color, 0.12, 0.6); plate.position.set(0, -0.55 + i * 0.13, 0); g.add(plate); }
@@ -233,7 +233,7 @@ function netGlobe(clients, color = COL.cyan) { // the outside world with clients
     if (Math.sin(a * 3) + Math.cos(y * 5) > 0.3) dots.push(Math.cos(a) * r * R * 1.01, y * R * 1.01, Math.sin(a) * r * R * 1.01);
   }
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3));
-  const world = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xbff6ff, size: 0.09, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const world = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xd6effd, size: 0.09, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
   world.userData.spin = 0.2; g.add(world);
   const n = Math.max(4, Math.min(10, clients));
   for (let i = 0; i < n; i++) {
@@ -279,13 +279,13 @@ class Stage {
     this.materialThemes = new WeakMap();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
-    this.renderer.setClearColor(0x020a14, bloom ? 1 : 0);
+    this.renderer.setClearColor(0x05090e, bloom ? 1 : 0);
     container.appendChild(this.renderer.domElement);
     this.labels = new CSS2DRenderer();
     this.labels.domElement.className = "f3-labels";
     container.appendChild(this.labels.domElement);
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x020a14, 0.01);
+    this.scene.fog = new THREE.FogExp2(0x05090e, 0.01);
     this.camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 500);
     this.camera.position.set(0, distance * 0.62, distance);
     if (controls) {
@@ -353,7 +353,7 @@ class Stage {
           if (original.light !== light) {
             if (light) {
               const hsl = original.color.getHSL({});
-              if (hsl.s < 0.12) material.color.set(0x344b68);
+              if (hsl.s < 0.12) material.color.set(0x3d4756);
               else material.color.setHSL(hsl.h, Math.min(0.76, Math.max(0.48, hsl.s)), 0.29);
               material.blending = THREE.NormalBlending;
             } else {
@@ -415,8 +415,8 @@ function backdrop(scene) { // stars and a floor grid, once per stage
     pts.push(Math.cos(a) * r, y, Math.sin(a) * r);
   }
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-  scene.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x8fdcff, size: 0.35, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })));
-  const grid = new THREE.GridHelper(120, 60, 0x1d6a80, 0x0c3346);
+  scene.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xbad2f1, size: 0.35, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const grid = new THREE.GridHelper(120, 60, 0x456576, 0x242d3a);
   grid.material.transparent = true; grid.material.opacity = 0.35; grid.position.y = -0.05;
   scene.add(grid);
   const outer = circle(30, COL.cyan, 0.25, 256, [1, 0.8]); outer.userData.spin = 0.02; scene.add(outer);
@@ -482,7 +482,7 @@ function inside(container) {
         const cube = vmCube(v.os, v.running); cube.scale.setScalar(0.6);
         const cx = (k - 0.5) * 2.2, cy = 3.6 + k * 0.4; cube.position.set(cx, cy, z); cube.userData.bob = k + i; cube.userData.baseY = cy; center.add(cube);
         const dash = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(cx, cy - 0.6, z), new THREE.Vector3(cx * 0.6, 0.75, z)]),
-          new THREE.LineDashedMaterial({ color: 0x8fdcff, dashSize: 0.16, gapSize: 0.12, transparent: true, opacity: 0.9 }));
+          new THREE.LineDashedMaterial({ color: 0xbad2f1, dashSize: 0.16, gapSize: 0.12, transparent: true, opacity: 0.9 }));
         dash.computeLineDistances(); center.add(dash);
       });
     });
@@ -525,7 +525,7 @@ function inside(container) {
 
     const sg = by("sto"), stores = d.stores.slice(0, 3);
     stores.forEach((s, i) => {
-      const x = (i - (stores.length - 1) / 2) * 3.4, m = nasBox(s.kind === "vstore" ? (s.cap ? COL.violet : 0x6c7a92) : COL.blue);
+      const x = (i - (stores.length - 1) / 2) * 3.4, m = nasBox(s.kind === "vstore" ? (s.cap ? COL.violet : 0x6e7b8a) : COL.blue);
       m.scale.setScalar(stores.length > 2 ? 0.48 : stores.length > 1 ? 0.62 : 0.8); m.position.set(x, 1.2, 0); sg.add(m);
       const info = s.kind === "vstore" && !s.cap ? "<span>not set up yet</span>" : `<span>${esc(s.name)} · ${Math.round(s.used)}% of ${Math.round(s.cap)} GB</span><span>${s.kind === "vstore" ? `replicated on ${s.nodes.length} nodes` : esc(s.nodes.join(", "))}</span>`;
       const l = label(`<b>${esc(s.label)}</b>${info}`, "f3-item f3-violet", () => { location.hash = "storage"; });

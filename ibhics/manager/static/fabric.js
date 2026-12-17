@@ -15,8 +15,8 @@ window.FabricMap = (() => {
   const liveBtn = $id("fabric-live"), playBtn = $id("fabric-play"), backBtn = $id("fx-back");
   const ctx = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const H1 = "#3ef0ff", H2 = "#7fb8ff", PINK = "#ff8fd8", GREEN = "#6dffb3", RED = "#ff6b7a", AMBER = "#ffcb66";
-  const NET_COLORS = [H1, PINK, "#b49bff", GREEN, AMBER, "#ff9f7a"];
+  const H1 = "#97d6f8", H2 = "#98b8de", PINK = "#a49bcc", GREEN = "#81f2bd", RED = "#f47680", AMBER = "#d0dbea";
+  const NET_COLORS = [H1, PINK, "#b3a5dc", GREEN, AMBER, "#ff9f7a"];
   const HOME = { yaw: 0.6, tilt: 0.38, zoom: 1 };
   const view = { ...HOME, spin: true, vyaw: 0 };
   const HISTORY = 300; // 15 minutes of 3-second readings
@@ -161,46 +161,46 @@ window.FabricMap = (() => {
       + kpi("Nodes online", `${nodes.filter((n) => n.healthy).length}<small> / ${nodes.length}</small>`, "M10 12h14v10H10zM13 22v3m8-3v3M10 25h14", H1, "cluster")
       + kpi("Network in", rate(rx), "M17 9v16m-5-5 5 5 5-5", H1, "network")
       + kpi("Network out", rate(tx), "M17 25V9m-5 5 5-5 5 5", PINK, "network")
-      + kpi("Storage I/O", bytesRate(io), "M10 11c0-2 14-2 14 0v12c0 2-14 2-14 0zM10 11c0 2 14 2 14 0M10 17c0 2 14 2 14 0", "#b49bff", "storage");
+      + kpi("Storage I/O", bytesRate(io), "M10 11c0-2 14-2 14 0v12c0 2-14 2-14 0zM10 11c0 2 14 2 14 0M10 17c0 2 14 2 14 0", "#b3a5dc", "storage");
 
     const running = vms.filter((v) => v.running).length, off = vms.length - running;
     const total = Math.max(1, vms.length), r = 42, c = 2 * Math.PI * r, on = (running / total) * c;
     $id("fx-donut").innerHTML = `<a class="fx-donut" href="#compute"><svg viewBox="0 0 110 110" aria-hidden="true">
-        <circle cx="55" cy="55" r="${r}" fill="none" stroke="#3ef0ff1f" stroke-width="12"/>
+        <circle cx="55" cy="55" r="${r}" fill="none" stroke="#97d6f81f" stroke-width="12"/>
         <circle cx="55" cy="55" r="${r}" fill="none" stroke="${GREEN}" stroke-width="12" stroke-dasharray="${on.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 55 55)" style="filter:drop-shadow(0 0 6px ${GREEN})"/>
-        <circle cx="55" cy="55" r="${r}" fill="none" stroke="#5d6f88" stroke-width="12" stroke-dasharray="${((off / total) * c).toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-on).toFixed(1)}" transform="rotate(-90 55 55)"/>
-        <text x="55" y="58" text-anchor="middle" fill="#e8fbff" font-size="20" font-family="ui-monospace,monospace">${vms.length}</text>
-        <text x="55" y="74" text-anchor="middle" fill="#6b8fb4" font-size="8" letter-spacing="1.5" font-family="ui-monospace,monospace">VMS</text></svg>
-      <div class="fx-legend"><div style="--c:${GREEN}"><i></i>Running<b>${running}</b></div><div style="--c:#5d6f88"><i></i>Stopped<b>${off}</b></div>
+        <circle cx="55" cy="55" r="${r}" fill="none" stroke="#616f80" stroke-width="12" stroke-dasharray="${((off / total) * c).toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-on).toFixed(1)}" transform="rotate(-90 55 55)"/>
+        <text x="55" y="58" text-anchor="middle" fill="#f1f8ff" font-size="20" font-family="ui-monospace,monospace">${vms.length}</text>
+        <text x="55" y="74" text-anchor="middle" fill="#7c8da2" font-size="8" letter-spacing="1.5" font-family="ui-monospace,monospace">VMS</text></svg>
+      <div class="fx-legend"><div style="--c:${GREEN}"><i></i>Running<b>${running}</b></div><div style="--c:#616f80"><i></i>Stopped<b>${off}</b></div>
       ${nodes.map((n) => `<div style="--c:${n.healthy ? H2 : RED}"><i></i>${esc(n.name)}<b>${vms.filter((v) => v.node === n).length}</b></div>`).join("")}</div></a>`;
 
     const span = history.slice(-40), sum = (h) => Object.values(h.nets).reduce((s, n) => s + n.rx + n.tx, 0);
     const mx = Math.max(1, ...span.map(sum)), bw = 240 / Math.max(1, span.length);
     $id("fx-trend").onclick = () => { location.hash = "network"; };
-    $id("fx-trend").innerHTML = span.length < 2 ? `<p style="font-size:11px;color:#6b8fb4;margin:0">Collecting readings…</p>` : `<svg viewBox="0 0 260 110" aria-hidden="true">
-      ${[0, 1, 2, 3].map((k) => `<line x1="20" x2="260" y1="${10 + k * 30}" y2="${10 + k * 30}" stroke="#3ef0ff" stroke-opacity=".08"/>`).join("")}
+    $id("fx-trend").innerHTML = span.length < 2 ? `<p style="font-size:11px;color:#7c8da2;margin:0">Collecting readings…</p>` : `<svg viewBox="0 0 260 110" aria-hidden="true">
+      ${[0, 1, 2, 3].map((k) => `<line x1="20" x2="260" y1="${10 + k * 30}" y2="${10 + k * 30}" stroke="#97d6f8" stroke-opacity=".08"/>`).join("")}
       ${span.map((h, i) => { const hh = (sum(h) / mx) * 90, now = cursor >= 0 && history[cursor] === h;
         return `<rect x="${(20 + i * bw + 1).toFixed(1)}" y="${(100 - hh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${hh.toFixed(1)}" fill="${now ? "#ffffff" : H1}" fill-opacity="${now ? 1 : (0.35 + 0.65 * (i / span.length)).toFixed(2)}"/>`; }).join("")}
-      <text x="0" y="14" fill="#6b8fb4" font-size="8" font-family="ui-monospace,monospace">${rate(mx)}</text>
-      <text x="0" y="104" fill="#6b8fb4" font-size="8" font-family="ui-monospace,monospace">0</text></svg>`;
+      <text x="0" y="14" fill="#7c8da2" font-size="8" font-family="ui-monospace,monospace">${rate(mx)}</text>
+      <text x="0" y="104" fill="#7c8da2" font-size="8" font-family="ui-monospace,monospace">0</text></svg>`;
 
     $id("fabric-nodes").innerHTML = `<div class="fx-bars">${nodes.map((n) => {
       const L = live(n), cpu = pct(L.cpu ?? n.cpu), mem = pct(L.mem ?? n.mem);
       return `<a class="fx-bar${n.healthy ? "" : " off"}" href="#node/${encodeURIComponent(n.name)}" style="--c:${H1}"><span>${esc(n.name)}${n.healthy ? "" : " · offline"}</span><b>CPU ${cpu == null ? "—" : cpu.toFixed(0) + "%"} · MEM ${mem == null ? "—" : mem.toFixed(0) + "%"}</b><u><i style="width:${cpu ?? 0}%"></i><i class="m" style="width:${mem ?? 0}%"></i></u></a>`;
-    }).join("") || `<span style="font-size:11px;color:#6b8fb4">No compute nodes</span>`}</div>`;
+    }).join("") || `<span style="font-size:11px;color:#7c8da2">No compute nodes</span>`}</div>`;
     const netMax = Math.max(1, ...scene.nets.map((n) => (snap.nets[n.name]?.rx || 0) + (snap.nets[n.name]?.tx || 0)));
     $id("fx-nets").innerHTML = `<div class="fx-bars">${scene.nets.map((n) => {
       const t = snap.nets[n.name] || { rx: 0, tx: 0 };
       return `<a class="fx-bar" href="#network" style="--c:${n.color}"><span>${esc(n.name)}</span><b>↓${rate(t.rx)} ↑${rate(t.tx)}</b><u><i style="width:${(((t.rx + t.tx) / netMax) * 100).toFixed(1)}%"></i></u></a>`;
     }).join("")}</div>`;
-    $id("fx-pools").innerHTML = `<div class="fx-bars">${scene.pools.slice(0, 5).map((p) => `<a class="fx-bar" href="#storage" style="--c:#b49bff"><span>${esc(p.name)}</span><b>${p.used.toFixed(0)}% · ${Math.round(p.cap)} GB</b><u><i style="width:${pct(p.used) ?? 0}%"></i></u></a>`).join("") || `<span style="font-size:11px;color:#6b8fb4">No storage pools</span>`}</div>`;
+    $id("fx-pools").innerHTML = `<div class="fx-bars">${scene.pools.slice(0, 5).map((p) => `<a class="fx-bar" href="#storage" style="--c:#b3a5dc"><span>${esc(p.name)}</span><b>${p.used.toFixed(0)}% · ${Math.round(p.cap)} GB</b><u><i style="width:${pct(p.used) ?? 0}%"></i></u></a>`).join("") || `<span style="font-size:11px;color:#7c8da2">No storage pools</span>`}</div>`;
 
     const avg = (k) => { const v = nodes.map((n) => pct(live(n)[k] ?? n[k])).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     const cap = scene.pools.reduce((s, p) => s + p.cap, 0), store = cap ? (scene.pools.reduce((s, p) => s + p.alloc, 0) / cap) * 100 : null;
     const gauge = (label, value, color, text, href) => `<a class="fx-gauge" href="#${href}" style="--c:${color}">${ring(value, color)}<b>${text ?? (value == null ? "—" : `${Math.round(value)}<small>%</small>`)}</b><span>${label}</span></a>`;
     const net = rate(rx + tx).split(" ");
     $id("fx-gauges").innerHTML = gauge("Cluster CPU", avg("cpu"), H1, null, "cluster") + gauge("Cluster memory", avg("mem"), PINK, null, "cluster")
-      + gauge("Storage used", store, "#b49bff", null, "storage") + gauge("VMs running", vms.length ? (running / vms.length) * 100 : null, GREEN, null, "compute")
+      + gauge("Storage used", store, "#b3a5dc", null, "storage") + gauge("VMs running", vms.length ? (running / vms.length) * 100 : null, GREEN, null, "compute")
       + gauge("Network load", level(rx + tx) * 100, AMBER, `${net[0]}<small>${net[1]}</small>`, "network");
   }
 
@@ -238,17 +238,17 @@ window.FabricMap = (() => {
   }
   function tag(x, y, lines, color) {
     ctx.globalCompositeOperation = "source-over";
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "600 11px system-ui, sans-serif";
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 20, h = lines.length * 15 + 8;
-    const bx = x + 26, by = y - h - 18;
+    const bx = Math.max(8, x - w - 26), by = y - h - 18;
     ctx.strokeStyle = hexA(color, 0.8); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x + 10, y - 10); ctx.lineTo(bx, by + h); ctx.lineTo(bx + w, by + h); ctx.stroke();
-    ctx.fillStyle = "rgba(4,18,31,.84)"; ctx.fillRect(bx, by, w, h);
+    ctx.fillStyle = "rgba(11,16,23,.84)"; ctx.fillRect(bx, by, w, h);
     ctx.fillStyle = color; ctx.fillRect(bx, by, 3, h);
     ctx.textAlign = "left";
     lines.forEach((l, i) => {
-      ctx.font = `${i ? "" : "600 "}11px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      ctx.fillStyle = i ? hexA(color, 0.95) : "#e8fbff"; ctx.fillText(l, bx + 10, by + 16 + i * 15);
+      ctx.font = `${i ? "" : "600 "}11px system-ui, sans-serif`;
+      ctx.fillStyle = i ? hexA(color, 0.95) : "#f1f8ff"; ctx.fillText(l, bx + 10, by + 16 + i * 15);
     });
     ctx.globalCompositeOperation = "lighter";
   }
@@ -288,7 +288,7 @@ window.FabricMap = (() => {
 
     // The globe: atmosphere, meridians and parallels, the dot texture, a scan band.
     const atm = ctx.createRadialGradient(cx, cy, R * 0.6, cx, cy, R * 1.15);
-    atm.addColorStop(0, "rgba(20,120,160,.10)"); atm.addColorStop(0.85, "rgba(62,240,255,.12)"); atm.addColorStop(1, "rgba(62,240,255,0)");
+    atm.addColorStop(0, "rgba(87,112,143,.10)"); atm.addColorStop(0.85, "rgba(151,214,248,.12)"); atm.addColorStop(1, "rgba(151,214,248,0)");
     ctx.fillStyle = atm; ctx.beginPath(); ctx.arc(cx, cy, R * 1.15, 0, Math.PI * 2); ctx.fill();
     const grid = (pts) => {
       for (let i = 1; i < pts.length; i++) {
@@ -365,15 +365,15 @@ window.FabricMap = (() => {
   function building(x, y, a, t) {
     ctx.globalAlpha = a;
     const tower = (bx, w, h, d) => {
-      ctx.fillStyle = "rgba(62,240,255,.10)"; ctx.strokeStyle = H1; ctx.lineWidth = 1.2;
+      ctx.fillStyle = "rgba(151,214,248,.10)"; ctx.strokeStyle = H1; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx + w, y - d); ctx.lineTo(bx + w, y - d - h); ctx.lineTo(bx, y - h); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(bx, y - h); ctx.lineTo(bx - w * 0.8, y - h - d * 0.6); ctx.lineTo(bx - w * 0.8 + w, y - h - d * 1.6); ctx.lineTo(bx + w, y - d - h); ctx.closePath();
-      ctx.fillStyle = "rgba(62,240,255,.22)"; ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(151,214,248,.22)"; ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx - w * 0.8, y - d * 0.6); ctx.lineTo(bx - w * 0.8, y - h - d * 0.6); ctx.lineTo(bx, y - h); ctx.closePath();
-      ctx.fillStyle = "rgba(62,240,255,.06)"; ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "rgba(151,214,248,.06)"; ctx.fill(); ctx.stroke();
       for (let f = 6; f < h - 2; f += 6) { // lit floors
         const on = still.matches || Math.sin(t / 500 + f + bx) > -0.6;
-        ctx.strokeStyle = hexA(on ? "#b8fbff" : H1, on ? 0.8 : 0.25);
+        ctx.strokeStyle = hexA(on ? "#d4f2ff" : H1, on ? 0.8 : 0.25);
         ctx.beginPath(); ctx.moveTo(bx + 2, y - f - 0.3 * (f / h) * 0); ctx.lineTo(bx + w - 2, y - d - f + 1); ctx.stroke();
       }
     };
@@ -435,7 +435,7 @@ window.FabricMap = (() => {
       ctx.beginPath(); ctx.moveTo(cx + 16 * dx, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + 16 * dy); ctx.stroke();
     }
     ctx.fillStyle = color; ctx.fillRect(x + 12, y + 10, 3, 14);
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace"; ctx.textAlign = "left";
+    ctx.font = "600 11px system-ui, sans-serif"; ctx.textAlign = "left";
     ctx.fillStyle = hexA(color, 0.95); ctx.fillText(title, x + 22, y + 21);
     if (!still.matches) { // a scan line moving through the zone
       const sx = x + ((t / 14 + w * z.phase) % w);
@@ -446,7 +446,7 @@ window.FabricMap = (() => {
   }
   function text(x, y, str, color, size = 11, align = "center", weight = "") {
     ctx.globalCompositeOperation = "source-over";
-    ctx.font = `${weight} ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`; ctx.textAlign = align;
+    ctx.font = `${weight} ${size}px system-ui, sans-serif`; ctx.textAlign = align;
     ctx.fillStyle = color; ctx.fillText(str, x, y);
     ctx.globalCompositeOperation = "lighter";
   }
@@ -494,7 +494,7 @@ window.FabricMap = (() => {
       net: { x: W * 0.01, y: H * 0.05, w: W * 0.22, h: H * 0.9, title: "NETWORK", color: PINK, phase: 0.1 },
       vm: { x: W * 0.26, y: H * 0.05, w: W * 0.73, h: H * 0.25, title: "WORKLOADS · VM GROUPS", color: GREEN, phase: 0.4 },
       cmp: { x: W * 0.26, y: H * 0.35, w: W * 0.73, h: H * 0.29, title: "HCI CLUSTER · COMPUTE", color: H1, phase: 0.7 },
-      sto: { x: W * 0.26, y: H * 0.69, w: W * 0.73, h: H * 0.26, title: "STORAGE", color: "#b49bff", phase: 0.2 },
+      sto: { x: W * 0.26, y: H * 0.69, w: W * 0.73, h: H * 0.26, title: "STORAGE", color: "#b3a5dc", phase: 0.2 },
     };
     for (const z of Object.values(Z)) zone(z, t);
 
@@ -506,7 +506,7 @@ window.FabricMap = (() => {
       if (m.n) {
         const n = m.n, L = snap.nodes[n.name] || {}, color = n.healthy ? H1 : RED;
         server(x, y, sw, sh, color, n.healthy);
-        text(cx, y + sh + 18, n.name, "#e8fbff", 12, "center", "600");
+        text(cx, y + sh + 18, n.name, "#f1f8ff", 12, "center", "600");
         const cpu = pct(L.cpu ?? n.cpu), mem = pct(n.mem);
         text(cx, y + sh + 33, `CPU ${cpu == null ? "—" : cpu.toFixed(0) + "%"} · MEM ${mem == null ? "—" : mem.toFixed(0) + "%"} · ${scene.vms.filter((v) => v.node === n).length} VMs`, hexA(color, 0.9), 10);
         pos[n.name] = { top: [cx, y - 10], left: [x, y + sh / 2], bottom: [cx, y + sh], right: [x + sw + 14, y + sh / 2] };
@@ -534,9 +534,9 @@ window.FabricMap = (() => {
       const cx = Z.vm.x + gslot * (i + 0.5), gw = Math.min(200, gslot * 0.8), gh = 64, x = cx - gw / 2, y = Z.vm.y + Z.vm.h * 0.3;
       ctx.fillStyle = hexA(GREEN, 0.1); ctx.strokeStyle = hexA(GREEN, 0.8); ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.roundRect(x, y, gw, gh, 14); ctx.fill(); ctx.stroke();
-      text(cx, y + 18, g.name, "#e8fbff", 12, "center", "600");
+      text(cx, y + 18, g.name, "#f1f8ff", 12, "center", "600");
       text(cx, y + 32, `${g.vms.filter((v) => v.running).length}/${g.vms.length} running`, hexA(GREEN, 0.9), 10);
-      g.vms.slice(0, 14).forEach((v, k) => glow(x + 16 + k * ((gw - 32) / Math.max(1, Math.min(14, g.vms.length) - 1 || 1)), y + 48, 7, v.running ? GREEN : "#6c7a92"));
+      g.vms.slice(0, 14).forEach((v, k) => glow(x + 16 + k * ((gw - 32) / Math.max(1, Math.min(14, g.vms.length) - 1 || 1)), y + 48, 7, v.running ? GREEN : "#6e7b8a"));
       hits.push({ kind: "group", g, x: cx, y: y + gh / 2, r: gw / 2 });
       for (const node of new Set(g.vms.map((v) => v.node))) {
         const nb = pos[node.name];
@@ -561,7 +561,7 @@ window.FabricMap = (() => {
       const w = Z.net.w * 0.78, h = 34, x = Z.net.x + (Z.net.w - w) / 2, y = Z.net.y + Z.net.h * 0.3 + i * sslot;
       device(x, y, w, h, PINK, "switch");
       const model = (/C\d{3,4}\w*/.exec(s2.desc) || [""])[0];
-      text(x + w / 2, y + 14, s2.key, "#ffe6f6", 11, "center", "600");
+      text(x + w / 2, y + 14, s2.key, "#f3eee3", 11, "center", "600");
       text(x + w / 2, y + h + 14, [model || s2.desc.slice(0, 24), s2.mgmt].filter(Boolean).join(" · "), hexA(PINK, 0.85), 10);
       hits.push({ kind: "switch", s: s2, x: x + w / 2, y: y + h / 2, r: w / 2 });
       wire([x + w / 2, y], [cloud.x + cloud.w / 2, cloud.y + cloud.h], PINK, t, Object.values(snap.nets).reduce((a, n) => a + n.rx + n.tx, 0));
@@ -579,7 +579,7 @@ window.FabricMap = (() => {
       const y = Z.net.y + Z.net.h * 0.78 + i * 18;
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = hexA(scene.nets[i]?.color || PINK, 0.9); ctx.fillRect(Z.net.x + 16, y - 8, 8, 8);
-      text(Z.net.x + 30, y, `${n.name}${n.vlan ? ` · VLAN ${n.vlan}` : " · untagged"}`, "#ffe6f6", 10, "left");
+      text(Z.net.x + 30, y, `${n.name}${n.vlan ? ` · VLAN ${n.vlan}` : " · untagged"}`, "#f3eee3", 10, "left");
     });
     text(Z.net.x + 16, Z.net.y + Z.net.h * 0.78 - 18, "VM NETWORKS", hexA(PINK, 0.8), 9, "left", "600");
 
@@ -587,9 +587,9 @@ window.FabricMap = (() => {
     const stores = storeDevices(), dslot = Z.sto.w / Math.max(1, stores.length);
     stores.forEach((d, i) => {
       const cx = Z.sto.x + dslot * (i + 0.5), w = Math.min(130, dslot * 0.55), h = 50, x = cx - w / 2, y = Z.sto.y + Z.sto.h * 0.35;
-      const color = d.kind === "vstore" ? "#b49bff" : d.kind === "local" ? "#7f95b8" : "#c39bff";
+      const color = d.kind === "vstore" ? "#b3a5dc" : d.kind === "local" ? "#8396ad" : "#d1b579";
       device(x, y, w, h, color, d.kind === "vstore" || d.kind === "local" ? "disks" : "array");
-      text(cx, y + h + 16, STORE_LABEL[d.kind], "#f1e6ff", 11, "center", "600");
+      text(cx, y + h + 16, STORE_LABEL[d.kind], "#f0ebe0", 11, "center", "600");
       const used = d.cap ? (d.alloc / d.cap) * 100 : 0;
       text(cx, y + h + 30, `${d.name} · ${used.toFixed(0)}% of ${Math.round(d.cap)} GB${d.source && d.kind !== "vstore" && d.kind !== "local" ? " · " + d.source.slice(0, 22) : ""}`, hexA(color, 0.9), 10);
       hits.push({ kind: "store", d, x: cx, y: y + h / 2, r: w / 2 });

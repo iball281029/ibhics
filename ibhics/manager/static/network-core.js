@@ -21,10 +21,10 @@
     other: '<path d="m32 15 15 9v17l-15 9-15-9V24Zm-15 9 15 9 15-9M32 33v17"/>'
   };
   function deviceIcon(kind = 'other', options = {}) {
-    const muted = options.stopped, color = muted ? '#8193a5' : ({windows:'#65cfff',linux:'#ffd76e',firewall:'#b49bff'}[kind] || '#3ef0ff');
-    const mark = k => osMarks[k].replaceAll('ACCENT', muted ? '#8193a5' : k === 'windows' ? '#65cfff' : '#ffd76e').replaceAll('PALE', muted ? '#9ba7b2' : '#eafaff').replaceAll('DARK','#092335');
+    const muted = options.stopped, color = muted ? '#87929f' : ({windows:'#a4c4eb',linux:'#ffd76e',firewall:'#cdb174'}[kind] || '#97d6f8');
+    const mark = k => osMarks[k].replaceAll('ACCENT', muted ? '#87929f' : k === 'windows' ? '#a4c4eb' : '#ffd76e').replaceAll('PALE', muted ? '#9fa6af' : '#f1f8fe').replaceAll('DARK','#181f2a');
     const paths = {
-      node: '<rect x="17" y="6" width="30" height="50" rx="3"/><path d="M13 58h38M22 14h14m-14 9h14m-14 9h14m-14 9h14m-14 9h14"/><g fill="'+(muted ? '#8193a5' : '#6dffb3')+'"><circle cx="41" cy="14" r="1.5"/><circle cx="41" cy="23" r="1.5"/><circle cx="41" cy="32" r="1.5"/><circle cx="41" cy="41" r="1.5"/><circle cx="41" cy="50" r="1.5"/></g>',
+      node: '<rect x="17" y="6" width="30" height="50" rx="3"/><path d="M13 58h38M22 14h14m-14 9h14m-14 9h14m-14 9h14m-14 9h14"/><g fill="'+(muted ? '#87929f' : '#81f2bd')+'"><circle cx="41" cy="14" r="1.5"/><circle cx="41" cy="23" r="1.5"/><circle cx="41" cy="32" r="1.5"/><circle cx="41" cy="41" r="1.5"/><circle cx="41" cy="50" r="1.5"/></g>',
       switch: '<path d="m6 23 8-9h36l8 9v24H6Zm0 0h52M11 40h4v-9h-4Zm9 0h4v-9h-4Zm9 0h4v-9h-4Zm9 0h4v-9h-4Zm9 0h4v-9h-4"/>',
       internet: '<circle cx="32" cy="30" r="23"/><ellipse cx="32" cy="30" rx="10" ry="23"/><path d="M9 30h46M13 17q19 10 38 0M13 43q19-10 38 0M32 7v46M24 59h16M32 53v6"/>',
       firewall: '<path d="m32 6 22 8-3 22Q46 51 32 58 18 51 13 36l-3-22Z"/><rect x="22" y="29" width="20" height="16" rx="3"/><path d="M26 29v-6a6 6 0 0 1 12 0v6m-6 6v4"/>',

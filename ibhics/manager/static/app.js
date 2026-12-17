@@ -523,7 +523,7 @@ const loaders = {
     for (const [uuid, st] of Object.entries(state.stats)) {
       const h = (vxHistory[uuid] ||= []);
       if (h.length && now - h.at(-1).at < 2000) h.pop();
-      h.push({ at: now, cpu: st.cpu_pct, net: (st.net_rx_bps || 0) + (st.net_tx_bps || 0) });
+      h.push({ at: now, cpu: st.cpu_pct, net: Number.isFinite(st.net_rx_bps) || Number.isFinite(st.net_tx_bps) ? (st.net_rx_bps || 0) + (st.net_tx_bps || 0) : null });
       if (h.length > 40) h.shift();
     }
   },
@@ -1118,7 +1118,7 @@ function resourceActivity(t) {
     <div class="activity-legend">${series.map(s => `<span class="activity-${s.key}"><i aria-hidden="true"></i>${s.label}<b>${percentText(s.value)}</b><small>${samples.some(p => Number.isFinite(p[s.key])) ? "" : homeHistoryLoading ? "Loading history…" : "No history"}</small></span>`).join("")}<span class="activity-unit">Usage (%)${step > 10000 ? " · average" : ""}</span></div>
     <div class="activity-chart-wrap"><div class="activity-y-axis" aria-hidden="true">${[100,75,50,25,0].map(p => `<span style="top:${100-p}%">${p}%</span>`).join("")}</div>
       <div class="activity-plot"><svg viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="Compute and memory usage from 0 to 100 percent over ${esc(HISTORY_RANGES[homeRange].windowLabel)}. Gaps indicate missing measurements.">
-        <defs>${series.map(s => `<linearGradient id="activity-fill-${s.key}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${s.key === "cpu" ? "#54e8f0" : "#ed99da"}" stop-opacity="${s.key === "cpu" ? ".19" : ".07"}"/><stop offset="1" stop-color="${s.key === "cpu" ? "#54e8f0" : "#ed99da"}" stop-opacity="0"/></linearGradient>`).join("")}</defs>
+        <defs>${series.map(s => `<linearGradient id="activity-fill-${s.key}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${s.key === "cpu" ? "var(--data-cpu)" : "var(--data-mem)"}" stop-opacity="${s.key === "cpu" ? ".19" : ".07"}"/><stop offset="1" stop-color="${s.key === "cpu" ? "var(--data-cpu)" : "var(--data-mem)"}" stop-opacity="0"/></linearGradient>`).join("")}</defs>
         <g class="activity-grid">${[0,25,50,75,100].map(p => `<path d="M0 ${y(p)}H1000"/>`).join("")}${ticks.map(at => `<path d="M${x(at).toFixed(2)} 0V240"/>`).join("")}</g>${paths}
       </svg>${count < 2 ? `<div class="activity-empty">${homeHistoryLoading && !history ? "Loading history…" : homeHistoryError ? "History unavailable" : count ? "First recorded reading" : "No recorded data in this period"}</div>` : ""}
       <div class="activity-times" aria-hidden="true">${ticks.map(at => `<span style="--tick:${(x(at)/10).toFixed(3)}%" data-at="${at}">${esc(timeLabel(at))}</span>`).join("")}</div>
@@ -1320,43 +1320,36 @@ function vmAlerts(vm) {
 }
 
 const rate = (bps) => (bps ? `${size(bps)}/s` : `<span class="muted">0</span>`);
-const usageCell = (used, total, unit = "") => {
+const usageCell = (used, total, unit = "", resource = "cpu") => {
   if (used == null) return `<span class="muted">–</span>`;
   const p = pct(used, total);
-  return `<div class="u-cell"><span>${p}%${unit ? ` <span class="muted">${unit}</span>` : ""}</span>${bar(p)}</div>`;
+  return `<div class="u-cell" style="--resource-color:var(--data-${resource})"><span>${p}%${unit ? ` <span class="muted">${unit}</span>` : ""}</span>${bar(p)}</div>`;
 };
-// VM card visuals: three concentric light rings (CPU outside, memory, disk inside),
-// a stat list beside them, and a wave of the VM's recent CPU and network activity.
+// VM card visuals: one CPU dial, aligned resource meters and recent activity.
 const vxHistory = {};
 const vxLevel = (p) => (p > 90 ? "bad" : p > 75 ? "warn" : "");
 function vxRings(cpu, mem, disk) {
-  const ring = (r, value, cls) => {
-    const c = 2 * Math.PI * r, p = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
-    return `<circle class="vx-ring-track" cx="60" cy="60" r="${r}"/><circle class="vx-ring ${cls} ${vxLevel(p)}" cx="60" cy="60" r="${r}" stroke-dasharray="${((p / 100) * c).toFixed(1)} ${c.toFixed(1)}"/>`;
-  };
-  const ticks = Array.from({ length: 36 }, (_, i) => {
-    const a = (i / 36) * Math.PI * 2, r1 = 57, r2 = i % 3 ? 55 : 52;
-    return `<line x1="${(60 + Math.cos(a) * r1).toFixed(1)}" y1="${(60 + Math.sin(a) * r1).toFixed(1)}" x2="${(60 + Math.cos(a) * r2).toFixed(1)}" y2="${(60 + Math.sin(a) * r2).toFixed(1)}"/>`;
-  }).join("");
-  const big = Number.isFinite(cpu) ? Math.round(cpu) : "–";
-  return `<div class="vx-rings"><svg viewBox="0 0 120 120" aria-hidden="true"><g class="vx-ticks">${ticks}</g><g transform="rotate(-90 60 60)">${ring(46, cpu, "cpu")}${ring(36, mem, "mem")}${ring(26, disk, "disk")}</g></svg>
-    <div class="vx-core"><b>${big}${Number.isFinite(cpu) ? "<small>%</small>" : ""}</b><span>CPU</span></div></div>`;
+  const known = Number.isFinite(cpu), p = known ? Math.max(0, Math.min(100, cpu)) : 0;
+  return `<div class="vx-rings ${vxLevel(p)} ${known ? "" : "unknown"}" style="--level:${p}">
+    <div class="vx-orb-core"><div class="vx-liquid"></div></div>
+    <svg viewBox="0 0 144 144" aria-hidden="true"><use href="#vx-glass-shell"/></svg>
+    <div class="vx-core"><b>${known ? Math.round(cpu) + "<small>%</small>" : "–"}</b><span>CPU</span></div></div>`;
 }
 const vxStat = (label, value, size, cls) => {
   const known = Number.isFinite(value), p = known ? Math.max(0, Math.min(100, value)) : 0;
-  return `<div class="vx-stat ${cls} ${vxLevel(p)}"><i></i><span>${esc(label)}</span><b>${known ? `${Math.round(p)}%` : "–"}</b><em>${esc(size)}</em><div class="vx-meter"><u style="width:${p}%"></u></div></div>`;
+  return `<div class="vx-stat ${cls} ${vxLevel(p)}"><i></i><span>${esc(label)}</span><em>${esc(size)}</em><b>${known ? `${Math.round(p)}%` : "–"}</b><div class="vx-meter"><u style="width:${p}%"></u></div></div>`;
 };
 function vxWave(vm) {
   const h = vxHistory[vm.uuid] || [];
-  if (vm.state !== "running" || h.length < 2) return `<div class="vx-wave empty"><span>${vm.state === "running" ? "Collecting activity…" : "No activity while off"}</span></div>`;
-  const W = 300, H = 46, n = h.length, maxNet = Math.max(1, ...h.map((p) => p.net || 0));
-  const pts = (key, scale) => h.map((p, i) => `${((i / (n - 1)) * W).toFixed(1)},${(H - 3 - Math.min(1, (p[key] || 0) / scale) * (H - 8)).toFixed(1)}`);
-  const cpuPts = pts("cpu", 100), netPts = pts("net", maxNet);
-  return `<div class="vx-wave"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-    <defs><linearGradient id="vxwave-${vm.uuid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#54e8f0" stop-opacity=".45"/><stop offset="1" stop-color="#54e8f0" stop-opacity="0"/></linearGradient></defs>
-    <path class="vx-wave-area" d="M0,${H} L${cpuPts.join(" L")} L${W},${H} Z" fill="url(#vxwave-${vm.uuid})"/>
-    <polyline class="vx-wave-cpu" points="${cpuPts.join(" ")}"/><polyline class="vx-wave-net" points="${netPts.join(" ")}"/></svg>
-    <span class="vx-wave-key"><i class="c"></i>CPU <i class="n"></i>Network · last ${Math.round((h.at(-1).at - h[0].at) / 1000)} s</span></div>`;
+  const series = key => h.filter(p => Number.isFinite(p[key]));
+  const cpu = series("cpu"), net = series("net");
+  if (vm.state !== "running" || Math.max(cpu.length, net.length) < 2) return `<div class="vx-wave empty"><span>${vm.state === "running" ? "Collecting activity…" : "No activity while off"}</span></div>`;
+  const start = h[0].at, duration = Math.max(1, h.at(-1).at - start);
+  const points = (values, scale) => values.map(p => `${((p.at-start)/duration*300).toFixed(1)},${(27-Math.max(0,Math.min(1,p[scale.key]/scale.max))*24).toFixed(1)}`).join(" ");
+  return `<div class="vx-wave"><svg viewBox="0 0 300 30" preserveAspectRatio="none" aria-hidden="true">
+    ${cpu.length > 1 ? `<polyline class="vx-wave-cpu" points="${points(cpu,{key:'cpu',max:100})}"/>` : ""}
+    ${net.length > 1 ? `<polyline class="vx-wave-net" points="${points(net,{key:'net',max:Math.max(1,...net.map(p=>p.net))})}"/>` : ""}</svg>
+    <span class="vx-wave-key">${cpu.length > 1 ? '<i class="c"></i>CPU ' : ''}${net.length > 1 ? '<i class="n"></i>Network ' : ''}· last ${Math.round(duration/1000)} s</span></div>`;
 }
 // OS badge for the VM cards and list: Windows, Linux or unknown look clearly different.
 const VX_OS_ART = { // inline styles: the console's global svg rules must not repaint them
@@ -1384,10 +1377,10 @@ const VM_COLUMNS = {
     ["vCPU", (v) => v.vcpus, (v) => String(v.vcpus)],
     ["CPU usage", (v) => cpuUsed(v) ?? -1, (v) => usageCell(cpuUsed(v), 100)],
     ["Memory", (v) => v.memory_mb, (v) => gbText(v.memory_mb)],
-    ["Memory used", (v) => (memUsed(v) ?? -1) / v.memory_mb, (v) => usageCell(memUsed(v), v.memory_mb, memUsed(v) != null ? gbText(memUsed(v)) : "")],
+    ["Memory used", (v) => (memUsed(v) ?? -1) / v.memory_mb, (v) => usageCell(memUsed(v), v.memory_mb, memUsed(v) != null ? gbText(memUsed(v)) : "", "mem")],
     ["Storage", diskTotal, (v) => `${num(diskTotal(v))} GB`],
     ["Storage used", (v) => { const u = diskUsage(v, state.guests[v.uuid]); return u.used == null ? -1 : u.used / u.total; },
-      (v) => { const u = diskUsage(v, state.guests[v.uuid]); return usageCell(u.used, u.total, u.used != null ? `${num(u.used)} GB` : ""); }],
+      (v) => { const u = diskUsage(v, state.guests[v.uuid]); return usageCell(u.used, u.total, u.used != null ? `${num(u.used)} GB` : "", "disk"); }],
   ],
   basics: [
     ["Operating system", (v) => osName(v, state.guests[v.uuid]), (v) => { const os = osName(v, state.guests[v.uuid]); return os ? esc(os) : `<span class="muted">Not set</span>`; }],
@@ -1471,6 +1464,33 @@ function renderVMAlert() {
     : `<svg><use href="#i-alert"/></svg><span><b>${bad.length}</b> virtual machine${bad.length === 1 ? " needs" : "s need"} attention: ${esc([...new Set(bad.flatMap(vmAlerts).map((a) => a.replace(/ \d+%.*/, "")))].join(", "))}</span><a href="#" data-alert="view">View</a>`;
 }
 
+function vxPatch(target, html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const key = (n) => n.nodeType === 1 ? (n.dataset.uuid && n.matches(".vx-card,.vx-row") ? n.dataset.uuid : n.tagName + ":" + (n.id || n.className)) : n.nodeType;
+  const patch = (old, fresh) => {
+    if (old.nodeType !== fresh.nodeType || old.nodeName !== fresh.nodeName) { old.replaceWith(fresh); return; }
+    if (old.nodeType === 3) { if (old.data !== fresh.data) old.data = fresh.data; return; }
+    if (old.nodeType !== 1) return;
+    for (const attr of [...old.attributes]) if (!fresh.hasAttribute(attr.name) && !(attr.name === "open" && old.tagName === "DETAILS")) old.removeAttribute(attr.name);
+    for (const attr of fresh.attributes) if (old.getAttribute(attr.name) !== attr.value) old.setAttribute(attr.name, attr.value);
+    if (old.matches('input[type="checkbox"]')) old.checked = fresh.checked;
+    let cursor = old.firstChild;
+    for (const child of [...fresh.childNodes]) {
+      if (!cursor) { old.append(child); continue; }
+      if (key(cursor) !== key(child)) {
+        const match = [...old.childNodes].find(n => key(n) === key(child));
+        if (match) old.insertBefore(match, cursor); else old.insertBefore(child.cloneNode(true), cursor);
+        cursor = cursor.previousSibling;
+      }
+      const next = cursor.nextSibling;
+      patch(cursor, child); cursor = next;
+    }
+    while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
+  };
+  const wrapper = target.cloneNode(false); wrapper.append(template.content); patch(target, wrapper);
+}
+
 function renderVMs() {
   for (const id of [...vmp.picked]) if (!state.vms.some((v) => v.uuid === id)) vmp.picked.delete(id);
   if (vmp.group !== "all" && vmp.group !== "none" && !groupById(vmp.group)) vmp.group = "all";
@@ -1493,49 +1513,52 @@ function renderVMs() {
   const cols = VM_COLUMNS[vmp.metric];
 
   if (vmp.view === "panel") {
-    $("#vm-panel").innerHTML = (where ? `<p class="hint vm-where">${esc(where)}</p>` : "") + (vms.length ? `<div class="vm-cards">${vms.map((vm) => {
+    vxPatch($("#vm-panel"), (where ? `<p class="hint vm-where">${esc(where)}</p>` : "") + (vms.length ? `<div class="vm-cards">${vms.map((vm) => {
       const g = state.guests[vm.uuid], u = diskUsage(vm, g), alerts = vmAlerts(vm);
       const cpu = cpuUsed(vm), memPct = memUsed(vm) == null ? null : pct(memUsed(vm), vm.memory_mb);
       const diskPct = u.used == null ? null : pct(u.used, u.total), st = state.stats[vm.uuid] || {};
-      const io = vm.state === "running" ? `<span title="Network received / sent">↓ ${rate(st.net_rx_bps)} · ↑ ${rate(st.net_tx_bps)}</span><span title="Disk read / write">R ${rate(st.disk_read_bps)} · W ${rate(st.disk_write_bps)}</span>` : `<span class="muted">Not running</span>`;
+      const io = vm.state === "running" ? `<span title="Network received / sent">↓ <b>${rate(st.net_rx_bps)}</b> ↑ <b>${rate(st.net_tx_bps)}</b></span><span title="Disk read / write">R <b>${rate(st.disk_read_bps)}</b> W <b>${rate(st.disk_write_bps)}</b></span>` : `<span class="muted">Not running</span>`;
       return `<div class="vm-card vx-card ${esc(vm.state)}${vmp.picked.has(vm.uuid) ? " picked" : ""}${alerts.length ? " alerting" : ""}" data-uuid="${vm.uuid}" ${op ? 'draggable="true"' : ""}>
         <div class="vx-head">${op ? `<input type="checkbox" class="vm-pick" data-uuid="${vm.uuid}" aria-label="Select ${esc(vm.name)}" ${vmp.picked.has(vm.uuid) ? "checked" : ""}>` : ""}
           ${vxOs(vm)}
-          <div class="vx-name"><a class="vm-name vm-link" href="#vm/${vm.uuid}">${esc(vm.name)}</a><span class="vx-ip">${ipCell(vm)}</span></div>
+          <div class="vx-name"><a class="vm-name vm-link" title="${esc(vm.name)}" href="#vm/${vm.uuid}">${esc(vm.name)}</a><span class="vx-ip" title="${esc(ipList(g).join(", "))}">${ipCell(vm)}</span></div>
           <span class="vx-state ${esc(vm.state)}"><i></i>${esc(vm.state)}</span></div>
+        ${alerts.length ? `<div class="vx-warnings" title="${esc(alerts.join(", "))}">${esc(alerts.join(" · "))}</div>` : ""}
         <div class="vx-body">${vxRings(cpu, memPct, diskPct)}
           <div class="vx-stats">
-            ${vxStat("CPU", cpu, `${vm.vcpus} vCPU`, "cpu")}
+            <div class="vx-cpu-caption">CPU <b>${vm.vcpus} vCPU</b></div>
             ${vxStat("Memory", memPct, gbText(vm.memory_mb), "mem")}
             ${vxStat("Disk", diskPct, `${num(u.total)} GB`, "disk")}
           </div></div>
         ${vxWave(vm)}
         <div class="vx-io">${io}</div>
-        <div class="vx-foot">${alerts.length ? `<span class="vc-alert" title="${esc(alerts.join(", "))}"><svg><use href="#i-alert"/></svg>${esc(alerts[0])}</span>` : `<span class="vx-node"><svg><use href="#i-server"/></svg>${esc(nodeLabel(vm.node || ""))}</span>`}
+        <div class="vx-foot"><span class="vx-node" title="${esc(nodeLabel(vm.node || ""))}"><svg><use href="#i-server"/></svg>${esc(nodeLabel(vm.node || ""))}</span>
           <span class="spacer"></span><div class="actions">${vmMenu(vm, { summary: true, compact: true })}</div></div>
       </div>`;
-    }).join("")}</div>` : `<p class="empty">${esc(none)}</p>`);
+    }).join("")}</div>` : `<p class="empty">${esc(none)}</p>`));
+    window.SpatialUI?.renderVMs();
     return;
   }
 
   const sortMark = (h) => (vmp.sort.key === h ? (vmp.sort.dir > 0 ? " ▲" : " ▼") : "");
   const allOn = vms.length && picked.length === vms.length;
-  $("#vm-thead").innerHTML = `<tr>${op ? `<th class="pick"><input type="checkbox" id="vm-pick-all" ${allOn ? "checked" : ""} title="Select all shown"></th>` : ""}
+  vxPatch($("#vm-thead"), `<tr>${op ? `<th class="pick"><input type="checkbox" id="vm-pick-all" ${allOn ? "checked" : ""} title="Select all shown"></th>` : ""}
     <th data-sort="Status">Status${sortMark("Status")}</th><th data-sort="Name">VM name${sortMark("Name")}</th>
-    ${cols.map((c) => `<th data-sort="${esc(c[0])}">${esc(c[0])}${sortMark(c[0])}</th>`).join("")}<th></th></tr>`;
+    ${cols.map((c) => `<th data-sort="${esc(c[0])}">${esc(c[0])}${sortMark(c[0])}</th>`).join("")}<th></th></tr>`);
   $("#vm-pick-all") && ($("#vm-pick-all").indeterminate = picked.length > 0 && !allOn);
   const span = cols.length + 3 + (op ? 1 : 0);
-  $("#vms").innerHTML = vms.length ? vms.map((vm) => {
+  vxPatch($("#vms"), vms.length ? vms.map((vm) => {
     const alerts = vmAlerts(vm);
     return `<tr data-uuid="${vm.uuid}" class="vx-row ${esc(vm.state)}${alerts.length ? " alerting" : ""}${vmp.picked.has(vm.uuid) ? " picked" : ""}" ${op ? 'draggable="true"' : ""}>
       ${op ? `<td class="pick"><input type="checkbox" class="vm-pick" data-uuid="${vm.uuid}" ${vmp.picked.has(vm.uuid) ? "checked" : ""}></td>` : ""}
-      <td><span class="vx-state ${esc(vm.state)}"><i></i>${esc(vm.state)}</span></td>
-      <td><div class="name-cell">${vxOs(vm)}<div><a class="vm-name vm-link" href="#vm/${vm.uuid}">${esc(vm.name)}</a>
+      <td aria-label="Status"><span class="vx-state ${esc(vm.state)}"><i></i>${esc(vm.state)}</span></td>
+      <td aria-label="VM name"><div class="name-cell">${vxOs(vm)}<div><a class="vm-name vm-link" title="${esc(vm.name)}" href="#vm/${vm.uuid}">${esc(vm.name)}</a>
         ${alerts.length ? `<span class="vc-alert" title="${esc(alerts.join(", "))}"><svg><use href="#i-alert"/></svg>${esc(alerts.join(" · "))}</span>` : `<span class="vm-sub clip">${esc(vmp.group === "all" && groupOf(vm) ? groupPath(groupOf(vm)) : vm.description || "")}</span>`}</div></div></td>
-      ${cols.map((c) => `<td>${c[2](vm)}</td>`).join("")}
-      <td><div class="actions">${vmMenu(vm, { summary: true, compact: true })}</div></td>
+      ${cols.map((c) => `<td aria-label="${esc(c[0])}">${c[2](vm)}</td>`).join("")}
+      <td aria-label="Actions"><div class="actions">${vmMenu(vm, { summary: true, compact: true })}</div></td>
     </tr>`;
-  }).join("") : empty(span, none);
+  }).join("") : empty(span, none));
+  window.SpatialUI?.renderVMs();
 }
 
 {
@@ -3689,14 +3712,14 @@ const formatClusterId = (id) => `IBHX-${String(id || "").replace(/-/g, "").toUpp
 
 function clusterIcon3d(m, i) {
   const up = m.healthy, g = `cl3d${i}`;
-  const [hi, lo, side, dark, glow] = up ? ["#9ffaff", "#2bb6d6", "#0f5a78", "#08304a", "#3ef0ff"] : ["#ffb3bd", "#c8485c", "#6a2232", "#3a1220", "#ff6b81"];
-  const defs = `<defs><linearGradient id="${g}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${hi}"/><stop offset="1" stop-color="${lo}"/></linearGradient><linearGradient id="${g}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${side}"/><stop offset="1" stop-color="${dark}"/></linearGradient><linearGradient id="${g}r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${dark}"/><stop offset="1" stop-color="#030c16"/></linearGradient></defs>`;
+  const [hi, lo, side, dark, glow] = up ? ["#c7efff", "#6ea3bf", "#415065", "#212b3b", "#97d6f8"] : ["#f8b7bf", "#bf5260", "#652834", "#371520", "#f47686"];
+  const defs = `<defs><linearGradient id="${g}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${hi}"/><stop offset="1" stop-color="${lo}"/></linearGradient><linearGradient id="${g}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${side}"/><stop offset="1" stop-color="${dark}"/></linearGradient><linearGradient id="${g}r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${dark}"/><stop offset="1" stop-color="#070a10"/></linearGradient></defs>`;
   const edge = `stroke="${glow}" stroke-width="1" stroke-linejoin="round"`;
   if (m.role === "compute") {
-    const slots = [0, 1, 2, 3].map((k) => `<path d="M45 ${46 + k * 10}l21-9.8" stroke="${glow}" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/><circle class="cl-led" style="animation-delay:${(k * 0.35).toFixed(2)}s" cx="16" cy="${31 + k * 10}" r="1.8" fill="${up ? "#5ff7d2" : "#ff6b81"}"/>`).join("");
+    const slots = [0, 1, 2, 3].map((k) => `<path d="M45 ${46 + k * 10}l21-9.8" stroke="${glow}" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/><circle class="cl-led" style="animation-delay:${(k * 0.35).toFixed(2)}s" cx="16" cy="${31 + k * 10}" r="1.8" fill="${up ? "#7feacd" : "#f47686"}"/>`).join("");
     return `<svg class="cl-3d" viewBox="0 0 80 90" aria-hidden="true">${defs}<polygon points="10,20 40,34 40,84 10,70" fill="url(#${g}l)" ${edge}/><polygon points="40,34 70,20 70,70 40,84" fill="url(#${g}r)" ${edge}/><polygon points="40,6 70,20 40,34 10,20" fill="url(#${g}t)" ${edge}/>${slots}</svg>`;
   }
-  return `<svg class="cl-3d" viewBox="0 0 80 90" aria-hidden="true">${defs}<polygon points="12,66 40,79 40,87 12,74" fill="url(#${g}l)" ${edge}/><polygon points="40,79 68,66 68,74 40,87" fill="url(#${g}r)" ${edge}/><polygon points="40,53 68,66 40,79 12,66" fill="url(#${g}t)" fill-opacity=".55" ${edge}/><g class="cl-float-shield"><path d="M40 6l20 8-3 20-17 14-17-14-3-20z" fill="url(#${g}t)" ${edge}/><path d="M40 6l20 8-3 20-17 14z" fill="#000" fill-opacity=".25"/><path d="m31 25 6 6 12-12" fill="none" stroke="#04202e" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+  return `<svg class="cl-3d" viewBox="0 0 80 90" aria-hidden="true">${defs}<polygon points="12,66 40,79 40,87 12,74" fill="url(#${g}l)" ${edge}/><polygon points="40,79 68,66 68,74 40,87" fill="url(#${g}r)" ${edge}/><polygon points="40,53 68,66 40,79 12,66" fill="url(#${g}t)" fill-opacity=".55" ${edge}/><g class="cl-float-shield"><path d="M40 6l20 8-3 20-17 14-17-14-3-20z" fill="url(#${g}t)" ${edge}/><path d="M40 6l20 8-3 20-17 14z" fill="#000" fill-opacity=".25"/><path d="m31 25 6 6 12-12" fill="none" stroke="#151c25" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
 }
 
 function clusterIcon(m) {
@@ -6537,7 +6560,7 @@ function nwDrawPolicy() {
   svg.setAttribute('viewBox', `0 0 ${rect.width} ${host.scrollHeight}`);
   svg.style.height = `${host.scrollHeight}px`;
   const positions = new Map($$('[data-end]',host).map(el => {const r=el.getBoundingClientRect(); return [el.dataset.end, {x:r.left-rect.left+r.width/2+host.scrollLeft,y:r.top-rect.top+r.height/2+host.scrollTop}];}));
-  svg.innerHTML = nwRules().map(r => {const a=positions.get(r.src), b=positions.get(r.dst); return a && b ? `<path d="M${a.x},${a.y} Q${(a.x+b.x)/2},${Math.min(a.y,b.y)-40} ${b.x},${b.y}" fill="none" stroke="${r.action === 'allow' ? '#6dffb3' : '#ff6b7a'}" stroke-width="2" opacity=".5" ${r.enabled ? '' : 'stroke-dasharray="5 6"'}/>` : '';}).join('');
+  svg.innerHTML = nwRules().map(r => {const a=positions.get(r.src), b=positions.get(r.dst); return a && b ? `<path d="M${a.x},${a.y} Q${(a.x+b.x)/2},${Math.min(a.y,b.y)-40} ${b.x},${b.y}" fill="none" stroke="${r.action === 'allow' ? '#81f2bd' : '#f47680'}" stroke-width="2" opacity=".5" ${r.enabled ? '' : 'stroke-dasharray="5 6"'}/>` : '';}).join('');
 }
 $('#fw-add').addEventListener('click', () => nwOpenRule());
 handlers['fw-dialog'] = async (f, ctx) => {
@@ -6630,7 +6653,7 @@ $('#nw-template-add').onclick = () => {
 };
 let nwPointerFrom=null;
 $('#nw-policy').addEventListener('pointerdown',e=>{const b=e.target.closest('[data-end]'); if (b && !b.disabled) nwPointerFrom=b.dataset.end;});
-$('#nw-policy').addEventListener('pointermove',e=>{if(!nwPointerFrom || !e.buttons)return; const host=$('#nw-policy'),r=host.getBoundingClientRect(),b=$$('[data-end]',host).find(n=>n.dataset.end===nwPointerFrom),a=b.getBoundingClientRect(); $('#nw-policy svg').innerHTML += `<path class="nw-preview" d="M${a.left-r.left+a.width/2},${a.top-r.top+a.height/2} L${e.clientX-r.left},${e.clientY-r.top}" stroke="#3ef0ff" stroke-dasharray="4 4"/>`; $$('.nw-preview',host).slice(0,-1).forEach(n=>n.remove());});
+$('#nw-policy').addEventListener('pointermove',e=>{if(!nwPointerFrom || !e.buttons)return; const host=$('#nw-policy'),r=host.getBoundingClientRect(),b=$$('[data-end]',host).find(n=>n.dataset.end===nwPointerFrom),a=b.getBoundingClientRect(); $('#nw-policy svg').innerHTML += `<path class="nw-preview" d="M${a.left-r.left+a.width/2},${a.top-r.top+a.height/2} L${e.clientX-r.left},${e.clientY-r.top}" stroke="#97d6f8" stroke-dasharray="4 4"/>`; $$('.nw-preview',host).slice(0,-1).forEach(n=>n.remove());});
 $('#nw-policy').addEventListener('pointerup',e=>{const b=e.target.closest('[data-end]'); if(b && nwPointerFrom && b.dataset.end!==nwPointerFrom){nwOpenRule(nwPointerFrom,b.dataset.end); nw.from=null; nwPointerFrom=null; nwDrawPolicy();}});
 document.addEventListener('pointerup',()=>{nwPointerFrom=null; nwDrawPolicy();});
 $('#nw-policy').addEventListener('click',e=>{const b=e.target.closest('[data-end]'); if(!b || b.disabled || $('#fw-dialog').open)return; if(nw.from && nw.from!==b.dataset.end){nwOpenRule(nw.from,b.dataset.end);nw.from=null;}else nw.from=b.dataset.end; renderNetworkStudio();});
@@ -6764,7 +6787,7 @@ function renderContainers() {
   const tpls = state.ctTemplates || [];
   const q = ($("#ct-search").value || "").trim().toLowerCase();
   const card = (t) => `<button class="ct-tpl" data-tpl="${esc(t.id)}">
-    <span class="ct-ico">${CT_ICONS[t.distro] || "📦"}</span><b>${esc(t.title)}</b><span class="muted">${t.kind === "app" ? `app · ${esc(t.base)}` : t.kind === "os" ? "operating system" : "image"}</span></button>`;
+    <span class="ct-ico">${CT_ICONS[t.distro] || "📦"}</span><b title="${esc(t.title)}">${esc(t.title)}</b><span class="muted">${t.kind === "app" ? `app · ${esc(t.base)}` : t.kind === "os" ? "operating system" : "image"}</span></button>`;
   const match = (t) => !q || `${t.title} ${t.distro} ${t.release} ${t.id}`.toLowerCase().includes(q);
   const groups = [["Applications", tpls.filter((t) => t.kind === "app" && match(t))], ["Popular systems", tpls.filter((t) => t.kind === "os" && match(t))]];
   const more = tpls.filter((t) => t.kind === "image" && match(t));
