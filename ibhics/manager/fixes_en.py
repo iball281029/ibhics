@@ -5,6 +5,14 @@ Thai stays in fixes.py and travels as help["th"] for น้อง ib. Keys are R
 the http_<status>/unknown fallbacks; a test keeps both catalogs in step."""
 
 EN = {
+    "ai_quota": (
+        "Nong ib's GPT account allowance has run out",
+        "The GPT account linked to the assistant license has exhausted its plan allowance",
+        (
+            "Wait for the GPT account allowance to reset according to its plan, then try again",
+            "If it persists, contact your vendor for a license using another account",
+        ),
+    ),
     "ldap_connection": (
         "Can't reach the directory",
         "The LDAP server may be down or TLS failed",

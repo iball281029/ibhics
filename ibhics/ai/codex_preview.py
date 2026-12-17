@@ -7,10 +7,12 @@ import signal
 import subprocess
 import tempfile
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import HTTPException
 
+from ..manager.events import publish
 from .common import ChatIn, prompt_messages, redact
 from .gateway import Usage
 
@@ -32,6 +34,11 @@ DISABLED = (
 
 AI_PASS_EXPIRED = "The AI pass in this license has expired. Contact your vendor for a new license."
 
+AI_QUOTA_EXHAUSTED = (
+    "The GPT account for the AI assistant has run out of credits. "
+    "It comes back when the account's allowance resets; contact your vendor if it persists."
+)
+
 
 class CodexLocalPreview:
     """Run tool-free Codex with a bounded quota and an optional explicit credential home."""
@@ -45,14 +52,36 @@ class CodexLocalPreview:
         timeout=75,
         daily_limit=10,
         codex_home=None,
+        owner=None,
     ):
         self.codex_home = Path(codex_home) if codex_home else None
+        self.owner = owner
+        self.quota_exhausted = False
+        self.quota_exhausted_at = None
         self.auth_failed = False
         self.enabled = enabled
         self.binary = binary or shutil.which("codex")
         self.timeout, self.daily_limit = timeout, daily_limit
         self.usage = Usage(Path(state_dir) / "usage.sqlite")
         self.lock = threading.Lock()
+
+    def _set_quota_exhausted(self, exhausted):
+        if self.quota_exhausted == exhausted:
+            return
+        self.quota_exhausted = exhausted
+        at = self.quota_exhausted_at
+        if exhausted:
+            at = self.quota_exhausted_at = datetime.now(UTC).isoformat()
+        else:
+            self.quota_exhausted_at = None
+        publish(
+            self.owner,
+            "ai.quota_exhausted" if exhausted else "ai.quota_restored",
+            AI_QUOTA_EXHAUSTED
+            if exhausted
+            else "The AI assistant's GPT account allowance is available again.",
+            f"ai:quota:{at}",
+        )
 
     def configured(self):
         return bool(self.enabled and self.binary)
@@ -183,6 +212,20 @@ class CodexLocalPreview:
                     ):
                         self.auth_failed = True
                         raise HTTPException(503, AI_PASS_EXPIRED)
+                    if process.returncode == 429 or any(
+                        marker in detail
+                        for marker in (
+                            "out of credits",
+                            "usage limit",
+                            "insufficient_quota",
+                            "quota",
+                            "rate limit",
+                            "429",
+                            "too many requests",
+                        )
+                    ):
+                        self._set_quota_exhausted(True)
+                        raise HTTPException(429, AI_QUOTA_EXHAUSTED)
                 if process.returncode != 0 or not answer.is_file():
                     raise HTTPException(
                         503, "AI service is unavailable. Check connectivity or contact Support."
@@ -192,6 +235,7 @@ class CodexLocalPreview:
                     raise HTTPException(
                         503, "AI service is unavailable. Check connectivity or contact Support."
                     )
+                self._set_quota_exhausted(False)
                 return {"reply": redact(reply[:12000]), "allowance": quota}
         except OSError as exc:
             raise HTTPException(

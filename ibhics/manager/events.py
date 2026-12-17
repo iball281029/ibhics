@@ -3,6 +3,24 @@
 LEVELS = {"info", "warning", "critical"}
 
 CATALOG = {
+    "ai.quota_exhausted": {
+        "id": "ai.quota_exhausted",
+        "category": "System",
+        "level": "warning",
+        "description": "AI assistant GPT account allowance exhausted",
+        "hooked": True,
+        "in_app": True,
+        "email": True,
+    },
+    "ai.quota_restored": {
+        "id": "ai.quota_restored",
+        "category": "System",
+        "level": "info",
+        "description": "AI assistant GPT account allowance restored",
+        "hooked": True,
+        "in_app": True,
+        "email": False,
+    },
     "files.soft_limit_near": {
         "id": "files.soft_limit_near",
         "category": "Storage",
