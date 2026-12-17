@@ -20,6 +20,18 @@ class Rule:
 
 RULES = (
     Rule(
+        "ai_quota",
+        "AI_QUOTA_EXHAUSTED|The GPT account for the AI assistant has run out of credits",
+        "บัญชี GPT ของน้อง ib ใช้โควตาหมดแล้ว",
+        "บัญชี GPT ที่ผูกกับ License ของผู้ช่วยใช้โควตาตามแพ็กเกจหมดแล้ว",
+        (
+            "รอให้โควตาบัญชี GPT รีเซ็ตตามแพ็กเกจ แล้วลองถามใหม่",
+            "หากยังใช้งานไม่ได้ ติดต่อผู้ขายเพื่อออก License ด้วยบัญชีอื่น",
+        ),
+        "#system",
+        "The GPT account for the AI assistant has run out of credits.",
+    ),
+    Rule(
         "ldap_connection",
         "LDAP.*(?:connection|timeout|unavailable)",
         "เชื่อมต่อ Directory ไม่สำเร็จ",
