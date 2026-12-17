@@ -74,6 +74,7 @@ class GatewayClient:
 
 class Assistant:
     def __init__(self, settings, client=None):
+        self.event = None
         self.settings = settings
         self.client = client or GatewayClient(
             os.environ.get("IBHICS_AI_GATEWAY_URL", ""),
@@ -108,6 +109,7 @@ class Assistant:
                         enabled=True,
                         daily_limit=ai["daily_limit"],
                         codex_home=home,
+                        owner=self,
                     )
                     self.local_identity = identity
                 self.provider = self.local_client
@@ -134,6 +136,8 @@ class Assistant:
                 else "Ready. Answers are guidance; verify before changing your system."
             )
             return {
+                "quota_exhausted": bool(getattr(self.provider, "quota_exhausted", False)),
+                "quota_exhausted_at": getattr(self.provider, "quota_exhausted_at", None),
                 "licensed": licensed,
                 "configured": configured,
                 "enabled": self.enabled,
@@ -223,6 +227,7 @@ class ConfigIn(BaseModel):
 
 def install(api, app, settings, auth, cluster, backups, assistant=None, migrations=None):
     assistant = assistant or Assistant(settings)
+    assistant.event = getattr(getattr(app.state, "notifications", None), "event", None)
     app.state.assistant = assistant
     from .assistant_operations import OperationIn, Operations, ReviewIn, parse_request
 

@@ -8,7 +8,16 @@
   try {if (localStorage.getItem("ibhics-ai-language") === "th") language = "th";} catch {}
   let copy = AI_LOCALES[language];
   const languageSelect = document.getElementById("ai-language");
-  const errorText = err => copy.errors[err.message] || copy.unavailable;
+  const quotaMessage = "โควตาบัญชี GPT ของน้อง ib หมดแล้วค่ะ รอให้โควตารีเซ็ตตามแพ็กเกจ หรือติดต่อผู้ขายเพื่อออก License ด้วยบัญชีอื่นนะคะ";
+  const errorText = err => err.status === 429 && /AI_QUOTA_EXHAUSTED|The GPT account for the AI assistant has run out of credits/.test(err.message) ? quotaMessage : copy.errors[err.message] || copy.unavailable;
+  const quotaNotice = document.createElement("div");
+  quotaNotice.className = "ai-state";
+  quotaNotice.id = "ai-quota-notice";
+  quotaNotice.lang = "th";
+  quotaNotice.setAttribute("role", "status");
+  quotaNotice.textContent = "⚠ " + quotaMessage;
+  quotaNotice.hidden = true;
+  panel.querySelector("header").after(quotaNotice);
   let history = [], busy = false, available = false, generation = 0, allowance = null;
   let licensed = null, statusRequest = null;
   const licenseNotice = document.createElement("section");
@@ -114,6 +123,7 @@
   async function loadStatus() {
     try {
       const s = await api("/assistant/status"); available = s.available;
+      quotaNotice.hidden = !s.quota_exhausted;
       applyLicense(s.licensed === true);
       statusText.textContent = (copy.status[s.reason_code] || copy.errors[s.reason] || copy.status.ready) + (s.available && allowance ? copy.usage(allowance.used,allowance.limit) : ""); enable.checked = s.enabled;
       if(s.preview_notice)statusText.textContent += " " + s.preview_notice;
