@@ -40,3 +40,20 @@
 
 .ai-operation-card{margin:0 0 14px;padding:14px;border:1px solid #afd4e888;border-radius:14px;background:var(--panel,#1c232e);font:12px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
 .ai-operation-card ul{padding-left:19px;margin:8px 0}.ai-operation-buttons{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}.ai-operation-card button{white-space:normal;font-size:12px;padding:7px 10px}.ai-operation-form label{display:block;margin:8px 0}.ai-operation-form label[hidden]{display:none}.ai-operation-form select,.ai-operation-form input{display:block;box-sizing:border-box;width:100%;min-width:0;margin-top:4px;padding:7px;border-radius:8px;background:var(--bg,#10161e);color:var(--text,#eaf3fd);border:1px solid #afd4e877}
+
+/* Personal visibility preference, independent of the installation AI switch. */
+#ai-launcher[hidden],#ai-summon[hidden]{display:none!important}
+.ai-visible-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--text);font-size:13px;cursor:pointer}
+.ai-visible-setting.ai-menu-visible{padding:8px 10px;margin:0;font-size:inherit;font-weight:400;color:var(--text)}
+.ai-state .ai-visible-setting{font-size:11px}
+.ai-visible-setting input[type=checkbox][role=switch]{appearance:none;-webkit-appearance:none;box-sizing:border-box;display:inline-block;flex:0 0 34px;width:34px;height:20px;min-width:34px;min-height:20px;margin:0;padding:2px;border:1px solid var(--muted);border-radius:999px;background:transparent;cursor:pointer;box-shadow:none}
+.ai-visible-setting input[role=switch]::before{content:"";display:block;width:14px;height:14px;border-radius:50%;background:var(--muted);box-shadow:0 1px 3px #0004;transition:transform .16s}
+.ai-visible-setting input[role=switch]:checked{background:var(--brand);border-color:var(--brand)}
+.ai-visible-setting input[role=switch]:checked::before{transform:translateX(14px);background:#fff}
+.ai-visible-setting input[role=switch]:focus-visible,#ai-summon:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+#ai-summon{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;width:36px;height:36px;padding:3px;border:1px solid var(--line);border-radius:50%;background:var(--panel);cursor:pointer}
+#ai-summon img{display:block;width:28px;height:28px;object-fit:contain}
+.ai-launcher.ai-summoning{animation:ai-summon-in .24s ease-out}
+@keyframes ai-summon-in{from{opacity:0;transform:translateY(12px) scale(.85)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.ai-launcher.ai-summoning{animation:none}.ai-visible-setting input[role=switch]::before{transition:none}}
+@media(forced-colors:active){.ai-visible-setting input[type=checkbox][role=switch]{appearance:auto;-webkit-appearance:auto;accent-color:auto}.ai-visible-setting input[role=switch]::before{display:none}}

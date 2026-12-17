@@ -1,6 +1,12 @@
 "use strict";
 (() => {
   const panel = document.getElementById("ai-panel"), launcher = document.getElementById("ai-launcher");
+  const summon = document.getElementById("ai-summon");
+  const visibleToggles = document.querySelectorAll("[data-ai-visible-toggle]");
+  let visible = true, opening = false, openGeneration = 0;
+  try {visible = localStorage.getItem("ibhics-ai-visible") !== "0";} catch {}
+  launcher.hidden = !visible;
+  summon.hidden = visible;
   const form = document.getElementById("ai-chat-form"), list = document.getElementById("ai-chat");
   const input = form.elements.message, send = document.getElementById("ai-send"), include = form.elements.include_context;
   const statusText = document.getElementById("ai-status"), enable = document.getElementById("ai-enabled");
@@ -49,9 +55,42 @@
     const mark = document.createElement("i"); mark.textContent = text; sleepMarks.append(mark);
   });
   launcher.append(sleepMarks);
-  function collapse() {
+  function syncVisibility() {
+    const expanded = !panel.hidden || !licenseNotice.hidden;
+    const wasHidden = launcher.hidden;
+    launcher.hidden = !visible && !expanded && !opening;
+    summon.hidden = visible;
+    visibleToggles.forEach(toggle => {toggle.checked = visible;});
+    [launcher, summon].forEach(button => button.setAttribute("aria-expanded", String(expanded)));
+    if (wasHidden && !launcher.hidden) layout();
+  }
+  function setVisible(value) {
+    visible = value;
+    syncVisibility();
+    if (visible) refreshStatus();
+  }
+  visibleToggles.forEach(toggle => {
+    toggle.addEventListener("change", () => {
+      try {localStorage.setItem("ibhics-ai-visible", toggle.checked ? "1" : "0");} catch {}
+      setVisible(toggle.checked);
+    });
+    // Keep the user dropdown open, including clicks on the label's text.
+    toggle.closest("label").addEventListener("click", event => event.stopPropagation());
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === "ibhics-ai-visible" || event.key === null) {
+      let value = true;
+      try {value = localStorage.getItem("ibhics-ai-visible") !== "0";} catch {}
+      setVisible(value);
+    }
+  });
+  function collapse(restoreFocus = false) {
+    openGeneration++;
+    opening = false;
+    launcher.classList.remove("ai-summoning");
     panel.hidden = licenseNotice.hidden = true;
-    launcher.setAttribute("aria-expanded", "false");
+    syncVisibility();
+    if (restoreFocus) (visible ? launcher : summon).focus();
   }
   function applyLicense(value) {
     const wasLicensed = licensed;
@@ -66,7 +105,8 @@
       panel.hidden = true;
       launcher.setAttribute("aria-expanded", String(!licenseNotice.hidden));
       if (wasLicensed === true) {generation++; history = []; input.value = ""; welcome();}
-    } else if (wasLicensed !== true) {collapse();}
+    } else if (wasLicensed !== true) {panel.hidden = licenseNotice.hidden = true;}
+    syncVisibility();
   }
   function layout() {
     const viewport=window.visualViewport, margin=14, gap=12;
@@ -93,6 +133,7 @@
   window.addEventListener("resize",layout);
   window.visualViewport?.addEventListener("resize",layout);
   window.visualViewport?.addEventListener("scroll",layout);
+  syncVisibility();
   layout();
   function message(text, kind = "assistant") {
     const el = document.createElement("div"); el.className = `ai-message ${kind}`;
@@ -135,46 +176,62 @@
   }
   window.addEventListener("ibhics:explain-error", async event => {
     const {error, help} = event.detail;
+    const requestGeneration = ++openGeneration;
+    opening = true; syncVisibility();
     await refreshStatus();
+    if (requestGeneration !== openGeneration) return;
+    opening = false;
     // Catalog guidance remains readable even while the licensed assistant is asleep.
     licenseNotice.hidden = true;
-    panel.hidden = false; layout(); launcher.setAttribute("aria-expanded", "true");
+    panel.hidden = false; syncVisibility(); layout();
     // น้อง ib speaks Thai: use the Thai catalog text when the card carries it.
     const said = help.th ? {...help, ...help.th} : help;
     message(`${said.title}\n${said.cause}\n${said.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}${help.fix ? `\n${help.fix.label}` : ''}`);
     input.value = `ช่วยอธิบาย error นี้และวิธีแก้สั้น ๆ:\n${error}`;
     if (available) input.focus();
   });
-  launcher.addEventListener("click", async () => {
-    if (!panel.hidden || !licenseNotice.hidden) {collapse(); return;}
+  async function toggleChat() {
+    if (opening || !panel.hidden || !licenseNotice.hidden) {collapse(true); return;}
+    const requestGeneration = ++openGeneration;
+    opening = true;
+    syncVisibility();
+    if (!visible) launcher.classList.add("ai-summoning");
     const status = await refreshStatus();
-    if (!status) {toast(copy.unavailable, true); return;}
+    if (requestGeneration !== openGeneration) return;
+    opening = false;
+    if (!status) {collapse(true); toast(copy.unavailable, true); return;}
     if (!licensed) {
       licenseNotice.hidden = false;
-      layout(); launcher.setAttribute("aria-expanded", "true");
+      syncVisibility(); layout();
       licenseLink.focus();
       return;
     }
-    panel.hidden = false; layout(); launcher.setAttribute("aria-expanded", "true");
+    panel.hidden = false; syncVisibility(); layout();
     if (available) input.focus();
-  });
+  }
+  launcher.addEventListener("animationend", () => launcher.classList.remove("ai-summoning"));
+  launcher.addEventListener("click", toggleChat);
+  summon.addEventListener("click", toggleChat);
   document.getElementById("ai-open-settings").addEventListener("click", () => {
     if (panel.hidden && licenseNotice.hidden) launcher.click();
   });
-  document.getElementById("ai-close").addEventListener("click", () => {collapse();launcher.focus();});
-  noticeClose.addEventListener("click", () => {collapse();launcher.focus();});
+  document.getElementById("ai-close").addEventListener("click", () => {collapse(true);});
+  noticeClose.addEventListener("click", () => {collapse(true);});
   licenseLink.addEventListener("click", () => {
     collapse();
     // Also select the tab when Settings is already the current page.
     selectTab("system-tabs", "about");
     setTimeout(() => document.getElementById("subscription-cards")?.scrollIntoView({block:"center"}), 0);
   });
-  [panel, licenseNotice].forEach(surface => surface.addEventListener("keydown", e => {
-    if(e.key === "Escape"){collapse();launcher.focus();e.stopPropagation();}
+  [panel, licenseNotice, launcher, summon].forEach(surface => surface.addEventListener("keydown", e => {
+    if(e.key === "Escape"){collapse(true);e.stopPropagation();}
   }));
-  window.addEventListener("focus", () => {refreshStatus();});
-  document.addEventListener("visibilitychange", () => {if (!document.hidden) refreshStatus();});
-  setInterval(() => {if (!document.hidden) refreshStatus();}, 60000);
+  function refreshWhenVisible() {
+    if (!document.hidden && (visible || opening || !panel.hidden || !licenseNotice.hidden)) refreshStatus();
+  }
+  window.addEventListener("focus", refreshWhenVisible);
+  document.addEventListener("visibilitychange", refreshWhenVisible);
+  setInterval(refreshWhenVisible, 60000);
   document.getElementById("ai-clear").addEventListener("click", () => {generation++;history=[];input.value="";welcome();});
   enable.addEventListener("change", async () => {
     enable.disabled = true;
@@ -206,6 +263,7 @@
   function applyLanguage() {
     copy = AI_LOCALES[language];
     panel.lang = language;
+    document.getElementById("ai-visible-label").textContent = language === "th" ? "แสดงน้อง ib บนหน้าจอ" : "Keep Nong ib on screen";
     panel.setAttribute("aria-label", language === "th" ? "น้อง ib ผู้ช่วย AI ของ ibHiCS" : "Nong ib AI Assistant");
     launcher.querySelector(".ai-name").textContent = copy.name;
     panel.querySelector("header strong").textContent = copy.name;
@@ -222,7 +280,7 @@
     document.getElementById("ai-privacy").textContent = copy.privacy;
     languageSelect.value = language;
     if (!history.length && !busy) welcome();
-    refreshStatus();
+    refreshWhenVisible();
   }
   languageSelect.addEventListener("change", () => {
     language = languageSelect.value === "th" ? "th" : "en";
