@@ -80,7 +80,7 @@ function drawTopLines(){
   const anchor=(el,edge='center')=>{const r=el.getBoundingClientRect();return {x:r.left-base.left+r.width/2,y:r.top-base.top+(edge==='bottom'?r.height:edge==='top'?0:r.height/2)};};
   const path=(d,color,kind)=>{const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',d);p.setAttribute('stroke',color);p.setAttribute('class',kind);svg.append(p);};
   const curve=(a,b)=>`M ${a.x} ${a.y} C ${a.x} ${(a.y+b.y)/2}, ${b.x} ${(a.y+b.y)/2}, ${b.x} ${b.y}`;
-  for(const target of [internet,firewall])path(curve(anchor(uplink),anchor(target)),'#3ef0ff','nw-top-link');
+  for(const target of [internet,firewall])path(curve(anchor(uplink),anchor(target)),'#97d6f8','nw-top-link');
   for(const zone of zones){const d=curve(anchor(uplink,'bottom'),anchor(zone.heading,'top'));path(d,zone.color,'nw-top-link');
     const traffic=zone.members.some(({vm})=>vm.state==='running'&&((data.stats?.[vm.uuid]?.net_rx_bps||0)+(data.stats?.[vm.uuid]?.net_tx_bps||0)>0));
     if(traffic&&$('#nw-traffic').checked&&!motion.matches)path(d,zone.color,'nw-top-flow');
@@ -89,11 +89,11 @@ function drawTopLines(){
   const endpoints=end=>[...cards.values()].filter(({vm})=>core.matches(end,{vm,ips:vm.ips||[],networks:vm.nics.map(n=>n.network)},data.groups?.members||{}));
   for(const rule of data.rules){if(rule.enabled===false)continue;for(const a of endpoints(rule.src))for(const b of endpoints(rule.dst)){
     if(a===b)continue;const from=anchor(a.el),to=anchor(b.el),bend=Math.max(35,Math.abs(from.x-to.x)*.25);
-    path(`M ${from.x} ${from.y} C ${from.x+bend} ${from.y-35}, ${to.x+bend} ${to.y-35}, ${to.x} ${to.y}`,rule.action==='allow'?'#6dffb3':'#ff6b7a','nw-top-rule');
+    path(`M ${from.x} ${from.y} C ${from.x+bend} ${from.y-35}, ${to.x+bend} ${to.y-35}, ${to.x} ${to.y}`,rule.action==='allow'?'#81f2bd':'#f47680','nw-top-rule');
   }}
 }
 
-const palette = ['#3ef0ff','#b49bff','#ffcb66','#6effbd','#ff8fd8'];
+const palette = ['#97d6f8','#b3a5dc','#d0dbea','#83f2c5','#a49bcc'];
 function readPrefs(k) {try{const value=JSON.parse(localStorage.getItem(k+':hologram-v2') || 'null'),old=JSON.parse(localStorage.getItem(k+':hologram') || '{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{colors:old?.colors||{}};}catch{return {};}}
 function savePrefs() {try{localStorage.setItem(key+':hologram-v2',JSON.stringify(prefs));}catch{/* Storage may be disabled. Arrangement still works for this session. */}}
 function active() {return mode==='3d' && !!renderer && !document.hidden && $('#page-network').classList.contains('active') && $('#tab-net-topology').classList.contains('active') && !$('#nw-three-wrap').hidden;}
@@ -150,10 +150,10 @@ function elbow(points){const out=[points[0]];for(let i=1;i<points.length-1;i++){
 const vmSpeed=vm=>{const s=window.NetworkUI.getData().stats?.[vm.uuid];return (s?.net_rx_bps||0)+(s?.net_tx_bps||0);};
 const traffic=()=>window.NetworkUI.getData().vms.some(v=>v.state==='running'&&vmSpeed(v)>0);
 function cable(a,b,color,vm=null,pending=false,corners=null){const curve=corners?elbow([a,...corners.map(c=>new THREE.Vector3(...c)),b]):route(a,b);let line;if(pending){const g=new THREE.BufferGeometry().setFromPoints(curve.getPoints(80));line=new THREE.Line(g,new THREE.LineDashedMaterial({color,dashSize:.3,gapSize:.22}));line.computeLineDistances();scene.add(line);}else line=stream(curve,color,vm?vm.state==='running'&&vmSpeed(vm)>0:traffic(),vm?.1:.17);beams.push({curve,line,a,b,vm});const stats=vm&&window.NetworkUI.getData().stats[vm.uuid],speed=(stats?.net_rx_bps||0)+(stats?.net_tx_bps||0);
-  if(vm?.state==='running'&&speed>0){const intensity=Math.min(1,Math.log10(1+speed)/8);for(let i=0;i<1+Math.floor(intensity*4);i++){const dot=new THREE.Mesh(unitSphere,fill('#cfffff',1));dot.scale.setScalar(.08);scene.add(dot);particles.push({mesh:dot,curve,offset:i/5,speed:.08+intensity*.25});}}
+  if(vm?.state==='running'&&speed>0){const intensity=Math.min(1,Math.log10(1+speed)/8);for(let i=0;i<1+Math.floor(intensity*4);i++){const dot=new THREE.Mesh(unitSphere,fill('#e2f8ff',1));dot.scale.setScalar(.08);scene.add(dot);particles.push({mesh:dot,curve,offset:i/5,speed:.08+intensity*.25});}}
 }
-function rack(parent,color,x,z,online=null){equipment.push(box(parent,color,x,1.9,z,1.45,2.65,1.2,.45));box(parent,'#092b46',x,1.9,z+.62,1.23,2.38,.06,.9);for(let i=0;i<6;i++){box(parent,color,x,.92+i*.37,z+.69,1.08,.23,.1);lamps.push(box(parent,online===true?'#69ffc5':'#8193a5',x+.39,.92+i*.37,z+.76,.09,.055,.04,1));}deviceDecal(parent,'node',x,1.9,z+.8,1.15);halo(parent,color,x,1.6,z,4);}
-function switchModel(parent,color,x,z){equipment.push(box(parent,color,x,.87,z,2.5,.42,1.05,.5));for(let i=0;i<8;i++)lamps.push(box(parent,'#69ffc5',x-.95+i*.27,.87,z+.55,.14,.13,.05,1));deviceDecal(parent,'switch',x,.9,z+.59,.65);for(const dx of [-1,1])box(parent,color,x+dx,1.35,z-.36,.06,.8,.06,.8);}
+function rack(parent,color,x,z,online=null){equipment.push(box(parent,color,x,1.9,z,1.45,2.65,1.2,.45));box(parent,'#1d2836',x,1.9,z+.62,1.23,2.38,.06,.9);for(let i=0;i<6;i++){box(parent,color,x,.92+i*.37,z+.69,1.08,.23,.1);lamps.push(box(parent,online===true?'#81f2cb':'#87929f',x+.39,.92+i*.37,z+.76,.09,.055,.04,1));}deviceDecal(parent,'node',x,1.9,z+.8,1.15);halo(parent,color,x,1.6,z,4);}
+function switchModel(parent,color,x,z){equipment.push(box(parent,color,x,.87,z,2.5,.42,1.05,.5));for(let i=0;i<8;i++)lamps.push(box(parent,'#81f2cb',x-.95+i*.27,.87,z+.55,.14,.13,.05,1));deviceDecal(parent,'switch',x,.9,z+.59,.65);for(const dx of [-1,1])box(parent,color,x+dx,1.35,z-.36,.06,.8,.06,.8);}
 // Decode our shared SVG once per kind/state into a retained CanvasTexture.
 // Textures survive scene refreshes; per-model materials are disposed by update().
 const deviceTextures=new Map();
@@ -172,7 +172,7 @@ function deviceDecal(parent,kind,x,y,z,size,stopped=false,symbolOnly=false){
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size,size),material);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
 }
 function labelHeight(l){return ['vm','ghost'].includes(l.kind)?44:28;}
-function vmModel(vm,position,ghost=false,color='#3ef0ff',px=640){
+function vmModel(vm,position,ghost=false,color='#97d6f8',px=640){
   const g=new THREE.Group();g.position.copy(position);
   const unit=studioModel(g,kit.workstation({name:vm.name,os:core.detectOS(vm),running:vm.state==='running',detail:vm.ips?.[0]||(vm.state==='running'?'No IP':'Stopped'),color,px}),ghost?3:3.6);
   // Screens turn gently towards the globe but stay readable from the front.
@@ -300,7 +300,7 @@ function update() {
     const rackGroup=new THREE.Group(),node=data.nodes?.find(n=>n.name===name),status=node?(node.online?'Online':'Offline'):'Unknown';scene.add(rackGroup);
     const unit=studioModel(rackGroup,kit.nodeServer({name,status,online:!!node?.online}),3);unit.position.set(x,y,z);equipment.push(unit);
     addLabel(name+' · '+status,new THREE.Vector3(x,y,z),'node',null,rackGroup);
-    cable(ringEdge(x,z,Math.hypot(x,z)-4.1),ringEdge(x,z,9.6),'#55cddd',null,false,[]);beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
+    cable(ringEdge(x,z,Math.hypot(x,z)-4.1),ringEdge(x,z,9.6),'#88b8d1',null,false,[]);beams.at(-1).node=name;physicalGroups.push({name,object:rackGroup});
   });
   zoneGroups=[];
   layers.forEach((layer,i)=>{
@@ -329,7 +329,7 @@ function update() {
   });
   if(layers.length){
     if($('#nw-lines').checked){const ends=end=>{if(end==='any')return [external];if(layerMap.has(end))return [layerMap.get(end).clone().add(new THREE.Vector3(0,2,0))];return data.vms.filter(v=>core.matches(end,{vm:v,ips:v.ips||[],networks:v.nics.map(n=>n.network)},data.groups.members)).flatMap(v=>positions.get(v.uuid)?.slice(0,1)||[]);};
-      for(const rule of data.rules)for(const a of ends(rule.src))for(const b of ends(rule.dst)){if(a.distanceTo(b)<.1)continue;const from=a.clone().add(new THREE.Vector3(0,1.5,0)),to=b.clone().add(new THREE.Vector3(0,1.5,0)),mid=from.clone().lerp(to,.5);mid.y+=3;const curve=new THREE.QuadraticBezierCurve3(from,mid,to);const line=tube(curve,rule.action==='allow'?'#6dffb3':'#ff6b7a',rule.enabled===false?.16:.6,.035);beams.push({curve,line,rule:true});}
+      for(const rule of data.rules)for(const a of ends(rule.src))for(const b of ends(rule.dst)){if(a.distanceTo(b)<.1)continue;const from=a.clone().add(new THREE.Vector3(0,1.5,0)),to=b.clone().add(new THREE.Vector3(0,1.5,0)),mid=from.clone().lerp(to,.5);mid.y+=3;const curve=new THREE.QuadraticBezierCurve3(from,mid,to);const line=tube(curve,rule.action==='allow'?'#81f2bd':'#f47680',rule.enabled===false?.16:.6,.035);beams.push({curve,line,rule:true});}
     }
   }
   fitBounds();tickers=[];scene.traverse(o=>{if(o.userData.tick)tickers.push(o);});
@@ -400,7 +400,7 @@ function draw(time=0) {
   const focus=hover||selectedVM;if(pathFocus!==focus){pathFocus=focus;applyZoneFocus();pathSummary(focus);}
   const light=document.documentElement?.dataset.theme==='light';
   const theme=light?'light':'dark';
-  if(themed!==theme){themed=theme;scene.background?.dispose?.();scene.background=light?null:kit.backdrop();renderer.toneMappingExposure=light?1.3:1;kit.applyTheme(scene,light);}
+  if(themed!==theme){themed=theme;scene.background?.dispose?.();scene.background=light?null:new THREE.Color(0x0d1226);renderer.toneMappingExposure=light?1.3:1;kit.applyTheme(scene,light);}
   const seconds=motion.matches?0:time/1000,flowing=$('#nw-traffic').checked&&!motion.matches;
   for(const o of tickers){if(o.userData.dimmed)continue;o.userData.tick(seconds);if(o.material?.uniforms?.flow)o.material.uniforms.flow.value=flowing&&o.userData.flows?1:0;}
   scene.traverse(o=>{const m=o.material;if(o.userData.kit||!m?.color||m.map)return;
@@ -484,7 +484,7 @@ function move(e){if(!drag){const node=pick(e),next=node?.userData.vm.uuid || nul
   drag.moved=true;
   if(floorPoint(e,true)){
     const n=drag.node;
-    if(drag.rule){if(rulePreview){scene.remove(rulePreview);rulePreview.geometry.dispose();rulePreview.material.dispose();}const g=new THREE.BufferGeometry().setFromPoints([n.position,intersection.clone()]);rulePreview=new THREE.Line(g,new THREE.LineDashedMaterial({color:'#ffcb66',dashSize:.3,gapSize:.2}));rulePreview.computeLineDistances();scene.add(rulePreview);}
+    if(drag.rule){if(rulePreview){scene.remove(rulePreview);rulePreview.geometry.dispose();rulePreview.material.dispose();}const g=new THREE.BufferGeometry().setFromPoints([n.position,intersection.clone()]);rulePreview=new THREE.Line(g,new THREE.LineDashedMaterial({color:'#d0dbea',dashSize:.3,gapSize:.2}));rulePreview.computeLineDistances();scene.add(rulePreview);}
     else n.position.copy(intersection);
     wake();
   }

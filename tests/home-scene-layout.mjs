@@ -67,11 +67,11 @@ assert(ink.some(i=>i.text==='ibHiCS'));assert(!ink.some(i=>/VIRTUAL SWITCH|No VM
 for(const kind of ['compute','storage','network','protection']){
  ink.length=0;const panel=panelTower({name:kind,status:'Generic description',kind});
  assert(ink.some(i=>i.text===kind));
- assert(ink.some(i=>i.text==='Generic description'&&i.color==='#b3efff'));
+ assert(ink.some(i=>i.text==='Generic description'&&i.color==='#cce9f8'));
  disposeObject(panel);
 }
 ink.length=0;const legacy=panelTower({status:'Online'});
-assert(ink.some(i=>i.text==='Online'&&i.color==='#7dffc4'));disposeObject(legacy);
+assert(ink.some(i=>i.text==='Online'&&i.color==='#8ef3ca'));disposeObject(legacy);
 // Legacy node signage still draws with the same status palette.
 const oldNode=models.nodeServer({name:'Existing node',status:'Online'});disposeObject(oldNode);
 delete globalThis.document;delete globalThis.Path2D;

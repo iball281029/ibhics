@@ -8,17 +8,29 @@ window.SpatialUI = (() => {
     const cpu = measuredCPU.length ? measuredCPU.reduce((a,b) => a+b,0) / measuredCPU.length : null;
     const memory = measuredMemory.reduce((a,b) => a+b,0);
     const rx = running.reduce((s,v) => s + (state.stats[v.uuid]?.net_rx_bps || 0), 0);
+    const hasNetwork = running.some(v => Number.isFinite(state.stats[v.uuid]?.net_rx_bps) || Number.isFinite(state.stats[v.uuid]?.net_tx_bps));
     const tx = running.reduce((s,v) => s + (state.stats[v.uuid]?.net_tx_bps || 0), 0);
-    const kpi = (label,value,note,cls) => `<div class="spatial-kpi ${cls}"><span>${esc(label)}</span><strong>${value}</strong><p>${esc(note)}</p></div>`;
+    const kpi = (label,value,note,cls,mini = "") => `<div class="spatial-kpi ${cls}"><span>${esc(label)}</span><strong>${value}</strong><p>${esc(note)}</p>${mini ? `<div class="vx-mini">${mini}</div>` : ""}</div>`;
+    const tube = p => `<span class="vx-meter"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></span>`;
+    const dots = all.length && all.length <= 48 ? `<span class="vx-dots">${all.map(v => `<i class="${v.state === 'running' ? '' : 'off'}"></i>`).join('')}</span>` : '';
+    // Aggregate matching sample times from the existing, real VM history only.
+    const samples = new Map();
+    for (const vm of running) for (const point of vxHistory[vm.uuid] || []) {
+      if (!Number.isFinite(point.net)) continue;
+      samples.set(point.at, (samples.get(point.at) || 0) + point.net);
+    }
+    const trail = [...samples].sort((a,b) => a[0]-b[0]).slice(-40);
+    const peak = Math.max(1,...trail.map(p => p[1]));
+    const spark = trail.length < 2 ? '' : `<svg viewBox="0 0 70 28" aria-hidden="true"><polyline points="${trail.map((p,i) => `${i*70/(trail.length-1)},${26-p[1]/peak*24}`).join(' ')}"/></svg>`;
+    const allocated = running.reduce((sum,v) => sum+v.memory_mb,0);
     document.getElementById('spatial-vm-kpis').innerHTML = [
-      kpi('ONLINE WORKLOADS', `${running.length}<small> / ${all.length}</small>`, `${all.length-running.length} not running`, 'k-green'),
-      kpi('VM CPU AVERAGE', cpu == null ? '—' : `${cpu.toFixed(1)}<small> %</small>`, `${measuredCPU.length} of ${running.length} running VMs reporting`, 'k-cyan'),
-      kpi('VM MEMORY IN USE', measuredMemory.length ? gbText(memory) : '—', `${measuredMemory.length} of ${running.length} running VMs reporting`, 'k-pink'),
-      kpi('VM NETWORK', `${rate(rx)}`, `received · ${tx ? `${size(tx)}/s` : '0'} sent`, 'k-violet'),
+      kpi('ONLINE WORKLOADS', `${running.length}<small> / ${all.length}</small>`, `${all.length-running.length} not running`, 'k-green', dots),
+      kpi('VM CPU AVERAGE', cpu == null ? '—' : `${cpu.toFixed(1)}<small> %</small>`, `${measuredCPU.length} of ${running.length} running VMs reporting`, 'k-cyan', cpu == null ? '' : tube(cpu)),
+      kpi('VM MEMORY IN USE', measuredMemory.length ? gbText(memory) : '—', `${measuredMemory.length} of ${running.length} running VMs reporting`, 'k-pink', measuredMemory.length && allocated ? tube(memory/allocated*100) : ''),
+      kpi('VM NETWORK', hasNetwork ? `${rate(rx)}` : '—', hasNetwork ? `received · ${tx ? `${size(tx)}/s` : '0'} sent` : 'No network metrics reported', 'k-violet', spark),
     ].join('');
   }
-  const observer = new MutationObserver(renderVMs);
-  ['vms','vm-panel'].forEach(id => observer.observe(document.getElementById(id), {childList:true}));
+
   function storage(data) {
     const box = document.getElementById('virtual-storage-status');
     box.querySelector('.spatial-fabric')?.remove();
@@ -28,7 +40,7 @@ window.SpatialUI = (() => {
     if (witness) entries.push({node:witness,x:50,y:27});
     const lines = entries.filter(e => e.node.role !== 'witness').map(e => `<path d="M50 48L${e.x} ${e.y}"/>`).join('') + (witness ? '<path d="M50 27V48"/>' : '');
     const graph = document.createElement('div'); graph.className = 'spatial-fabric';
-    graph.innerHTML = `<div class="spatial-fabric-grid" aria-hidden="true"></div><div class="spatial-fabric-caption">REPLICATION / STORAGE TOPOLOGY</div><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g stroke="#9ebbea" stroke-width=".35" fill="none">${lines}</g><circle cx="50" cy="48" r="1.8" fill="#b9a1f5"/></svg>` + entries.map(({node,x,y}) => {
+    graph.innerHTML = `<div class="spatial-fabric-grid" aria-hidden="true"></div><div class="spatial-fabric-caption">REPLICATION / STORAGE TOPOLOGY</div><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g stroke="#a8bcd4" stroke-width=".35" fill="none">${lines}</g><circle cx="50" cy="48" r="1.8" fill="#b3a5dc"/></svg>` + entries.map(({node,x,y}) => {
       const resource = node.resources?.find(r => r.name === data.created?.spec.name);
       const disks = resource?.devices || [];
       const upToDate = disks.length && disks.every(d => d['disk-state'] === 'UpToDate' && d.quorum);

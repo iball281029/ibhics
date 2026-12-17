@@ -366,7 +366,7 @@ window.VirtualStorageUI = (() => {
     ];
     return `<div id="vs-topology" class="vs-scene ${connected ? 'vs-linked' : ''}">
       <svg class="vs-hologram" viewBox="0 0 840 760" role="group" aria-label="Virtual Storage hologram. Drag the ring to rotate, or use left and right arrow keys.">
-        <defs><pattern id="vs-circuit" width="80" height="70" patternUnits="userSpaceOnUse"><path d="M20 1h40l20 34-20 34H20L0 35ZM20 1v16l20 18h40" fill="none" stroke="#3ef0ff" stroke-opacity=".07"/></pattern></defs>
+        <defs><pattern id="vs-circuit" width="80" height="70" patternUnits="userSpaceOnUse"><path d="M20 1h40l20 34-20 34H20L0 35ZM20 1v16l20 18h40" fill="none" stroke="#97d6f8" stroke-opacity=".07"/></pattern></defs>
         <rect width="840" height="760" fill="url(#vs-circuit)" aria-hidden="true"/>
         <g class="vs-ring-base" transform="translate(420 364)" aria-hidden="true">
           <ellipse class="vs-ring-shadow" cy="18" rx="329" ry="285"/>
