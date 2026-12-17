@@ -43,7 +43,9 @@ def runner(monkeypatch):
         returncode = None
 
         def __init__(self, command, **options):
-            assert options["stderr"] == subprocess.PIPE
+            # Only license-backed runs may be inspected; local previews discard stderr.
+            self.discarded = "CODEX_HOME" not in options["env"]
+            assert options["stderr"] == (subprocess.DEVNULL if self.discarded else subprocess.PIPE)
             outcome = outcomes.pop(0)
             if isinstance(outcome, OSError):
                 raise outcome
@@ -57,7 +59,7 @@ def runner(monkeypatch):
             self.returncode = self.rc
             if self.reply is not None:
                 self.answer.write_text(self.reply)
-            return None, self.error
+            return None, None if self.discarded else self.error
 
     monkeypatch.setattr(
         "ibhics.ai.codex_preview.subprocess.Popen",
@@ -247,13 +249,14 @@ def test_missing_binary_and_disabled_preview(tmp_path, caplog):
     assert not caplog.records and len(events) == 1
 
 
-def test_unlicensed_preview_preserves_http_errors(tmp_path, runner):
+def test_unlicensed_preview_preserves_http_errors(tmp_path, runner, monkeypatch):
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     adapter = CodexLocalPreview(tmp_path, enabled=True, binary="/stub/codex")
     runner.append((1, "unauthorized", None))
     with pytest.raises(HTTPException) as error:
         adapter.chat({"message": "Help"})
     assert error.value.detail == UNAVAILABLE
-    assert adapter.last_failure["reason"] == "auth_expired"
+    assert adapter.last_failure["reason"] == "cli_error"
 
 
 def test_catalog_and_guidance():

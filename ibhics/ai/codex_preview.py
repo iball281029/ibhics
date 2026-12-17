@@ -294,7 +294,7 @@ class CodexLocalPreview:
                     command,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
+                    stderr=subprocess.PIPE if self.codex_home else subprocess.DEVNULL,
                     text=True,
                     encoding="utf-8",
                     cwd=root,
