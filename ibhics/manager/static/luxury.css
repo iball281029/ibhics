@@ -284,6 +284,14 @@
  :root[data-theme] body.command-workspace.spatial-workspace .appbar .brand-word span{background:none;color:var(--text);-webkit-text-fill-color:currentColor}
 }
 
+/* Dialogs share one surface, including ID-scoped storage and migration wizards. */
+:root:not([data-theme="light"]) body.command-workspace.spatial-workspace :is(dialog,#vm-dialog){background:linear-gradient(145deg,#1b2542,#111830)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace :is(dialog,#vm-dialog){background:linear-gradient(145deg,#fff,#edf4fd)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(dialog,#vm-dialog) :is(header,footer,.wiz-steps){background:transparent;border-color:var(--line)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(dialog,#vm-dialog) header{border-top:0;border-bottom:1px solid var(--line)}
+:root[data-theme] body.command-workspace.spatial-workspace :is(dialog,#vm-dialog) footer{border-top:1px solid var(--line)}
+:root:not([data-theme="light"]) body.command-workspace.spatial-workspace :is(dialog,#vm-dialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea){background:#111830;color:var(--text);border-color:var(--line)}
+
 @media(prefers-reduced-motion:reduce){:root[data-theme] .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.node-card,button){transition:none;animation:none}}
 @media(forced-colors:active){
  :root[data-theme] body.command-workspace.spatial-workspace{background:Canvas;color:CanvasText}
