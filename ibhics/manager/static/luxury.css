@@ -132,6 +132,7 @@
 :root,:root body.command-workspace.spatial-workspace{
  --glass:linear-gradient(125deg,#34445ce8,#1d2b40ec 42%,#142039f5 76%,#2a2c47ed);
  --glass-thin:linear-gradient(135deg,#8fb8e810,#9a93c908);--edge:#8da8ce5c;
+ --appbar-surface:linear-gradient(110deg,#171f30,#202640 65%,#24263e);
  --glass-shadow:inset 1px 1px 1px #edf6ff66,inset -2px -2px 2px #9a93c938,3px 5px 0 #8fa9cf3d,5px 7px 0 #53658766,0 10px 10px #0002,4px 24px 28px #01040c88;
  --control-shadow:inset 0 1px #edf6ff30,inset -1px -2px #9a93c920,0 3px 7px #0002;
  --nav-surface:#111b2d;--nav-text:var(--text);--nav-muted:var(--muted);--nav-gold:var(--accent);--nav-hover:#253650;--nav-active:#253650;
@@ -139,19 +140,29 @@
 :root[data-theme="light"],:root[data-theme="light"] body.command-workspace.spatial-workspace{
  --glass:linear-gradient(125deg,#fffffffa,#edf4fdf5 42%,#dfe9f7f7 78%,#e8e7f5fa);
  --glass-thin:linear-gradient(130deg,#ffffffaa,#c6d5eb35);--edge:#7188b08c;
+ --appbar-surface:linear-gradient(110deg,#f5f8fd,#e5edf8 65%,#e9e8f4);
  --glass-shadow:inset 1px 1px 1px #fff,inset -2px -2px 2px #9a93c933,3px 5px 0 #afc0dc88,5px 7px 0 #8397b477,4px 20px 25px #35496938;
  --control-shadow:inset 0 1px #fff,inset -1px -2px #9a93c920,0 3px 7px #35496918;
  --nav-surface:#edf3fc;--nav-hover:#dce6f4;--nav-active:#dce6f4;
 }
 :root[data-theme] body.command-workspace.spatial-workspace{
- background:radial-gradient(ellipse at 60% 14%,#8fb8e81c,transparent 43%),radial-gradient(ellipse at 90% 5%,#9a93c91a,transparent 45%),linear-gradient(125deg,#05070f,#0d1226 65%,#080c17);
+ background:var(--bg);
  isolation:isolate;
 }
-:root[data-theme="light"] body.command-workspace.spatial-workspace{background:radial-gradient(ellipse at 62% 15%,#fff,transparent 48%),radial-gradient(ellipse at 90% 50%,#9a93c921,transparent 55%),linear-gradient(125deg,#eef2f8,#d9e1ee)}
+/* Keep the gradient viewport-sized so scrolling never repeats a body-sized tile. */
+:root[data-theme] body.command-workspace.spatial-workspace::after{
+ display:block;content:"";position:fixed;inset:0;width:auto;height:auto;z-index:-2;pointer-events:none;
+ transform:none;mask-image:none;-webkit-mask-image:none;opacity:1;border:0;border-radius:0;box-shadow:none;
+ background:radial-gradient(ellipse at 60% 14%,#8fb8e81c,transparent 43%),radial-gradient(ellipse at 90% 5%,#9a93c91a,transparent 45%),linear-gradient(125deg,#05070f,#0d1226 65%,#080c17);
+}
+:root[data-theme="light"] body.command-workspace.spatial-workspace::after{background:radial-gradient(ellipse at 62% 15%,#fff,transparent 48%),radial-gradient(ellipse at 90% 50%,#9a93c921,transparent 55%),linear-gradient(125deg,#eef2f8,#d9e1ee)}
 :root[data-theme] body.command-workspace.spatial-workspace::before{
  display:block;content:"";position:fixed;inset:auto 0 0;height:min(55vh,360px);width:auto;z-index:-1;pointer-events:none;
  background:repeating-linear-gradient(90deg,transparent 0 110px,#8fa9cf12 111px 112px),repeating-linear-gradient(0deg,transparent 0 90px,#8fa9cf12 91px 92px);
- transform:perspective(600px) rotateX(65deg);transform-origin:center bottom;mask-image:linear-gradient(transparent,#000 35%,transparent);
+ transform:perspective(600px) rotateX(65deg);transform-origin:center bottom;
+ /* Leave a fully transparent lead-in before the perspective grid fades in. */
+ -webkit-mask-image:linear-gradient(to bottom,transparent 0 25%,#000 65%,transparent 100%);
+ mask-image:linear-gradient(to bottom,transparent 0 25%,#000 65%,transparent 100%);
 }
 :root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet{background:var(--glass-thin);border-color:var(--line);box-shadow:inset 1px 1px #b5caf317,0 15px 45px #0000000a}
 :root[data-theme] body.command-workspace.spatial-workspace :is(#page-home,#page-compute,#page-vm,#page-storage,#page-fabric,#page-network,#page-cluster,#page-node,#page-backup,#page-migrate,#page-recycle,#page-templates,#page-containers,#page-terminal,#page-tasks,#page-activity,#page-alerts,#page-system) .sheet::before{background:linear-gradient(90deg,transparent,#dbeaff55,transparent)}
@@ -176,7 +187,7 @@
 @media(min-width:701px){:root[data-theme] .main-sidebar{z-index:31}}
 :root[data-theme] #navigation-collapse::after{border-color:var(--accent);animation:none;opacity:.4}
 :root[data-theme] #navigation-collapse svg{animation:none}
-:root[data-theme] .command-workspace.spatial-workspace .appbar{background:var(--glass-thin);box-shadow:inset 0 1px #dbeaff15;border-color:var(--line)}
+:root[data-theme] .command-workspace.spatial-workspace .appbar{background:var(--appbar-surface);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:inset 0 1px #dbeaff15;border-color:var(--line)}
 .notification-menu>summary{list-style:none;display:flex;align-items:center;gap:8px}.notification-menu>summary::-webkit-details-marker{display:none}.notification-menu>summary::marker{content:""}.notification-menu>summary::after{display:none}.notification-menu>summary>svg{width:18px;height:18px;fill:none;stroke:currentColor}
 :root[data-theme] :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 /* Detail pass: consistent ice selection and uninterrupted glass surfaces. */
@@ -238,6 +249,10 @@
 :root[data-theme] body.command-workspace.spatial-workspace #page-backup .bp-holo>small,
 :root[data-theme] body.command-workspace.spatial-workspace #page-migrate :is(.mg-command,.mg-stage .meta,.mg-panel label,.mg-panel .hint,.mg-panel small,.mg-empty,.mg-source-state,.mg-builtin-label,.mg-vm-table th),
 :root[data-theme] body.command-workspace.spatial-workspace #page-storage :is(.storage-heading,.vs-command,.vs-command button,.vs-command select,.vs-command .badge){font-family:system-ui,"Noto Sans Thai",sans-serif;letter-spacing:normal;text-transform:none}
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage :is(.vs-replica,.vs-cache-panel){background:var(--glass);border:1px solid var(--edge);border-radius:14px;box-shadow:var(--glass-shadow)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage .vs-cache-health{display:grid;gap:8px}
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage .vs-cache-health>.hint{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0}
+:root[data-theme] body.command-workspace.spatial-workspace #page-storage .vs-command select{border-radius:10px}
 :root[data-theme] body.command-workspace.spatial-workspace :is(.sub,.hint,.nexus-link b,.activity-y-axis,.activity-times),
 :root[data-theme] body.command-workspace.spatial-workspace #page-storage .vs-scene text,
 :root[data-theme] body.command-workspace.spatial-workspace #page-migrate :is(label,input,select,textarea,.badge){font-family:system-ui,"Noto Sans Thai",sans-serif}
@@ -247,6 +262,18 @@
 :root[data-theme="light"] body.command-workspace.spatial-workspace #page-migrate .mg-view-switch{clip-path:none;background:var(--glass-thin);border:1px solid var(--edge);border-radius:9px;box-shadow:var(--control-shadow)}
 :root[data-theme="light"] body.command-workspace.spatial-workspace #page-migrate .mg-view-switch button{background:transparent;color:var(--muted)}
 :root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage .vs-scene{background:radial-gradient(ellipse at 65% 30%,#343c64,#1b2543 58%,#141c34);border:1px solid var(--edge);border-radius:16px;overflow:hidden}
+/* Light cards use theme ink; the dark topology keeps its own text palette. */
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage .vs-command :is(b,strong,h3):not(:where(.vs-scene *,.vs-topology *,#vs-topology *)){color:var(--text)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage .vs-command text:not(:where(.vs-scene *,.vs-topology *,#vs-topology *)){fill:var(--text)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage :is(.vs-replica,.vs-cache-panel){color:var(--text)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage :is(.vs-replica,.vs-cache-panel) :is(small,.hint,.sub):not(:where(.vs-scene *,.vs-topology *,#vs-topology *)){color:var(--muted)}
+/* Local & External keeps theme ink in both panel and list views. */
+:root[data-theme="light"] body.command-workspace.spatial-workspace #pools :is(td,.vm-name,.badge.info.plain,.bar-row>span){color:var(--text)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #pools .vm-sub,
+:root[data-theme="light"] body.command-workspace.spatial-workspace #pools td[data-label]::before{color:var(--muted)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #fw-rules .nw-empty,
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-migrate :is(#tab-import .mg-beam span,#sources small){color:var(--muted)}
+:root[data-theme] body.command-workspace.spatial-workspace #page-migrate #tab-import .mg-beam span{color:var(--muted)}
 /* Final surface details: keep row shading continuous across every table. */
 :root[data-theme="light"] body.command-workspace.spatial-workspace .page table :is(th,td){background-image:none!important}
 /* Cells share row state; the opaque sticky cell matches the composited light row. */
@@ -258,6 +285,13 @@
 :root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr{background:transparent}
 :root[data-theme="light"] body.command-workspace.spatial-workspace .page:is([id],#page-compute) table tbody tr>td,
 :root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr>td{background:var(--table-row-bg)}
+/* Pool panels use one glass surface instead of the global table cell shading. */
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local.storage-panels table{background:transparent}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local.storage-panels #pools>tr{background:var(--glass);border:1px solid var(--edge);border-radius:14px}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local.storage-panels #pools>tr>td{background:transparent}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local .vs-view-switch{background:var(--glass-thin);border:1px solid var(--edge);border-radius:9px;box-shadow:var(--control-shadow)}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local .vs-view-switch button{border-radius:9px}
+:root[data-theme="light"] body.command-workspace.spatial-workspace #page-storage #storage-panel-local .vs-view-switch button[aria-pressed="false"]{background:transparent;color:var(--muted)}
 :root[data-theme] body.command-workspace.spatial-workspace #page-compute #vm-metrics.tabs{background:transparent;box-shadow:none}
 @media(min-width:1025px){
  :root[data-theme] body.command-workspace.spatial-workspace #page-compute .vm-table tbody tr>td:last-child{background:var(--table-row-solid)}
@@ -295,7 +329,8 @@
 @media(prefers-reduced-motion:reduce){:root[data-theme] .command-workspace.spatial-workspace :is(.card,.stat,.stat-card,.metric-card,.node-card,button){transition:none;animation:none}}
 @media(forced-colors:active){
  :root[data-theme] body.command-workspace.spatial-workspace{background:Canvas;color:CanvasText}
- :root[data-theme] body.command-workspace.spatial-workspace::before{display:none}
+ :root[data-theme] body.command-workspace.spatial-workspace::before,
+ :root[data-theme] body.command-workspace.spatial-workspace::after{display:none}
  :root[data-theme] body.command-workspace.spatial-workspace :is(.sheet,.card,.stat,.stat-card,.metric-card,.node-card,.command-kpi,.st-panel,button,input,select,textarea,.tabs,.chips,dialog,.dropdown,.main-sidebar,.appbar){background:Canvas;color:CanvasText;border:1px solid CanvasText;box-shadow:none}
  :root[data-theme] #menu .nav-link.active{outline:1px solid Highlight}
  :root[data-theme] :is(button,input,select,textarea,summary,a):focus-visible{outline-color:Highlight}

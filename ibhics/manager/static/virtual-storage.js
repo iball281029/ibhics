@@ -210,7 +210,7 @@ window.VirtualStorageUI = (() => {
     try {
       await post("/virtual-storage/cache", {name: latest.created.spec.name,
         mode: $("#vs-cache-mode").value});
-      toast("Changing SSD cache on both data nodes. Follow progress here.");
+      toast("Changing SSD cache on all storage nodes. Follow progress here.");
       await render();
     } catch (err) { fail(err); button.disabled = false; }
   });
@@ -224,7 +224,7 @@ window.VirtualStorageUI = (() => {
       ${isAdmin() ? `<div class="actions"><select id="vs-cache-mode" aria-label="SSD cache mode" ${running ? "disabled" : ""}>
         <option value="writethrough" ${selected === "writethrough" ? "selected" : ""}>Writethrough · write to HDD before acknowledging</option>
         <option value="writeback" ${selected === "writeback" ? "selected" : ""}>Writeback · accelerate writes using SSD</option>
-      </select><button id="vs-cache-apply" class="primary" ${running || data.phase !== "ready" || data.cache.some((n) => n.error) ? "disabled" : ""}>Apply to both nodes</button></div>` : ""}
+      </select><button id="vs-cache-apply" class="primary" ${running || data.phase !== "ready" || data.cache.some((n) => n.error) ? "disabled" : ""}>Apply to all storage nodes</button></div>` : ""}
       <p class="hint">Writeback acknowledges writes from SSD before destaging to HDD. Cache failure can lose pending data; RF2 does not replace SSD power-loss protection or backups. Writethrough waits for HDD. Switching back flushes pending data first. Performance still depends on the network and workload.</p></div>`;
   }
   $("#vs-prepare").addEventListener("click", async (event) => {
